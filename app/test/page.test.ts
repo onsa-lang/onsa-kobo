@@ -273,28 +273,29 @@ test('typing shows the error soon and changes the sound later; a save changes it
   const real = setTimeout;
   t.mock.method(performance, 'now', () => now);
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const pass = async (ms: number) => {
+  const pass = async (ms: number, holds?: () => boolean) => {
     now += ms;
     t.mock.timers.tick(ms);
-    // The compiler and the thread of the voices take real time.
-    await new Promise((resolve) => real(resolve, 60));
+    // The compiler and the thread of the voices take real time: long enough to see that nothing comes,
+    // or until what is to come has come.
+    for (let i = 0; i < (holds ? 200 : 3) && !holds?.(); i++) await new Promise((resolve) => real(resolve, 20));
   };
   editor().replace('gain, 0.01', 'gain, 0.02');
   await pass(500);
   assert.equal(page.find('.errors h2').textContent, '誤りはありません');
   assert.equal(page.audio.sounds.length, 1, 'still the old sound');
   editor().replace('gain, 0.02', 'gain, "a"');
-  await pass(500);
+  await pass(500, () => /誤り 1/.test(page.find('.errors h2').textContent!));
   assert.match(page.find('.errors h2').textContent!, /誤り 1/);
   await pass(5000);
   assert.equal(page.audio.sounds.length, 1, 'an error never changes the sound');
   editor().replace('gain, "a"', 'gain, 0.03');
   await pass(500);
   assert.equal(page.audio.sounds.length, 1);
-  await pass(1500);
+  await pass(1500, () => page.audio.sounds.length === 2);
   assert.equal(page.audio.sounds.length, 2);
   editor().replace('gain, 0.03', 'gain, 0.04');
   await page.app.save();
-  await pass(0);
+  await pass(0, () => page.audio.sounds.length === 3);
   assert.equal(page.audio.sounds.length, 3);
 });

@@ -151,6 +151,32 @@ test('the list goes away: Escape, a move, a paste, a word that is whole', async 
   assert.deepEqual(editor.choices, []);
 });
 
+test('Ctrl+P and Ctrl+N open the list and go through it', async () => {
+  const editor = await openText(FLOW);
+  const control = (key: string, more = {}) => editor.press(key, { ctrlKey: true, ...more });
+  const now = () => [...page.root.querySelectorAll('.cm-choices li')].findIndex((o) => o.getAttribute('aria-selected') === 'true');
+  editor.go('let y = ');
+  const { head } = editor.view.state.selection.main;
+  for (const key of ['p', 'n']) {
+    assert.equal(control(key).defaultPrevented, true);
+    assert.ok(editor.choices.length > 10);
+    assert.equal(now(), 0, 'the first is chosen');
+    editor.press('Escape');
+  }
+  control('p');
+  control('n');
+  assert.equal(now(), 1);
+  control('p');
+  control('p');
+  assert.equal(now(), editor.choices.length - 1, 'round the end');
+  control('n');
+  assert.equal(now(), 0);
+  editor.press('Escape');
+  assert.equal(editor.view.state.selection.main.head, head, 'the cursor stays');
+  assert.equal(editor.press('p', { metaKey: true }).defaultPrevented, false, 'the page can be printed');
+  assert.deepEqual(editor.choices, []);
+});
+
 test('an attribute puts the cursor in its brackets and goes on', async () => {
   const editor = await openText(FLOW);
   editor.go('at sample');
@@ -285,6 +311,30 @@ test('vim: the list of words, the fixes, the undo and the keys of the page', asy
 
   for (const init of [{ key: 'Enter', metaKey: true }, { key: 's', code: 'KeyS', metaKey: true }, { key: 's', code: 'KeyS', ctrlKey: true }, { key: '.', code: 'Period', metaKey: true }]) {
     assert.equal(editor.press(init.key, init).defaultPrevented, false, JSON.stringify(init));
+  }
+});
+
+test('vim: Ctrl+P and Ctrl+N open the list only in the insert mode', async () => {
+  const editor = await openText(FLOW);
+  await vimOn();
+  editor.go('let y');
+  const line = () => editor.view.state.doc.lineAt(editor.view.state.selection.main.head).number;
+  const at = line();
+  editor.press('n', { ctrlKey: true });
+  // How far is not told here: a page without a layout has no lines of a height.
+  assert.ok(line() > at, 'the key is of vim');
+  editor.press('p', { ctrlKey: true });
+  assert.deepEqual(editor.choices, []);
+  for (const key of ['p', 'n']) {
+    editor.go('x * 0.5');
+    editor.type('a');
+    await settled();
+    editor.type(' + ');
+    editor.press(key, { ctrlKey: true });
+    assert.ok(editor.choices.length > 10, key);
+    editor.press('Escape');
+    await settled();
+    assert.deepEqual(editor.choices, []);
   }
 });
 

@@ -125,9 +125,15 @@ function key(e: KeyboardEvent, view: EditorView): boolean {
   if (e.isComposing || e.metaKey) return false;
   const plain = !e.ctrlKey && !e.altKey && !e.shiftKey;
   const popup = open(view.state);
+  const control = e.ctrlKey && !e.altKey && !e.shiftKey ? e.key : '';
   if (e.ctrlKey && e.code === 'Space' || e.altKey && e.key === 'Escape') return ask(view, true) || true;
-  if (!popup) return false;
-  const step = plain && e.key === 'ArrowDown' || e.ctrlKey && e.key === 'n' ? 1 : plain && e.key === 'ArrowUp' || e.ctrlKey && e.key === 'p' ? -1 : 0;
+  if (!popup) {
+    // As in vim: both open the list. Where no text can be written, in vim's other modes, they are vim's.
+    if (control !== 'p' && control !== 'n' || !view.state.facet(EditorView.editable)) return false;
+    ask(view, true);
+    return true;
+  }
+  const step = plain && e.key === 'ArrowDown' || control === 'n' ? 1 : plain && e.key === 'ArrowUp' || control === 'p' ? -1 : 0;
   if (step) {
     const { length } = popup.choices;
     view.dispatch({ effects: show.of({ ...popup, now: (popup.now + step + length) % length }) });
