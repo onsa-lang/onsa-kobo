@@ -1,6 +1,6 @@
 +++
 status = "OPEN"
-before = "段 2 の終わり"
+before = "段 3 の終わり"
 +++
 # KD-7 最初に公開する時期
 
