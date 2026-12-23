@@ -1,0 +1,194 @@
+// The wide surface that holds the windows: where each one is, which is in front, and the hands that move
+// them. It knows nothing of what is in a window but that its bar has the class `bar`.
+import type { Place } from '../project/layout.ts';
+import { h, put } from './dom.ts';
+
+const GAP = 12;
+const LEAST = { width: 260, height: 140 };
+/** Room kept beyond the last window, to move one there. */
+const ROOM = 240;
+
+interface Frame {
+  element: HTMLElement;
+  place: Place;
+}
+
+export interface Hands {
+  /** A window was moved or sized by hand. */
+  moved(): void;
+  /** Another window, or none, is in front. */
+  raised(): void;
+}
+
+export class Surface {
+  readonly element: HTMLElement;
+  #inner = h('div', { class: 'surface' });
+  #empty = h('p', { class: 'note' });
+  #hands: Hands;
+  /** From the back to the front. */
+  #frames = new Map<string, Frame>();
+  #filled: string | undefined;
+  /** Free room at the right and below, only while a hand moves a window. */
+  #room = 0;
+
+  constructor(hands: Hands) {
+    this.#hands = hands;
+    this.element = h('main', { class: 'stage' }, this.#empty, this.#inner);
+  }
+
+  /** What to say while there is no window. */
+  set hint(words: string) {
+    put(this.#empty, words);
+  }
+
+  /** The ids, from the front to the back. */
+  get order(): string[] {
+    return [...this.#frames.keys()].reverse();
+  }
+
+  place(id: string): Place | undefined {
+    return this.#frames.get(id)?.place;
+  }
+
+  /** In front of the others. Without a place it goes where nothing is yet. */
+  add(id: string, element: HTMLElement, place?: Place): void {
+    const frame: Frame = { element, place: place ? sound(place) : this.#free() };
+    this.#frames.set(id, frame);
+    const corner = h('div', { class: 'corner', title: '大きさを変える' });
+    element.append(corner);
+    this.#drag(element.querySelector<HTMLElement>('.bar')!, id, (from, x, y) => ({ ...from, x: from.x + x, y: from.y + y }));
+    this.#drag(corner, id, (from, x, y) => ({ ...from, width: from.width + x, height: from.height + y }));
+    // Before what is pressed hears it: a key or a button of a window behind is of the window in front then.
+    element.addEventListener('pointerdown', () => this.raise(id), { capture: true });
+    element.addEventListener('focusin', () => this.raise(id));
+    this.#inner.append(element);
+    this.#put(frame);
+    if (this.#filled !== undefined) this.fill(id, true);
+    this.#stack();
+    this.#hands.raised();
+  }
+
+  remove(id: string): void {
+    const frame = this.#frames.get(id);
+    if (!frame) return;
+    if (this.#filled === id) this.fill(id, false);
+    frame.element.remove();
+    this.#frames.delete(id);
+    this.#stack();
+    this.#hands.raised();
+  }
+
+  move(id: string, place: Place): void {
+    const frame = this.#frames.get(id);
+    if (!frame) return;
+    frame.place = sound(place);
+    this.#put(frame);
+  }
+
+  raise(id: string): void {
+    const frame = this.#frames.get(id);
+    if (!frame || this.order[0] === id) return;
+    this.#frames.delete(id);
+    this.#frames.set(id, frame);
+    if (this.#filled !== undefined) this.fill(id, true);
+    this.#stack();
+    this.#hands.raised();
+  }
+
+  /** In front, and inside what is seen. */
+  show(id: string): void {
+    this.raise(id);
+    this.#frames.get(id)?.element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
+  filled(id: string): boolean {
+    return this.#filled === id;
+  }
+
+  /** One window over all that is seen. Its place stays, for when it is small again. */
+  fill(id: string, on: boolean): void {
+    this.#filled = on ? id : undefined;
+    this.element.classList.toggle('filled', on);
+    for (const [other, { element }] of this.#frames) element.classList.toggle('full', on && other === id);
+    if (!on) this.show(id);
+  }
+
+  #put({ element, place }: Frame): void {
+    Object.assign(element.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${place.width}px`, height: `${place.height}px` });
+    this.#measure();
+  }
+
+  // By number and not by the order of the elements: an element that is put in again loses the focus.
+  #stack(): void {
+    [...this.#frames.values()].forEach(({ element }, i, all) => {
+      element.style.zIndex = String(i + 1);
+      element.classList.toggle('front', i === all.length - 1);
+    });
+    this.#empty.hidden = this.#frames.size > 0;
+    this.#measure();
+  }
+
+  #measure(): void {
+    const places = [...this.#frames.values()].map((f) => f.place);
+    const end = (far: (p: Place) => number) => places.length ? `${Math.max(...places.map(far)) + GAP + this.#room}px` : '0';
+    Object.assign(this.#inner.style, { width: end((p) => p.x + p.width), height: end((p) => p.y + p.height) });
+  }
+
+  #free(): Place {
+    // A page without a layout (the tests) has no size.
+    const view = { width: this.element.clientWidth || 1200, height: this.element.clientHeight || 700 };
+    const half = (view.width - 3 * GAP) / 2;
+    const size = {
+      width: Math.round(half >= 420 ? half : Math.max(LEAST.width, view.width - 2 * GAP)),
+      height: Math.max(LEAST.height, Math.min(720, view.height - 2 * GAP)),
+    };
+    return freePlace([...this.#frames.values()].map((f) => f.place), size, view.width);
+  }
+
+  #drag(handle: HTMLElement, id: string, to: (from: Place, x: number, y: number) => Place): void {
+    let held: { pointer: number; x: number; y: number; from: Place } | undefined;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.#filled !== undefined || (e.target as Element).closest('button, input, select')) return;
+      held = { pointer: e.pointerId, x: e.clientX, y: e.clientY, from: this.#frames.get(id)!.place };
+      handle.setPointerCapture(e.pointerId);
+      this.#room = ROOM;
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (held?.pointer === e.pointerId) this.move(id, to(held.from, e.clientX - held.x, e.clientY - held.y));
+    });
+    const end = (e: PointerEvent) => {
+      if (held?.pointer !== e.pointerId) return;
+      const { from } = held;
+      held = undefined;
+      this.#room = 0;
+      this.#measure();
+      const now = this.place(id);
+      if (now && (['x', 'y', 'width', 'height'] as const).some((k) => now[k] !== from[k])) this.#hands.moved();
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  }
+}
+
+/** Whole numbers, not off the edges at the left and the top, and never too small to take hold of. */
+function sound({ x, y, width, height }: Place): Place {
+  return {
+    x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)),
+    width: Math.max(LEAST.width, Math.round(width)), height: Math.max(LEAST.height, Math.round(height)),
+  };
+}
+
+/** The highest and then the leftmost place beside or below the others that covers none of them. */
+export function freePlace(taken: readonly Place[], size: { width: number; height: number }, width: number): Place {
+  const xs = [GAP, ...taken.map((p) => p.x + p.width + GAP)].filter((x) => x === GAP || x + size.width <= width).sort((a, b) => a - b);
+  const ys = [GAP, ...taken.map((p) => p.y + p.height + GAP)].sort((a, b) => a - b);
+  for (const y of ys) {
+    for (const x of xs) {
+      const hits = taken.some((p) => x < p.x + p.width && p.x < x + size.width && y < p.y + p.height && p.y < y + size.height);
+      if (!hits) return { x, y, ...size };
+    }
+  }
+  // The lowest of `ys` is below all of them.
+  return { x: GAP, y: ys.at(-1)!, ...size };
+}

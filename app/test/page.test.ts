@@ -14,8 +14,11 @@ beforeEach(async () => {
 });
 after(() => Promise.all(pages.map((p) => p.audio.close())));
 
-const editor = () => editorIn(page.find('.window:not(.part)'));
-const part = () => editorIn(page.find('.part'));
+const depth = (e: HTMLElement) => Number(e.style.zIndex);
+/** The window of this kind that is nearest to the front. */
+const nearest = (selector: string) => [...page.root.querySelectorAll<HTMLElement>(selector)].sort((a, b) => depth(b) - depth(a))[0]!;
+const editor = () => editorIn(nearest('.window:not(.part)'));
+const part = () => editorIn(nearest('.part'));
 const latest = async (blocks = 16) => [...(await page.audio.render(blocks)).values()].at(-1)![0];
 async function openFirst() {
   await page.click('button', '見本を開く');
@@ -35,7 +38,7 @@ test('from the example to a sound, and a knob that changes it', async () => {
   assert.ok(peak(await latest()) > 0.05);
 
   await page.click('[role=tab]', 'GUI');
-  assert.deepEqual([...page.root.querySelectorAll('.knob')].map((k) => k.getAttribute('data-id')), ['f0', 'vowel_f1', 'vowel_f2', 'gain']);
+  assert.deepEqual([...page.find('.window.front').querySelectorAll('.knob')].map((k) => k.getAttribute('data-id')), ['f0', 'vowel_f1', 'vowel_f2', 'gain']);
   const gain = page.find('.knob[data-id=gain] .dial');
   gain.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
   assert.equal(gain.getAttribute('aria-valuenow'), '0');

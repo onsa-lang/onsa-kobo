@@ -17,8 +17,8 @@ interface Built {
 }
 
 export class FlowWindow {
-  /** `dsp.voice` */
-  readonly flow: string;
+  /** `dsp.voice`. It changes with the name of its file. */
+  flow: string;
   face: 'code' | 'gui' = 'code';
   #compiler: Pick<CompilerClient, 'request'>;
   #audio: Audio;

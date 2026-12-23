@@ -67,12 +67,15 @@ export interface FlowName {
 }
 
 export function flowsOf(i: Interface): FlowName[] {
-  return i.modules.flatMap((m) => m.items.filter((item) => item.kind === 'flow').map((item) => ({
-    path: `${m.path}.${item.name}`,
-    name: item.name,
-    file: `${m.path.replaceAll('.', '/')}.onsa`,
-    exported: item.export === true,
-  })));
+  return i.modules.flatMap((m) => m.items.filter((item) => item.kind === 'flow')
+    .map((item) => ({ ...flowAt(`${m.path}.${item.name}`), exported: item.export === true })));
+}
+
+/** The name and the file that are in the path of a flow. */
+export function flowAt(path: string): Omit<FlowName, 'exported'> {
+  const names = path.split('.');
+  const name = names.pop()!;
+  return { path, name, file: `${names.join('/')}.onsa` };
 }
 
 /** What the page and the Worker say to each other. */

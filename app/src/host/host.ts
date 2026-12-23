@@ -27,7 +27,7 @@ export type Stamp = string;
 
 export interface Folder {
   readonly name: string;
-  /** The files of the project: `.onsa` and `onsa.toml`, as slash paths from the folder. */
+  /** The files of the project (`isProjectFile`), as slash paths from the folder. */
   list(): Promise<Map<string, Stamp>>;
   read(path: string): Promise<{ text: string; stamp: Stamp }>;
   /** Makes the file when there is none. */

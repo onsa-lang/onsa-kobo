@@ -29,7 +29,7 @@ export interface Page {
   audio: NodeAudio;
   /** What the folder question answers. */
   picks: (Folder | undefined)[];
-  /** The element with this selector whose text holds these words. */
+  /** The element with this selector whose text holds these words: in the window in front when it has one. */
   find(selector: string, words?: string): HTMLElement;
   click(selector: string, words?: string): Promise<void>;
   /** Until this holds: the page works in many small steps. */
@@ -88,7 +88,7 @@ export async function openPage(): Promise<Page> {
   const page: Page = {
     app, root, audio, picks,
     find(selector, words = '') {
-      const found = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => (e.textContent ?? '').includes(words));
+      const found = [...(root.querySelector('.window.front')?.querySelectorAll<HTMLElement>(selector) ?? []), ...root.querySelectorAll<HTMLElement>(selector)].find((e) => (e.textContent ?? '').includes(words));
       if (!found) throw new Error(`no ${selector} with "${words}"`);
       return found;
     },

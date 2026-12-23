@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { after, beforeEach, test } from 'node:test';
+import { LAYOUT } from '../src/host/paths.ts';
+import type { Placed } from '../src/project/layout.ts';
+import { LayoutFile, readLayout, writeLayout } from '../src/project/layout.ts';
+import { MemoryFolder } from '../src/project/memory.ts';
+import { Project } from '../src/project/project.ts';
+import { example } from './compiler.ts';
+import { peak } from './node-audio.ts';
+import type { Page } from './page.ts';
+import { editorIn, openPage } from './page.ts';
+
+let page: Page;
+const pages: Page[] = [];
+beforeEach(async () => {
+  page = await openPage();
+  pages.push(page);
+});
+after(() => Promise.all(pages.map((p) => p.audio.close())));
+
+async function open(files: Record<string, string> = example('first')) {
+  const folder = new MemoryFolder('p', files);
+  await openAgain(folder);
+  return folder;
+}
+async function openAgain(folder: MemoryFolder) {
+  page.picks.push(folder);
+  await page.click('button', 'フォルダを開く');
+  await page.until(() => page.find('.project').textContent === folder.name && windows().length > 0, 'a window');
+}
+const windows = () => [...page.root.querySelectorAll<HTMLElement>('.window')];
+const labels = () => windows().map((w) => w.getAttribute('aria-label')).sort();
+const at = (label: string) => page.find(`.window[aria-label="${label}"]`);
+const placeOf = (label: string) => {
+  const { left, top, width, height } = at(label).style;
+  return [left, top, width, height].map(parseFloat);
+};
+const kept = (folder: MemoryFolder): Placed[] => readLayout(folder.files.get(LAYOUT)!).windows;
+const placed = (...windows: object[]) => writeLayout({ windows: windows as Placed[], rest: {} });
+function drag(handle: Element, x: number, y: number) {
+  const hand = (type: string, clientX: number, clientY: number) => handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true }));
+  hand('pointerdown', 100, 100);
+  hand('pointermove', 100 + x / 2, 100);
+  hand('pointermove', 100 + x, 100 + y);
+  hand('pointerup', 100 + x, 100 + y);
+  hand('pointermove', 900, 900);
+}
+
+test('three flows sound at once, each with its own knobs', async () => {
+  await open();
+  for (const name of ['voice', 'saw', 'echo']) {
+    await page.click('.sidebar button', name);
+    assert.equal(page.find('.window.front h2').textContent, name);
+    await page.click('[role=tab]', 'GUI');
+    await page.until(() => page.root.querySelector(`.window.front ${name === 'voice' ? '.knob' : 'select'}`) !== null, 'the GUI');
+    if (name !== 'voice') {
+      const [choice, level] = [page.find('select') as HTMLSelectElement, page.find('.input input') as HTMLInputElement];
+      level.value = '200';
+      choice.value = name === 'saw' ? 'constant' : 'noise';
+      choice.dispatchEvent(new Event('change'));
+    }
+    await page.click('.play');
+    await page.until(() => page.find('.play').classList.contains('on'));
+  }
+  assert.equal(windows().length, 3);
+  const heard = async () => {
+    await page.audio.render(400);
+    return [...await page.audio.render(16)].map(([voice, [left]]) => [voice, peak(left) > 0.01]);
+  };
+  assert.deepEqual(await heard(), [[0, true], [1, true], [2, true]]);
+
+  at('voice.voice').querySelector('.knob[data-id=gain] .dial')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+  assert.deepEqual(await heard(), [[0, false], [1, true], [2, true]]);
+  await page.click('.window[aria-label="parts.saw"] .close');
+  assert.deepEqual(await heard(), [[0, false], [2, true]]);
+  await page.click('header button', '全て止める');
+  assert.deepEqual(await heard(), []);
+  assert.ok(page.find('header button', '全て止める').hasAttribute('disabled'));
+
+  // Closed and opened again: the values are still there.
+  await page.click('.window[aria-label="voice.voice"] .close');
+  await page.click('.sidebar button', 'voice');
+  assert.equal(page.find('.knob[data-id=gain] .dial').getAttribute('aria-valuenow'), '0');
+});
+
+test('an edit changes only the windows that use it', async () => {
+  await open();
+  for (const name of ['voice', 'keys']) {
+    await page.click('.sidebar button', name);
+    await page.click('.play');
+    await page.until(() => page.find('.play').classList.contains('on'));
+  }
+  assert.equal(page.audio.sounds.length, 2);
+  editorIn(at('voice.voice')).replace('gain, 0.01', 'gain, 0.02');
+  await page.app.save();
+  await page.until(() => page.audio.sounds.length === 3);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(page.audio.sounds.length, 3);
+});
+
+test('the windows come back to where they were', async () => {
+  const folder = await open();
+  assert.deepEqual(labels(), ['echo.echo']);
+  await page.app.save();
+  assert.equal(folder.files.has(LAYOUT), false, 'what nobody placed is not written');
+  await page.click('.sidebar button', 'voice');
+  await page.click('.sidebar button', 'parts.onsa');
+  const [x, y, width, height] = placeOf('voice.voice') as [number, number, number, number];
+  drag(at('voice.voice').querySelector('.bar')!, 50, 30);
+  assert.deepEqual(placeOf('voice.voice'), [x + 50, y + 30, width, height]);
+  await page.click('.window[aria-label="voice.voice"] [role=tab]', 'GUI');
+  drag(at('voice.voice').querySelector('.corner')!, -40, -9999);
+  assert.deepEqual(placeOf('voice.voice'), [x + 50, y + 30, width - 40, 140]);
+  drag(at('voice.voice').querySelector('.play')!, 50, 30);
+  assert.deepEqual(placeOf('voice.voice'), [x + 50, y + 30, width - 40, 140], 'a button does not carry the window');
+
+  assert.equal(folder.files.has(LAYOUT), false, 'only a save writes');
+  assert.equal(page.app.unsaved, false, 'and nobody is asked about it');
+  assert.equal(page.find('header button', '保存').hasAttribute('disabled'), false);
+  assert.equal([...page.root.querySelectorAll('.sidebar li')].some((l) => l.textContent!.includes(LAYOUT)), false);
+  await page.app.save();
+  assert.deepEqual(kept(folder).at(-1), { flow: 'voice.voice', x: x + 50, y: y + 30, width: width - 40, height: 140, face: 'gui' });
+  assert.equal(page.find('.errors h2').textContent, '誤りはありません');
+
+  const before = labels().map((l) => [l, placeOf(l!)]);
+  page = await openPage();
+  pages.push(page);
+  await openAgain(folder);
+  assert.deepEqual(labels().map((l) => [l, placeOf(l!)]), before);
+  assert.equal(page.find('.window.front').getAttribute('aria-label'), 'voice.voice');
+  assert.equal(page.find('.window.front [aria-selected=true]').textContent, 'GUI');
+
+  // Without the file: as at first, and nothing is wrong.
+  folder.files.delete(LAYOUT);
+  page = await openPage();
+  pages.push(page);
+  await openAgain(folder);
+  assert.deepEqual(labels(), ['echo.echo']);
+  assert.equal(page.find('.notice').textContent, '');
+});
+
+test('the file goes while the project is open: the windows stay and it is made again', async () => {
+  const folder = await open({ ...example('first'), [LAYOUT]: placed({ flow: 'voice.voice', x: 5, y: 6, width: 700, height: 300 }) });
+  folder.files.delete(LAYOUT);
+  await page.app.refresh();
+  assert.deepEqual(placeOf('voice.voice'), [5, 6, 700, 300]);
+  drag(at('voice.voice').querySelector('.bar')!, 1, 1);
+  await page.app.save();
+  assert.deepEqual(kept(folder), [{ flow: 'voice.voice', x: 6, y: 7, width: 700, height: 300, face: 'code' }]);
+});
+
+test('what another editor writes moves the windows', async () => {
+  const folder = await open();
+  folder.files.set(LAYOUT, placed({ flow: 'echo.echo', x: 40, y: 50, width: 600, height: 300, face: 'gui' }, { file: 'parts.onsa', x: 0, y: 0, width: 300, height: 200 }));
+  await page.app.refresh();
+  assert.deepEqual(placeOf('echo.echo'), [40, 50, 600, 300]);
+  assert.deepEqual(labels(), ['echo.echo', 'parts.onsa']);
+  assert.equal(at('echo.echo').querySelector('[aria-selected=true]')!.textContent, 'GUI');
+});
+
+test('a file that cannot be read is not written over', async () => {
+  const broken = '<<<<<<< mine\n{ "version": 1, "windows": [] }\n';
+  const folder = await open({ ...example('first'), [LAYOUT]: broken });
+  assert.match(page.find('.notice').textContent!, /onsa-kobo\.json を読めない/);
+  await page.click('.sidebar button', 'voice');
+  drag(at('voice.voice').querySelector('.bar')!, 5, 5);
+  await page.app.save();
+  assert.equal(folder.files.get(LAYOUT), broken);
+  folder.files.delete(LAYOUT);
+  await page.app.refresh();
+  assert.equal(page.find('.notice').textContent, '');
+  drag(at('voice.voice').querySelector('.bar')!, 5, 5);
+  await page.app.save();
+  assert.equal(kept(folder).length, 2);
+});
+
+test('a project with an error opens its windows in their places', async () => {
+  const files = example('first');
+  const folder = await open({
+    ...files, 'voice.onsa': files['voice.onsa']!.replace('gain, 0.01', 'gain, "a"'),
+    [LAYOUT]: placed({ flow: 'gone.gone', x: 9, y: 9, width: 300, height: 200 }, { flow: 'voice.voice', x: 5, y: 6, width: 700, height: 300 }),
+  });
+  assert.deepEqual(labels(), ['voice.voice']);
+  assert.deepEqual(placeOf('voice.voice'), [5, 6, 700, 300]);
+  drag(at('voice.voice').querySelector('.bar')!, 1, 1);
+  await page.app.save();
+  assert.deepEqual(kept(folder).map((w) => w.flow), ['gone.gone', 'voice.voice'], 'nobody knows yet that it is gone');
+  editorIn(at('voice.voice')).replace('gain, "a"', 'gain, 0.01');
+  await page.app.save();
+  await page.until(() => page.root.querySelectorAll('.sidebar ul:first-of-type li').length === 3, 'the flows');
+  drag(at('voice.voice').querySelector('.bar')!, 1, 1);
+  await page.app.save();
+  assert.deepEqual(kept(folder).map((w) => w.flow), ['voice.voice']);
+});
+
+test('a file with another name takes its windows along', async (t) => {
+  const folder = await open();
+  await page.click('.sidebar button', 'voice');
+  await page.click('[role=tab]', 'GUI');
+  await page.until(() => page.root.querySelector('.window.front .knob') !== null, 'knobs');
+  page.find('.knob[data-id=gain] .dial').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+  drag(at('voice.voice').querySelector('.bar')!, 11, 12);
+  const place = placeOf('voice.voice');
+  Object.assign(globalThis, { prompt: () => 'sub/song' });
+  t.after(() => Object.assign(globalThis, { prompt: undefined }));
+  await page.click('[aria-label="voice.onsa の名前を変える"]');
+  await page.until(() => labels().includes('sub.song.voice'));
+  assert.deepEqual(labels(), ['echo.echo', 'sub.song.voice']);
+  assert.deepEqual(placeOf('sub.song.voice'), place);
+  await page.until(() => page.root.querySelector('.window.front .knob[data-id=gain]') !== null, 'knobs');
+  assert.equal(page.find('.knob[data-id=gain] .dial').getAttribute('aria-valuenow'), '0');
+  await page.app.save();
+  assert.deepEqual(kept(folder).map((w) => w.flow), ['echo.echo', 'sub.song.voice']);
+});
+
+test('the keys are for the window in front, and a held note ends when another comes', async () => {
+  await open();
+  await page.click('.sidebar button', 'keys');
+  await page.click('[role=tab]', 'GUI');
+  await page.until(() => page.root.querySelector('.window.front .key') !== null, 'the keyboard');
+  const key = (type: string, init: KeyboardEventInit) => {
+    const e = new KeyboardEvent(type, init);
+    Object.defineProperty(e, 'target', { value: document.body });
+    page.app.key(e);
+  };
+  key('keydown', { code: 'KeyA', key: 'a' });
+  assert.equal(page.root.querySelectorAll('.key.down').length, 1);
+  at('echo.echo').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  assert.equal(page.find('.window.front').getAttribute('aria-label'), 'echo.echo');
+  assert.equal(page.root.querySelectorAll('.key.down').length, 0);
+  key('keydown', { key: 'Enter', metaKey: true });
+  await page.until(() => page.audio.sounds.length === 1);
+  assert.equal(page.find('.window.front .play').textContent, '■ 止める');
+  assert.equal(at('keys.keys').querySelector('.play')!.textContent, '▶ 鳴らす');
+});
+
+test('one window over all, and back', async () => {
+  await open();
+  await page.click('.sidebar button', 'voice');
+  const place = placeOf('voice.voice');
+  const full = () => [...page.root.querySelectorAll('.window.full')].map((w) => w.getAttribute('aria-label'));
+  await page.click('.window.front [aria-label="広げる、戻す"]');
+  assert.deepEqual(full(), ['voice.voice']);
+  await page.click('.sidebar button', 'keys');
+  assert.deepEqual(full(), ['keys.keys'], 'the next one is as large');
+  await page.click('.window.front .close');
+  assert.deepEqual(full(), []);
+  assert.deepEqual(placeOf('voice.voice'), place);
+});
+
+test('the file of the layout: a line for each window, and what is not known goes back', async () => {
+  const text = '{\n  "version": 1,\n  "windows": [\n    { "flow": "a.b", "x": 1, "y": 2, "width": 300, "height": 200, "later": "{\\"x\\":1}" },\n    { "file": "a.onsa", "x": 1, "y": 2, "width": 300, "height": 200 }\n  ],\n  "more": {\n    "a": [\n      1\n    ]\n  }\n}\n';
+  assert.equal(writeLayout(readLayout(text)), text);
+  assert.equal(writeLayout({ windows: [], rest: {} }), '{\n  "version": 1,\n  "windows": []\n}\n');
+  for (const bad of ['{', '[]', '{"version": 2, "windows": []}', '{"version": 1}', '{"version": 1, "windows": [{"flow": "a.b", "x": 1}]}', '{"version": 1, "windows": [null]}']) {
+    assert.throws(() => readLayout(bad), bad);
+  }
+  const project = await Project.open(new MemoryFolder('p', { [LAYOUT]: text }));
+  let told = 0;
+  const file = new LayoutFile(project, () => told++);
+  file.write([...file.windows]);
+  assert.equal(project.unsaved(LAYOUT), false);
+  assert.equal(told, 0);
+  assert.deepEqual(project.tree(), {});
+});

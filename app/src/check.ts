@@ -1,7 +1,8 @@
-// The way through stage 1 in a real browser, in one press: `http://localhost:5170/?check` (KT-7). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
+import { LAYOUT } from './host/paths.ts';
 import { h, put } from './ui/dom.ts';
 import { Project } from './project/project.ts';
 
@@ -68,12 +69,16 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   document.body.append(h('dialog', { open: true, style: 'position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '段 1 の通しの確かめ。声のような音が 5 秒ほど鳴ります。'), start, copy, list));
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
 }
 
 function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
+  const front = (selector: string) => root.querySelector<HTMLElement>(`.window.front ${selector}`.trim());
+  const at = (label: string) => find(`.window[aria-label="${label}"]`);
   const find = (selector: string, words = '') => {
-    const found = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => (e.textContent ?? '').includes(words));
+    // In the window in front when it has one.
+    const found = [...(front('')?.querySelectorAll<HTMLElement>(selector) ?? []), ...root.querySelectorAll<HTMLElement>(selector)]
+      .find((e) => (e.textContent ?? '').includes(words));
     if (!found) throw new Error(`画面に ${selector}「${words}」がありません`);
     return found;
   };
@@ -91,7 +96,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       find('header button', '見本').click();
       const time = await until('flow が並びません', () => root.querySelector('.window') !== null);
       find('.sidebar button', 'voice').click();
-      await until('コードが出ません', () => root.querySelector('.cm-line .cm-keyword') !== null);
+      await until('コードが出ません', () => front('.cm-line .cm-keyword') !== null);
       return `一覧まで ${ms(time)}`;
     }],
     ['鳴らす', async () => {
@@ -105,7 +110,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     }],
     ['つまみを回す', async () => {
       find('[role=tab]', 'GUI').click();
-      await until('つまみが出ません', () => root.querySelector('.knob') !== null);
+      await until('つまみが出ません', () => front('.knob') !== null);
       const gain = find('.knob[data-id=gain] .dial');
       gain.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
       // The flow smooths the gain itself, so this is the way down and not only the delay.
@@ -125,16 +130,16 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       return '10 回';
     }],
     ['書き間違いが見え、前の音が続く', async () => {
-      const editor = find('.window .cm-content');
+      const editor = find('.window.front .cm-content');
       find('[role=tab]', 'コード').click();
       editor.focus();
-      getSelection()!.selectAllChildren(find('.window .cm-line'));
+      getSelection()!.selectAllChildren(find('.window.front .cm-line'));
       getSelection()!.collapseToStart();
       await pause(50);
       document.execCommand('insertText', false, 'x ');
       const time = await until('誤りが出ません', () => /誤り \d/.test(find('.errors h2').textContent ?? ''));
       if (loudness() < 0.001) throw new Error('音が止まりました');
-      if (!root.querySelector('.window .cm-error')) throw new Error('下線がありません');
+      if (!front('.cm-error')) throw new Error('下線がありません');
       return waited(time);
     }],
     ['直すと誤りが消える', async () => {
@@ -146,7 +151,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       return waited(time);
     }],
     ['続きの候補が出て、Tab で入る', async () => {
-      const editor = find('.window .cm-content');
+      const editor = find('.window.front .cm-content');
       const before = editor.textContent;
       for (const c of 'use std.dsp.db') {
         document.execCommand('insertText', false, c);
@@ -167,14 +172,14 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       const was = box.checked;
       const turn = async (on: boolean) => {
         if (box.checked !== on) box.click();
-        await until('切り替わりません', () => (root.querySelector('.window .cm-vim-panel') !== null) === on);
+        await until('切り替わりません', () => (front('.cm-vim-panel') !== null) === on);
         await pause(50);
       };
       await turn(false);
       const from = performance.now();
       await turn(true);
       const loaded = performance.now() - from - 50;
-      const editor = find('.window .cm-content');
+      const editor = find('.window.front .cm-content');
       const before = editor.textContent;
       const press = async (key: string) => {
         editor.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode: key === 'Escape' ? 27 : 0, bubbles: true, cancelable: true }));
@@ -230,6 +235,76 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
         await store.removeEntry(name, { recursive: true });
       }
       return 'ブラウザの中のフォルダで';
+    }],
+    ['3 つの flow を同時に鳴らす', async () => {
+      find('.play').click();
+      for (const [name, kind] of [['saw', 'constant'], ['echo', 'noise']] as const) {
+        find('.sidebar button', name).click();
+        find('[role=tab]', 'GUI').click();
+        await until(`${name} の入れる音が出ません`, () => front('.input select') !== null);
+        const [choice, level] = [find('.input select') as HTMLSelectElement, find('.input input') as HTMLInputElement];
+        level.value = '220';
+        choice.value = kind;
+        choice.dispatchEvent(new Event('change'));
+        find('.play').click();
+      }
+      const playing = () => root.querySelectorAll('.play.on').length;
+      await until('3 つが鳴りません', () => playing() === 3);
+      await pause(1000);
+      if (playing() !== 3 || loudness() < 0.01) throw new Error(`鳴っているのは ${playing()} つです`);
+      find('header button', '全て止める').click();
+      const time = await until('音が止まりません', () => loudness() === 0);
+      return `全て止めて無音まで ${ms(time)}`;
+    }],
+    ['ウィンドウを動かし、大きさを変える', async () => {
+      const window = at('echo.echo');
+      const drag = (handle: HTMLElement, x: number, y: number) => {
+        const hand = (type: string, clientX: number, clientY: number) =>
+          handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+        hand('pointerdown', 0, 0);
+        hand('pointermove', x, y);
+        hand('pointerup', x, y);
+      };
+      const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = window;
+      drag(find('.window.front .bar'), 30, 20);
+      drag(find('.window.front .corner'), -40, -50);
+      const now = [window.offsetLeft, window.offsetTop, window.offsetWidth, window.offsetHeight].join();
+      if (now !== [x + 30, y + 20, width - 40, height - 50].join()) throw new Error(`${[x, y, width, height].join()} が ${now} になりました`);
+      const { left, top } = window.getBoundingClientRect();
+      if (!window.contains(document.elementFromPoint(left + 40, top + 60))) throw new Error('前に出ていません');
+      find('.window.front [aria-label^="広げる"]').click();
+      const stage = find('.stage');
+      if (window.offsetWidth < stage.clientWidth || window.offsetHeight < stage.clientHeight) throw new Error('広がりません');
+      find('.window.front [aria-label^="広げる"]').click();
+      if (window.offsetWidth !== width - 40) throw new Error('広げた後、元の大きさに戻りません');
+      return `${root.querySelectorAll('.window').length} 枚`;
+    }],
+    ['置いた場所を保存し、開き直すと同じ所に出る', async () => {
+      const store = await navigator.storage.getDirectory();
+      const name = 'onsa-kobo-check-places';
+      await store.removeEntry(name, { recursive: true }).catch(() => {});
+      const folder = new PageFolder(await store.getDirectoryHandle(name, { create: true }));
+      const places = () => [...root.querySelectorAll<HTMLElement>('.window')]
+        .map((w) => [w.getAttribute('aria-label'), w.offsetLeft, w.offsetTop, w.offsetWidth, w.offsetHeight].join()).sort().join(' / ');
+      try {
+        await folder.write('onsa.toml', '[package]\nname = "p"\nedition = "2026"\n');
+        await folder.write('a.onsa', '@export\npub flow a(x: F32 at sample) -> F32 at sample {\n  x\n}\n\npub flow b(x: F32 at sample) -> F32 at sample {\n  x\n}\n');
+        await folder.write(LAYOUT, '{ "version": 1, "windows": [{ "flow": "a.a", "x": 20, "y": 30, "width": 400, "height": 300, "face": "gui" }] }');
+        await app.open(folder);
+        if (places() !== 'a.a,20,30,400,300') throw new Error(`書いた場所と違います: ${places()}`);
+        find('.sidebar button', 'b').click();
+        find('.sidebar button', 'a.onsa').click();
+        const before = places();
+        await app.save();
+        await app.open(folder);
+        if (places() !== before) throw new Error(`${before} が ${places()} になりました`);
+        await folder.remove(LAYOUT);
+        await app.open(folder);
+        if (!root.querySelector('.window')) throw new Error('場所のファイルを消すと、開けません');
+        return `${before.split(' / ').length} 枚`;
+      } finally {
+        await store.removeEntry(name, { recursive: true });
+      }
     }],
     ['保存していない変更が残っていない', async () => {
       if (app.unsaved) throw new Error('残っています');

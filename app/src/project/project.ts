@@ -2,7 +2,7 @@
 // here, so two views of a file share one text and no part of the screen owns it.
 import type { Folder, Stamp } from '../host/host.ts';
 import type { Tree } from '../compiler/protocol.ts';
-import { isProjectFile } from '../host/paths.ts';
+import { LAYOUT, isProjectFile } from '../host/paths.ts';
 
 export interface SourceFile {
   text: string;
@@ -63,7 +63,7 @@ export class Project {
 
   /** What the compiler reads: the text on the screen, saved or not. */
   tree(): Tree {
-    return Object.fromEntries([...this.#files].map(([path, file]) => [path, file.text]));
+    return Object.fromEntries([...this.#files].filter(([path]) => path !== LAYOUT).map(([path, file]) => [path, file.text]));
   }
 
   edit(path: string, text: string, by?: unknown): void {
@@ -73,6 +73,12 @@ export class Project {
     file.text = text;
     this.#tell({ type: 'text', path, by });
     if (before !== this.unsaved(path)) this.#tell({ type: 'files' });
+  }
+
+  /** Like `edit`, for a file that may not be there yet. It comes to the disk at the next save. */
+  put(path: string, text: string, by?: unknown): void {
+    if (!this.#files.has(path)) this.#files.set(path, { text: '', saved: '', stamp: '' });
+    this.edit(path, text, by);
   }
 
   /**
