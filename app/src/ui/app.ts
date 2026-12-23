@@ -35,7 +35,7 @@ export class App {
 
   #project: Project | undefined;
   #checker: Checker;
-  #check: CheckResult = { diagnostics: [], flows: [], failure: undefined };
+  #check: CheckResult = { diagnostics: [], flows: [], failure: undefined, took: 0 };
   /** By flow: the values of the knobs stay when another flow is opened and this one again. */
   #models = new Map<string, FlowWindow>();
   #window: OpenWindow | undefined;
@@ -127,6 +127,11 @@ export class App {
   get unsaved(): boolean {
     const project = this.#project;
     return !!project && project.paths.some((p) => project.unsaved(p));
+  }
+
+  /** Milliseconds of the last check, and of the wait before a check. */
+  get checkTimes(): { took: number; wait: number } {
+    return { took: this.#check.took, wait: this.#checker.wait };
   }
 
   async save(): Promise<void> {

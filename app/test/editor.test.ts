@@ -118,3 +118,14 @@ test('Enter goes in after a bracket and keeps the depth', async () => {
   enter();
   assert.equal(view.state.sliceDoc(), 'fn f() {\n  x\n  \n}');
 });
+
+test('the keys of the page are not keys of the editor', async () => {
+  const { view } = await open();
+  const text = view.state.sliceDoc();
+  for (const init of [{ key: 'Enter' }, { key: 's', code: 'KeyS' }]) {
+    const e = new KeyboardEvent('keydown', { ...init, ctrlKey: true, bubbles: true, cancelable: true });
+    view.contentDOM.dispatchEvent(e);
+    assert.equal(e.defaultPrevented, false, init.key);
+  }
+  assert.equal(view.state.sliceDoc(), text);
+});

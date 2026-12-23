@@ -62,6 +62,7 @@ test('errors keep the list of flows, and a fallen compiler keeps the errors', as
   );
   await checker.now();
   assert.equal(last!.diagnostics.length, 0);
+  assert.ok(last!.took > 0);
   const flows = last!.flows;
   assert.deepEqual(flows.filter((f) => f.exported).map((f) => [f.path, f.file]), [
     ['echo.echo', 'echo.onsa'], ['keys.keys', 'keys.onsa'], ['voice.voice', 'voice.onsa'],

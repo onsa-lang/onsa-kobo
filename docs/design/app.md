@@ -1,6 +1,6 @@
 # app の作り
 
-段 1 の途中の作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
+段 1 の作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
 
 ## 分け方
 
@@ -35,4 +35,4 @@ main ──> 全部と host/browser
 
 `npm test` は、本物のコンパイラと、別のスレッドの中の本物の処理器で、画面の操作から音の値までを通す。ブラウザは要らない。
 
-確かめられないのは、見た目と、Chrome だけが持つ物（フォルダの選択、AudioWorklet、スピーカー）。
+Chrome だけが持つ物（Worker、AudioWorklet、時計、ブラウザの中のフォルダ）は、`http://localhost:5170/?check` を Chrome で開いて確かめる（`src/check.ts`）。見た目、手触り、手元のフォルダを選ぶ窓は、人が見る。

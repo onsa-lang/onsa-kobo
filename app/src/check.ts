@@ -79,6 +79,10 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     return found;
   };
   const ms = (n: number) => `${n.toFixed(0)} ms`;
+  const waited = (time: number) => {
+    const { took, wait } = app.checkTimes;
+    return `打ってから ${ms(time)}。うち待ち時間が ${ms(wait)}、検査が ${ms(took)}`;
+  };
   return [
     ['コンパイラが Worker で動く', async () => {
       await until('版の字が出ません', () => /^onsa \d/.test(find('.version').textContent ?? ''), 30_000);
@@ -94,9 +98,11 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     ['鳴らす', async () => {
       find('.play').click();
       const time = await until('音が出ません', () => loudness() > 0.01);
-      const { sampleRate, baseLatency, outputLatency } = context!;
+      // The latency of the output is known only after the device has played for a while.
       await pause(1000);
-      return `押してから音の計算まで ${ms(time)}。${sampleRate} Hz、ブラウザの遅れ ${ms(1000 * baseLatency)}、出口の遅れ ${ms(1000 * outputLatency)}`;
+      const { sampleRate, baseLatency, outputLatency } = context!;
+      const out = outputLatency > 0 ? ms(1000 * outputLatency) : 'ブラウザが値を返さず不明';
+      return `押してから音の計算まで ${ms(time)}。${sampleRate} Hz、ブラウザの中の遅れ ${ms(1000 * baseLatency)}、出口の遅れ ${out}`;
     }],
     ['つまみを回す', async () => {
       find('[role=tab]', 'GUI').click();
@@ -130,7 +136,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       const time = await until('誤りが出ません', () => /誤り \d/.test(find('.errors h2').textContent ?? ''));
       if (loudness() < 0.001) throw new Error('音が止まりました');
       if (!root.querySelector('.window .cm-error')) throw new Error('下線がありません');
-      return `打ってから ${ms(time)}（待ち時間を含む）`;
+      return waited(time);
     }],
     ['直すと誤りが消える', async () => {
       for (let i = 0; i < 2; i++) {
@@ -138,7 +144,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
         await pause(50);
       }
       const time = await until('誤りが消えません', () => find('.errors h2').textContent === '誤りはありません');
-      return `打ってから ${ms(time)}（待ち時間を含む）`;
+      return waited(time);
     }],
     ['止める', async () => {
       find('.play').click();

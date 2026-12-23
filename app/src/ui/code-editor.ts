@@ -63,6 +63,9 @@ function colour({ state, visibleRanges }: EditorView): DecorationSet {
   return Decoration.set(found, true);
 }
 
+// The page plays and stops with ⌘Enter.
+const keys = defaultKeymap.filter(({ key }) => key !== 'Mod-Enter');
+
 /** The new line starts under the text of this one, and one step in after an open bracket. */
 function newLine(view: EditorView): boolean {
   view.dispatch(view.state.changeByRange(({ from, to }) => {
@@ -107,7 +110,7 @@ export function codeEditor(project: Project): Editor {
       EditorState.lineSeparator.of('\n'),
       EditorState.allowMultipleSelections.of(true),
       EditorView.contentAttributes.of({ 'aria-label': `${path} のコード`, autocapitalize: 'off', spellcheck: 'false' }),
-      keymap.of([{ key: 'Enter', run: newLine }, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+      keymap.of([{ key: 'Enter', run: newLine }, ...historyKeymap, ...keys, indentWithTab]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged || update.transactions.every((t) => t.annotation(fromProject))) return;
         project.edit(path, update.state.sliceDoc(), view);

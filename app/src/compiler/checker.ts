@@ -10,6 +10,8 @@ export interface CheckResult {
   flows: readonly FlowName[];
   /** Why there is no result for the text of now. The rest is then of the check before. */
   failure: string | undefined;
+  /** Milliseconds from asking the compiler to its answers, without the wait before. */
+  took: number;
 }
 
 export const DEFAULT_WAIT = 2000;
@@ -24,7 +26,7 @@ export class Checker {
   #running: Promise<void> | undefined;
   #again = false;
   #generation = 0;
-  #result: CheckResult = { diagnostics: [], flows: [], failure: undefined };
+  #result: CheckResult = { diagnostics: [], flows: [], failure: undefined, took: 0 };
 
   constructor(compiler: Pick<CompilerClient, 'request'>, tree: () => Tree, told: (result: CheckResult) => void) {
     this.#compiler = compiler;
@@ -49,7 +51,7 @@ export class Checker {
   /** Another project: nothing of the old one stays. */
   reset(): void {
     this.#generation++;
-    this.#result = { diagnostics: [], flows: [], failure: undefined };
+    this.#result = { diagnostics: [], flows: [], failure: undefined, took: 0 };
     this.#told(this.#result);
   }
 
@@ -58,14 +60,15 @@ export class Checker {
       this.#again = false;
       const generation = this.#generation;
       const files = this.#tree();
-      const result = await this.#check(files);
+      const from = performance.now();
+      const result = { ...await this.#check(files), took: performance.now() - from };
       // Overtaken: the places of these diagnostics are of an older text. Its own check is on the way.
       if (generation !== this.#generation) continue;
       this.#told(this.#result = result);
     }
   }
 
-  async #check(files: Tree): Promise<CheckResult> {
+  async #check(files: Tree): Promise<Omit<CheckResult, 'took'>> {
     const old = this.#result;
     const checked = await this.#compiler.request({ cmd: 'check', files });
     if (!checked.diagnostics) return { ...old, failure: checked.error ?? `終了コード ${checked.exit}` };

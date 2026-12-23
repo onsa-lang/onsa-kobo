@@ -1,5 +1,5 @@
 +++
-status = "DOING"
+status = "DONE"
 kind = "work"
 depends = ["KD-3"]
 +++
@@ -14,4 +14,4 @@ depends = ["KD-3"]
   - 使うコミットは `compiler/onsalang.json` の一か所。`compiler/build.mjs` は手元の onsalang を読むだけで、そこの作業中の物には触らない（要るコミットを `compiler/onsalang/` に写して作る）。クラウドの Linux で一からのビルドは 3 分 31 秒。
   - 本体のテストは、偽の入れ物（`test/page.ts`、`test/node-audio.ts`）で、画面を開く所から音の値まで通る。
   - 新しく clone した所から、`README.md` の手順（GitHub から onsalang を取る形）でコンパイラを作り、テストまで通した（クラウドの Linux）。
-  - 残り: 本物の Chrome でページが開くことは、まだ見ていない。
+  - 本物の Chrome で開き、版の字が出た（[記録](../notes/2026-12-23-stage1-chrome.md)）。
