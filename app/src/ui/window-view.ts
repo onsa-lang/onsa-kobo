@@ -21,6 +21,8 @@ export interface Around {
   open(file: string, line: number): void;
   /** Over the whole surface, or small again. */
   fill(): void;
+  /** The diagram of the flow, on the surface. */
+  diagram?(): void;
   close(): void;
   /** The sound began or ended, or the face changed. */
   changed(): void;
@@ -51,6 +53,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const tabs = { code: face('code', 'コード'), gui: face('gui', 'GUI') };
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });
   const tidy = tidyButton(name.file, around);
+  const wiring = h('button', { title: 'この flow のつながりを、面の上の図にする', onclick: () => around.diagram?.() }, '図');
   const state = h('div', { class: 'state', role: 'status' });
   const faces = { code: h('div', { class: 'face', role: 'tabpanel' }, code.element), gui: h('div', { class: 'face', role: 'tabpanel' }, gui.element) };
   let left = model.face;
@@ -78,7 +81,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     code,
     flow: { name, model, gui },
     element: h('section', { class: 'window', 'aria-label': name.path },
-      h('div', { class: 'bar' }, h('h2', { title: name.path }, name.name), play, h('div', { role: 'tablist' }, tabs.code, tabs.gui), tidy, ...buttons(around)),
+      h('div', { class: 'bar' }, h('h2', { title: name.path }, name.name), play, h('div', { role: 'tablist' }, tabs.code, tabs.gui), tidy, wiring, ...buttons(around)),
       state, faces.code, faces.gui),
     close() {
       stop();

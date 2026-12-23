@@ -4,7 +4,7 @@
 
 単体で動く版を主に作る。VS Code では簡易な版を使えるようにする。
 
-段 1（書いて鳴らす）が動き、段 2（つなぐ）を作っている。flow のウィンドウを何枚も並べて、同時に鳴らせる。
+段 1（書いて鳴らす）が動き、段 2（つなぐ）を作っている。flow のウィンドウを何枚も並べて同時に鳴らせ、flow のつながりを図で見られる。
 
 ## 動かす
 
@@ -20,7 +20,7 @@ npm start
 `http://localhost:5170/` を Chrome で開く。
 
 - `npm run compiler` は、決めたコミットの onsalang からコンパイラを作る。初めは数分かかる。隣の `../onsalang` に手元の clone があれば、そこからコミットを読む（読むだけで、変えない）。別の場所なら `npm run compiler -- <場所>`。
-- 新しい版にする時は、`git pull` の後に `npm ci --ignore-scripts`。`compiler/onsalang.json` が変わっていれば `npm run compiler` も。
+- 新しい版にする時は、`git pull` の後に `npm ci --ignore-scripts`。`compiler/onsalang.json` か `compiler/patches/` が変わっていれば `npm run compiler` も。
 - コードの面のキー: 候補は Enter か Tab で入れ、Ctrl+P で呼ぶ（開いている間は Ctrl+N で次、Ctrl+P で前）。⌘.（Ctrl+.）で修正候補を当てる。上の「vim」で vim のキーになる。
 - ウィンドウの場所は、保存した時に、プロジェクトのフォルダの `onsa-kobo.json` に書く。消しても、並べ直して開ける。
 - 「見本を開く」は `examples/first` をメモリに開く。保存しても、ディスクには書かない。

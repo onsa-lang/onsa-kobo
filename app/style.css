@@ -60,6 +60,31 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .stage { position: relative; overflow: auto; min-width: 0; min-height: 0; }
 .stage > .note { padding: 12px; }
 .surface { position: relative; isolation: isolate; }
+.under-bar { position: sticky; top: 0; left: 0; width: max-content; z-index: 1; }
+.under-bar .bar { padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); border-top: 0; border-left: 0; border-radius: 0 0 8px 0; }
+.filled .under-bar, .filled .diagram { display: none; }
+.diagram { position: absolute; inset: 0; z-index: 0; }
+.diagram.old { opacity: .55; }
+.wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.wire { fill: none; stroke: var(--text); stroke-width: 1.6; opacity: .65; }
+.wire.param { stroke: var(--soft); stroke-width: 1.2; }
+.wire.event { stroke: var(--accent); }
+.wire.back { stroke-dasharray: 6 4; }
+/* The measures are those of BOX in src/wiring/diagram.ts. */
+.box { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 22px; display: flex; flex-direction: column; }
+.box.input, .box.output { border-radius: 14px; }
+.box.delay { border-style: dashed; }
+.box .head { flex: none; height: 28px; line-height: 26px; display: flex; gap: 6px; padding: 0 8px; cursor: grab; touch-action: none; user-select: none; white-space: nowrap; }
+.box .head > * { overflow: hidden; text-overflow: ellipsis; }
+.box .head button { flex: none; margin-left: auto; padding: 0 2px; font-size: 12px; }
+.box .calls { color: var(--soft); min-width: 0; }
+.box .rows { flex: none; cursor: grab; touch-action: none; user-select: none; }
+.box .row { height: 22px; display: flex; justify-content: space-between; gap: 8px; padding: 0 8px; white-space: nowrap; }
+.box .inlet { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
+.box .inlet code { font-family: var(--mono); font-size: 11px; color: var(--text); margin-left: 6px; }
+.box .inlet code:first-child { margin-left: 0; }
+.box .outlet { margin-left: auto; color: var(--soft); }
+.box .body { flex: 1; min-height: 0; margin-top: 6px; border-top: 1px solid var(--line); display: flex; overflow: hidden; border-radius: 0 0 6px 6px; }
 .window { position: absolute; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .window.front { border-color: var(--soft); box-shadow: 0 2px 12px #0002; }
 .window > .bar { border-bottom: 1px solid var(--line); flex-wrap: wrap; cursor: grab; touch-action: none; user-select: none; }

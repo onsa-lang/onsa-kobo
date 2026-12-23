@@ -61,7 +61,7 @@ test('a drag turns a knob on its scale', async () => {
   await openFirst();
   await page.click('.sidebar button', 'voice');
   await page.click('[role=tab]', 'GUI');
-  await page.until(() => page.root.querySelector('.knob') !== null, 'knobs');
+  await page.until(() => page.root.querySelector('.knob[data-id=f0]') !== null, 'the knobs of voice');
   const dial = page.find('.knob[data-id=f0] .dial');
   const at = (type: string, clientY: number) => dial.dispatchEvent(new PointerEvent(type, { clientY, pointerId: 1, button: 0 }));
   at('pointerdown', 500);

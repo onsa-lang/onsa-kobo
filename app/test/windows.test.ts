@@ -36,7 +36,7 @@ const placeOf = (label: string) => {
   return [left, top, width, height].map(parseFloat);
 };
 const kept = (folder: MemoryFolder): Placed[] => readLayout(folder.files.get(LAYOUT)!).windows;
-const placed = (...windows: object[]) => writeLayout({ windows: windows as Placed[], rest: {} });
+const placed = (...windows: object[]) => writeLayout({ windows: windows as Placed[], boxes: {}, rest: {} });
 function drag(handle: Element, x: number, y: number) {
   const hand = (type: string, clientX: number, clientY: number) => handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true }));
   hand('pointerdown', 100, 100);
@@ -251,14 +251,14 @@ test('one window over all, and back', async () => {
 test('the file of the layout: a line for each window, and what is not known goes back', async () => {
   const text = '{\n  "version": 1,\n  "windows": [\n    { "flow": "a.b", "x": 1, "y": 2, "width": 300, "height": 200, "later": "{\\"x\\":1}" },\n    { "file": "a.onsa", "x": 1, "y": 2, "width": 300, "height": 200 }\n  ],\n  "more": {\n    "a": [\n      1\n    ]\n  }\n}\n';
   assert.equal(writeLayout(readLayout(text)), text);
-  assert.equal(writeLayout({ windows: [], rest: {} }), '{\n  "version": 1,\n  "windows": []\n}\n');
+  assert.equal(writeLayout({ windows: [], boxes: {}, rest: {} }), '{\n  "version": 1,\n  "windows": []\n}\n');
   for (const bad of ['{', '[]', '{"version": 2, "windows": []}', '{"version": 1}', '{"version": 1, "windows": [{"flow": "a.b", "x": 1}]}', '{"version": 1, "windows": [null]}']) {
     assert.throws(() => readLayout(bad), bad);
   }
   const project = await Project.open(new MemoryFolder('p', { [LAYOUT]: text }));
   let told = 0;
   const file = new LayoutFile(project, () => told++);
-  file.write([...file.windows]);
+  file.write({ windows: [...file.windows], boxes: {} }, () => true);
   assert.equal(project.unsaved(LAYOUT), false);
   assert.equal(told, 0);
   assert.deepEqual(project.tree(), {});

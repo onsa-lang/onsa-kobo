@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import { after, beforeEach, test } from 'node:test';
+import { Checker } from '../src/compiler/checker.ts';
+import type { FlowShape, Tree } from '../src/compiler/protocol.ts';
+import { LAYOUT } from '../src/host/paths.ts';
+import { readLayout } from '../src/project/layout.ts';
+import { MemoryFolder } from '../src/project/memory.ts';
+import { arrange, diagramOf, follow, inletAt, outletAt, sizeOf } from '../src/wiring/diagram.ts';
+import type { Places } from '../src/wiring/diagram.ts';
+import { request } from './compiler.ts';
+import type { Page } from './page.ts';
+import { editorIn, openPage } from './page.ts';
+
+const files = {
+  'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n',
+  'parts.onsa': `pub struct Wide {
+  l: F32,
+  r: F32,
+}
+
+pub flow osc(f0: F32 at param) -> F32 at sample {
+  let p = prev~(^q)
+  let q = p + f0 / sample_rate()
+  q
+}
+
+pub flow filter(x: F32 at sample, @param(min: 20.0, max: 8000.0, default: 800.0) cutoff: F32 at param) -> F32 at sample {
+  let y = prev~(^z)
+  let z = y + (x - y) * (cutoff / sample_rate())
+  z
+}
+
+pub flow split(x: F32 at sample) -> Wide at sample {
+  Wide { l: x, r: 0.0 - x }
+}
+`,
+  'main.onsa': `use parts.{Wide, filter, osc, split}
+
+@export
+pub flow main_patch(
+  @param(min: 20.0, max: 2000.0, default: 110.0)
+  pitch: F32 at param,
+  @param(min: 20.0, max: 8000.0, default: 800.0)
+  cutoff: F32 at param,
+) -> Wide at sample {
+  // 音の元
+  let osc1 = osc~(pitch)
+  let spare = osc~(3.0)
+  let back = prev~(^filter2)
+  let filter1 = filter~(osc1 + 0.5 * back, cutoff)
+  let filter2 = filter~(filter1, 500.0)
+  let split1 = split~(filter2)
+  let sum = split1.l + split1.r
+  let _ = spare
+  Wide { l: split1.l, r: sum }
+}
+`,
+};
+const edited = (from: string, to: string): Tree => ({ ...files, 'main.onsa': files['main.onsa'].replace(from, to) });
+function shapeOf(tree: Tree, path = 'main.main_patch'): FlowShape {
+  return request({ cmd: 'check', files: tree, flows: true }).flows!.find((f) => f.path === path)!;
+}
+const drawn = (tree: Tree = files) => diagramOf(shapeOf(tree), tree['main.onsa']!);
+const ends = (tree?: Tree) => {
+  const { boxes, wires } = drawn(tree);
+  const box = (id: string) => boxes.find((b) => b.id === id)!;
+  return wires.map((w) => {
+    const [out, inlet] = [box(w.from).outs[w.outlet]!.name, box(w.to).ins[w.inlet]!.label];
+    return `${w.from}${out && `.${out}`} ${w.back ? '~>' : '->'} ${w.to}${inlet && `:${inlet}`}`;
+  });
+};
+
+test('the boxes and the wires are those of the code', () => {
+  const { boxes } = drawn();
+  assert.deepEqual(boxes.map((b) => `${b.kind} ${b.id}`), [
+    'input pitch', 'input cutoff', 'flow osc1', 'flow spare', 'delay back', 'flow filter1', 'flow filter2', 'flow split1', 'expr sum', 'output _out']);
+  assert.deepEqual(ends(), [
+    'pitch -> osc1:f0', 'filter2 ~> back:x', 'osc1 -> filter1:x', 'back -> filter1:x', 'cutoff -> filter1:cutoff', 'filter1 -> filter2:x',
+    'filter2 -> split1:x', 'split1.l -> sum', 'split1.r -> sum', 'split1.l -> _out', 'sum -> _out']);
+  const filter1 = boxes.find((b) => b.id === 'filter1')!;
+  assert.deepEqual([filter1.calls, filter1.flow, filter1.ins], ['filter', 'parts.filter', [{ label: 'x', text: 'osc1 + 0.5 * back' }, { label: 'cutoff' }]]);
+  assert.deepEqual(boxes.find((b) => b.id === 'spare')!.ins, [{ label: 'f0', text: '3.0' }]);
+});
+
+test('code with errors has its diagram too', () => {
+  const all = ends();
+  // A loop without a delay, a name that is not there, a wrong type, too few arguments.
+  assert.deepEqual(ends(edited('0.5 * back', '0.5 * filter2')).filter((w) => w.endsWith('filter1:x')), ['osc1 -> filter1:x', 'filter2 -> filter1:x']);
+  assert.deepEqual(ends(edited('osc~(pitch)', 'osk~(pitch)')), all.map((w) => (w === 'pitch -> osc1:f0' ? 'pitch -> osc1:1' : w)));
+  assert.deepEqual(ends(edited('split~(filter2)', 'split~("a")')), all.filter((w) => w !== 'filter2 -> split1:x'));
+  assert.equal(ends(edited('filter~(filter1, 500.0)', 'filter~(filter1)')).length, all.length);
+  assert.equal(shapeOf(edited('split~(filter2)', 'split~(filter2')).read, false);
+});
+
+test('without places the boxes stand in the order of the sound, and none on another', () => {
+  for (const tree of [files, edited('0.5 * back', '0.5 * filter2')]) {
+    const diagram = drawn(tree);
+    const places = arrange(diagram, {});
+    const at = diagram.boxes.map((b) => ({ id: b.id, ...places[b.id]!, ...sizeOf(b) }));
+    for (const a of at) for (const b of at) {
+      if (a.id !== b.id) assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y, `${a.id} on ${b.id}`);
+    }
+    if (tree === files) for (const w of diagram.wires) if (!w.back) assert.ok(places[w.from]!.x < places[w.to]!.x, `${w.from} is left of ${w.to}`);
+  }
+});
+
+test('a new box finds a free place, and the others stay', () => {
+  const kept = arrange(drawn(), {});
+  const next = drawn(edited('  let sum', '  let more = filter~(split1.l, 100.0)\n  let _ = more\n  let sum'));
+  const places = arrange(next, kept);
+  for (const id of Object.keys(kept)) assert.equal(places[id], kept[id]);
+  assert.ok(places.more!.x > places.split1!.x);
+});
+
+test('a box keeps its place while its name is typed', () => {
+  const before = drawn();
+  const places = arrange(before, {});
+  const after = drawn({ ...files, 'main.onsa': files['main.onsa'].replaceAll('filter2', 'low') });
+  const next = arrange(after, follow(before, after, places));
+  assert.equal(next.low, places.filter2);
+  assert.equal(next.filter1, places.filter1);
+  assert.equal('filter2' in next, false);
+});
+
+test('a wire meets the box at its row', () => {
+  const [box] = drawn().boxes.filter((b) => b.id === 'split1');
+  const place = { x: 100, y: 200 };
+  assert.deepEqual(outletAt(box!, place, 0), { x: 290, y: 214 });
+  assert.deepEqual(outletAt(box!, place, 2), { x: 290, y: 200 + 28 + 33 });
+  assert.deepEqual(inletAt(place, 0), { x: 100, y: 200 + 28 + 11 });
+});
+
+// ---- on the page ----
+
+let page: Page;
+const pages: Page[] = [];
+beforeEach(async () => {
+  page = await openPage();
+  pages.push(page);
+});
+after(() => Promise.all(pages.map((p) => p.audio.close())));
+
+async function open(tree: Tree = files) {
+  const folder = new MemoryFolder('p', tree);
+  await openAgain(folder);
+  return folder;
+}
+async function openAgain(folder: MemoryFolder) {
+  page.picks.push(folder);
+  await page.click('button', 'フォルダを開く');
+  await page.until(() => page.root.querySelector('.window, .box') !== null, 'a window');
+}
+const box = (id: string) => page.find(`.box[data-id="${id}"]`);
+const ids = () => [...page.root.querySelectorAll('.box')].map((b) => b.getAttribute('data-id'));
+const placeOf = (id: string) => [parseFloat(box(id).style.left), parseFloat(box(id).style.top)];
+const kept = (folder: MemoryFolder) => readLayout(folder.files.get(LAYOUT)!);
+const main = () => editorIn(page.find('.window[aria-label="main.main_patch"]'));
+function drag(handle: Element, x: number, y: number) {
+  const hand = (type: string, clientX: number, clientY: number) => handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true }));
+  hand('pointerdown', 10, 10);
+  hand('pointermove', 10 + x, 10 + y);
+  hand('pointerup', 10 + x, 10 + y);
+}
+
+test('the diagram of a flow comes beside its window, follows the code and is kept', async () => {
+  const folder = await open();
+  await page.click('.window.front button', '図');
+  assert.equal(ids().length, 10);
+  assert.equal(page.root.querySelectorAll('.wire').length, 11);
+  assert.equal(page.root.querySelectorAll('.wire.back').length, 1);
+  const window = page.find('.window');
+  const right = parseFloat(window.style.left) + parseFloat(window.style.width);
+  for (const id of ids()) assert.ok(placeOf(id!)[0]! > right, 'not under the window');
+
+  const [x, y] = placeOf('osc1') as [number, number];
+  const wire = () => page.find('.wire[data-from=osc1]').getAttribute('d');
+  const before = wire();
+  drag(box('osc1').querySelector('.head')!, 15, 40);
+  assert.deepEqual(placeOf('osc1'), [x + 15, y + 40]);
+  assert.notEqual(wire(), before);
+  await page.app.save();
+  assert.equal(kept(folder).diagram, 'main.main_patch');
+  assert.deepEqual(kept(folder).boxes['main.main_patch']!.osc1, { x: x + 15, y: y + 40 });
+
+  main().replace('let osc1 =', 'let source =');
+  main().replace('(osc1 +', '(source +');
+  await page.app.save();
+  assert.deepEqual(placeOf('source'), [x + 15, y + 40]);
+  await page.app.save();
+  assert.deepEqual(kept(folder).boxes['main.main_patch']!.source, { x: x + 15, y: y + 40 });
+  assert.equal('osc1' in kept(folder).boxes['main.main_patch']!, false);
+
+  main().replace('filter~(filter1, 500.0)', 'filter~(source, 500.0)');
+  await page.app.save();
+  assert.ok(page.root.querySelector('.wire[data-from=source][data-to=filter2]'));
+
+  // With an error of the syntax the last one stays.
+  main().replace('split~(filter2)', 'split~(filter2');
+  await page.app.save();
+  assert.equal(ids().length, 10);
+  assert.match(page.find('.under-bar').textContent!, /前の図/);
+  main().replace('split~(filter2', 'split~(filter2)');
+  await page.app.save();
+  assert.doesNotMatch(page.find('.under-bar').textContent!, /前の図/);
+
+  const places = ids().map((id) => [id, placeOf(id!)]);
+  page = await openPage();
+  pages.push(page);
+  await openAgain(folder);
+  assert.deepEqual(ids().map((id) => [id, placeOf(id!)]), places);
+  await page.click('[aria-label=図を閉じる]');
+  assert.deepEqual(ids(), []);
+  await page.app.save();
+  assert.equal(kept(folder).diagram, undefined);
+  assert.equal(Object.keys(kept(folder).boxes['main.main_patch']!).length, 10, 'for the next time');
+});
+
+test('an open box has the code of its part, and the wires stay on it', async () => {
+  const folder = await open();
+  await page.click('.window.front button', '図');
+  assert.equal(box('back').querySelector('button'), null);
+  const from = () => Number(/^M([\d.]+)/.exec(page.find('.wire[data-from=filter1]').getAttribute('d')!)![1]);
+  const before = from();
+  box('filter1').querySelector('button')!.click();
+  const inside = editorIn(box('filter1'));
+  assert.match(inside.text, /pub flow filter/);
+  assert.equal(from() - before, 440 - 190);
+  // Its text is that of the file, for every other box and window too.
+  box('filter2').querySelector('button')!.click();
+  inside.replace('let z = y', 'let z = 0.5 * y');
+  assert.match(editorIn(box('filter2')).text, /0\.5 \* y/);
+  assert.equal(page.app.unsaved, true);
+  await page.app.save();
+  assert.match(folder.files.get('parts.onsa')!, /0\.5 \* y/);
+  assert.equal(editorIn(box('filter1')).view, inside.view, 'the editor stays through a check');
+  drag(box('filter1').querySelector('.corner')!, 20, 30);
+  await page.app.save();
+  const { width, height } = kept(folder).boxes['main.main_patch']!.filter1!;
+  assert.deepEqual([width, height], [460, 310]);
+  box('filter1').querySelector('button')!.click();
+  assert.equal(box('filter1').querySelector('.cm-editor'), null);
+  assert.equal(from(), before);
+});
+
+test('a double click on a box shows its line', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  await page.click('.window.front [role=tab]', 'GUI');
+  box('split1').querySelector('.head')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  assert.equal(main().selected, 'let split1 = split~(filter2)');
+  assert.equal(page.find('.window.front [aria-selected=true]').textContent, 'コード');
+});
+
+test('a diagram that was open with a broken flow gets its places when it is mended', async () => {
+  const places: Places = Object.fromEntries(drawn().boxes.map((b, i) => [b.id, { x: 10 * i, y: 60 * i }]));
+  await open({
+    ...edited('split~(filter2)', 'split~(filter2'),
+    [LAYOUT]: JSON.stringify({ version: 1, windows: [{ flow: 'main.main_patch', x: 900, y: 0, width: 500, height: 400 }], diagram: 'main.main_patch', boxes: { 'main.main_patch': places } }),
+  });
+  assert.deepEqual(ids(), []);
+  main().replace('split~(filter2', 'split~(filter2)');
+  await page.app.save();
+  assert.deepEqual(placeOf('split1'), [70, 420]);
+});
+
+test('a compiler of the version before is told', async () => {
+  const told: (string | undefined)[] = [];
+  const answer = { exit: 2, error: 'unknown field `flows`, expected `files` or `path` at line 1' };
+  await new Checker({ request: async () => answer }, () => files, (r) => told.push(r.failure)).now();
+  assert.match(told[0]!, /npm run compiler/);
+});

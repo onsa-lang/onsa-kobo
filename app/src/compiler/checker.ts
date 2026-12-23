@@ -1,13 +1,13 @@
 // When to check, and what stays on the screen meanwhile (docs/design/onsalang.md). One request at a time:
 // what changes while it runs is checked once after it, with the text of that moment.
 import type { CompilerClient } from './client.ts';
-import type { Diagnostic, FlowName, Tree } from './protocol.ts';
-import { flowsOf } from './protocol.ts';
+import type { Diagnostic, FlowName, FlowShape, Tree } from './protocol.ts';
 
 export interface CheckResult {
   diagnostics: readonly Diagnostic[];
-  /** The flows of the last sources without errors: the compiler lists none while there are errors. */
+  /** The flows whose heading can be read. The same list while the names are the same. */
   flows: readonly FlowName[];
+  shapes: readonly FlowShape[];
   /** Why there is no result for the text of now. The rest is then of the check before. */
   failure: string | undefined;
   /** The sources that were checked: the places of the diagnostics are in these texts. */
@@ -29,7 +29,7 @@ export class Checker {
   #running: Promise<void> | undefined;
   #again = false;
   #generation = 0;
-  #result: CheckResult = { diagnostics: [], flows: [], failure: undefined, files: {}, took: 0 };
+  #result: CheckResult = { diagnostics: [], flows: [], shapes: [], failure: undefined, files: {}, took: 0 };
 
   constructor(compiler: Pick<CompilerClient, 'request'>, tree: () => Tree, told: (result: CheckResult) => void) {
     this.#compiler = compiler;
@@ -54,7 +54,7 @@ export class Checker {
   /** Another project: nothing of the old one stays. */
   reset(): void {
     this.#generation++;
-    this.#result = { diagnostics: [], flows: [], failure: undefined, files: {}, took: 0 };
+    this.#result = { diagnostics: [], flows: [], shapes: [], failure: undefined, files: {}, took: 0 };
     this.#told(this.#result);
   }
 
@@ -73,12 +73,16 @@ export class Checker {
 
   async #check(files: Tree): Promise<Omit<CheckResult, 'took'>> {
     const old = this.#result;
-    const checked = await this.#compiler.request({ cmd: 'check', files });
-    if (!checked.diagnostics) return { ...old, failure: checked.error ?? `終了コード ${checked.exit}` };
-    const { diagnostics } = checked;
-    if (checked.exit !== 0) return { diagnostics, flows: old.flows, failure: undefined, files };
-    const listed = await this.#compiler.request({ cmd: 'interface', files });
-    if (!listed.interface) return { diagnostics, flows: old.flows, failure: listed.error, files };
-    return { diagnostics, flows: flowsOf(listed.interface), failure: undefined, files };
+    const checked = await this.#compiler.request({ cmd: 'check', files, flows: true });
+    if (!checked.diagnostics) {
+      const before = checked.exit === 2 && checked.error?.includes('unknown field `flows`');
+      const failure = before ? 'コンパイラが前の版です。`npm run compiler` で作り直し、読み直してください' : checked.error ?? `終了コード ${checked.exit}`;
+      return { ...old, failure };
+    }
+    const { diagnostics, flows: shapes } = checked;
+    // An error in onsa.toml stops the compiler before the sources.
+    if (!shapes) return { ...old, diagnostics, failure: undefined, files };
+    const flows = shapes.map((f) => ({ path: f.path, name: f.name, file: f.file, exported: f.export }));
+    return { diagnostics, flows: JSON.stringify(flows) === JSON.stringify(old.flows) ? old.flows : flows, shapes, failure: undefined, files };
   }
 }

@@ -1,4 +1,4 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10, KT-11). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -81,6 +81,13 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       .find((e) => (e.textContent ?? '').includes(words));
     if (!found) throw new Error(`画面に ${selector}「${words}」がありません`);
     return found;
+  };
+  const drag = (handle: HTMLElement, x: number, y: number) => {
+    const hand = (type: string, clientX: number, clientY: number) =>
+      handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+    hand('pointerdown', 0, 0);
+    hand('pointermove', x, y);
+    hand('pointerup', x, y);
   };
   const ms = (n: number) => `${n.toFixed(0)} ms`;
   const waited = (time: number) => {
@@ -258,13 +265,6 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     }],
     ['ウィンドウを動かし、大きさを変える', async () => {
       const window = at('echo.echo');
-      const drag = (handle: HTMLElement, x: number, y: number) => {
-        const hand = (type: string, clientX: number, clientY: number) =>
-          handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
-        hand('pointerdown', 0, 0);
-        hand('pointermove', x, y);
-        hand('pointerup', x, y);
-      };
       const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = window;
       drag(find('.window.front .bar'), 30, 20);
       drag(find('.window.front .corner'), -40, -50);
@@ -305,6 +305,44 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       } finally {
         await store.removeEntry(name, { recursive: true });
       }
+    }],
+    ['flow のつながりを図にする', async () => {
+      find('header button', '見本').click();
+      await until('見本が開きません', () => root.querySelector('.window[aria-label="echo.echo"]') !== null);
+      find('.sidebar button', 'voice').click();
+      find('.window.front .bar button', '図').click();
+      await until('箱が出ません', () => root.querySelector('.box') !== null);
+      const box = (id: string) => find(`.box[data-id="${id}"]`);
+      const boxes = [...root.querySelectorAll<HTMLElement>('.box')];
+      for (const b of boxes) {
+        const last = [...b.querySelectorAll('.head, .row')].at(-1)!;
+        if (last.getBoundingClientRect().bottom > b.getBoundingClientRect().bottom + 1) throw new Error(`${b.dataset.id} の行が、箱からはみ出しています`);
+      }
+      // The ends of the wires are computed and not measured: they have to meet the boxes and rows of the style sheet.
+      const off = () => {
+        const origin = find('.wires').getBoundingClientRect();
+        const far = (id: string, side: 'left' | 'right', x: number, y: number) => {
+          const heights = [...box(id).querySelectorAll('.head, .row')].map((e) => e.getBoundingClientRect()).map((r) => Math.abs((r.top + r.bottom) / 2 - origin.top - y));
+          return Math.max(Math.abs(box(id).getBoundingClientRect()[side] - origin.left - x), Math.min(...heights));
+        };
+        return Math.max(...[...root.querySelectorAll<SVGElement>('.wire')].map((w) => {
+          const at = w.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number);
+          return Math.max(far(w.dataset.from!, 'right', at[0]!, at[1]!), far(w.dataset.to!, 'left', at[6]!, at[7]!));
+        }));
+      };
+      const wires = root.querySelectorAll('.wire').length;
+      if (boxes.length !== 8 || wires !== 8) throw new Error(`箱が ${boxes.length} 個、線が ${wires} 本です`);
+      const { offsetLeft: x, offsetTop: y } = box('src');
+      drag(find('.box[data-id=src] .head'), 25, 40);
+      if (box('src').offsetLeft !== x + 25 || box('src').offsetTop !== y + 40) throw new Error('箱が動きません');
+      find('.box[data-id=src] button').click();
+      await until('箱の中にコードが出ません', () => root.querySelector('.box[data-id=src] .cm-line .cm-keyword') !== null);
+      if (box('src').offsetHeight < 200) throw new Error('箱が開いていません');
+      const worst = off();
+      if (worst > 2) throw new Error(`線の端が、箱から ${worst.toFixed(1)} px ずれています`);
+      find('[aria-label="図を閉じる"]').click();
+      if (root.querySelector('.box')) throw new Error('図が閉じません');
+      return `箱 ${boxes.length} 個、線 ${wires} 本、線の端のずれ ${worst.toFixed(1)} px`;
     }],
     ['保存していない変更が残っていない', async () => {
       if (app.unsaved) throw new Error('残っています');

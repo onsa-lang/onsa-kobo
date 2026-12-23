@@ -2,7 +2,7 @@
 
 - 渡す先: 手元の M7 の作業。書いた日: 2026-12-23（クラウド）。見た版: onsalang の `dev` の `216c49bba`。
 - 使う側: Onsa Kobo の段 2（配線の図、KT-11〜13）。約束としては、まだ誰も了承していない。
-- 試作: [`2026-12-23-flow-structure.patch`](2026-12-23-flow-structure.patch)（onsalang の clone で `git apply` すると当たる。`onsa_driver` に新しいファイル一つと、`onsa_web` の 19 行）。M7 の枝には入れていない。
+- 試作: [`compiler/patches/flows.patch`](../../compiler/patches/flows.patch)（onsalang の clone で `git apply` すると当たる。`onsa_driver` に新しいファイル一つと、`onsa_web` の 19 行）。M7 の枝には入れていない。Kobo はこれを仮に当てて使っている（KD-20）。
 
 ## 1. 要ること
 
@@ -44,7 +44,7 @@
         "args": [ { "span": [12,20,12,28],
                     "reads": [ { "name": "filter2", "span": [12,20,12,28], "back": true, "whole": true } ] } ] } },
     { "names": ["filter1"], "span": [13,3,13,59], "name_span": [13,7,13,14], "ty": "F32", "clock": "sample",
-      "value": { "span": [13,17,13,59], "kind": "flow", "name": "filter", "flow": "parts.filter",
+      "value": { "span": [13,17,13,59], "kind": "flow", "name": "filter", "flow": "parts.filter", "out": { "ty": "F32", "clock": "sample" },
         "args": [
           { "span": [13,25,13,42], "port": { "name": "x", "ty": "F32", "clock": "sample" },
             "reads": [ { "name": "osc1", "span": [13,25,13,29] }, { "name": "back", "span": [13,38,13,42] } ] },
@@ -65,6 +65,7 @@
 | `fields` | 型が struct の時の、欄の名前と型。左右などの口を分けて見せるのに使う |
 | `kind` | `flow`（部品の呼び出し）、`delay`（`prev`・`delay`・`vdelay`）、`expr`（ほかの全て。`par~`、`match~` なども） |
 | `flow` | 呼び先の経路。名前が見つからない時は無い |
+| `out` | 呼び先の出力。本体に誤りがあって `let` の型が無い時も、口を描ける |
 | `args` | 引数ごと。`port` は呼び先の入力。引数が多すぎる時の余りには付かない |
 | `modifiers` | `.down~(4)` など。名前、範囲、引数 |
 | `reads` | 読んでいる入力か `let` の名前。`split1.l` なら `fields: ["l"]`。`expr` では値の全体、`flow` と `delay` では引数ごと |

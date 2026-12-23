@@ -5,7 +5,7 @@ export type Tree = Readonly<Record<string, string>>;
 
 export type Query =
   | { cmd: 'version' }
-  | { cmd: 'check'; files: Tree }
+  | { cmd: 'check'; files: Tree; flows?: boolean }
   | { cmd: 'fmt'; files: Tree; path: string }
   | { cmd: 'interface'; files: Tree }
   | { cmd: 'audition'; files: Tree; flow: string }
@@ -20,6 +20,8 @@ export interface Answer {
   diagnostics?: Diagnostic[];
   files?: Record<string, Uint8Array<ArrayBuffer>>;
   interface?: Interface;
+  /** What `flows` of `check` asks for (compiler/patches, KD-20). */
+  flows?: FlowShape[];
 }
 
 /** Lines and columns count from 1; a column counts Unicode scalar values, and the end is not included. */
@@ -46,6 +48,49 @@ export interface Fix {
   edits: { span: Span; replace: string }[];
 }
 
+/** `[line, col, end_line, end_col]`, counted as in `Span`. */
+export type At = [number, number, number, number];
+
+/** A flow as it is written, also when its code has errors. What is not known is absent. */
+export interface FlowShape {
+  path: string;
+  file: string;
+  name: string;
+  export: boolean;
+  name_span: At;
+  /** False when the body has an error of the syntax: `lets` is then empty, and there is no `output`. */
+  read: boolean;
+  out: Omit<PortShape, 'name'>;
+  inputs: (PortShape & { span: At })[];
+  lets: { names: string[]; span: At; name_span: At; ty?: string; clock?: string; fields?: [string, string][]; value: ValueShape }[];
+  output?: ValueShape;
+}
+
+export interface PortShape {
+  name: string;
+  ty?: string;
+  clock?: string;
+  /** Of a struct: the names and the types. */
+  fields?: [string, string][];
+}
+
+/** Another `kind` than these is to be taken as `expr`. */
+export type ValueShape = { span: At } & (
+  | { kind: 'flow'; name: string; flow?: string; out?: Omit<PortShape, 'name'>; args: ArgShape[]; modifiers?: ModifierShape[] }
+  | { kind: 'delay'; name: string; args: ArgShape[]; modifiers?: ModifierShape[] }
+  | { kind: 'expr'; reads: ReadShape[] }
+);
+export interface ArgShape { span: At; port?: PortShape; reads: ReadShape[] }
+export interface ModifierShape { name: string; span: At; args: ArgShape[] }
+
+export interface ReadShape {
+  name: string;
+  fields?: string[];
+  span: At;
+  back?: boolean;
+  whole?: boolean;
+}
+
 export interface Interface {
   package: string;
   modules: { path: string; items: InterfaceItem[] }[];
@@ -64,11 +109,6 @@ export interface FlowName {
   name: string;
   file: string;
   exported: boolean;
-}
-
-export function flowsOf(i: Interface): FlowName[] {
-  return i.modules.flatMap((m) => m.items.filter((item) => item.kind === 'flow')
-    .map((item) => ({ ...flowAt(`${m.path}.${item.name}`), exported: item.export === true })));
 }
 
 /** The name and the file that are in the path of a flow. */

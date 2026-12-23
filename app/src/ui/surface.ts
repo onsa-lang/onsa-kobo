@@ -1,7 +1,9 @@
 // The wide surface that holds the windows: where each one is, which is in front, and the hands that move
-// them. It knows nothing of what is in a window but that its bar has the class `bar`.
+// them. It knows nothing of what is in a window but that its bar has the class `bar`. Under the windows there may be
+// one thing more, which has its own places.
 import type { Place } from '../project/layout.ts';
 import { h, put } from './dom.ts';
+import { drag } from './drag.ts';
 
 const GAP = 12;
 const LEAST = { width: 260, height: 140 };
@@ -20,6 +22,15 @@ export interface Hands {
   raised(): void;
 }
 
+/** What stands under the windows. */
+export interface Under {
+  element: HTMLElement;
+  /** Stays at the top while the surface moves. */
+  bar: HTMLElement;
+  /** The places that it takes, which a new window leaves free. */
+  readonly taken: readonly Place[];
+}
+
 export class Surface {
   readonly element: HTMLElement;
   #inner = h('div', { class: 'surface' });
@@ -30,15 +41,37 @@ export class Surface {
   #filled: string | undefined;
   /** Free room at the right and below, only while a hand moves a window. */
   #room = 0;
+  #under: Under | undefined;
+  #bar = h('div', { class: 'under-bar', hidden: true });
 
   constructor(hands: Hands) {
     this.#hands = hands;
-    this.element = h('main', { class: 'stage' }, this.#empty, this.#inner);
+    this.element = h('main', { class: 'stage' }, this.#empty, this.#bar, this.#inner);
   }
 
   /** What to say while there is no window. */
   set hint(words: string) {
     put(this.#empty, words);
+  }
+
+  set under(under: Under | undefined) {
+    this.#under?.element.remove();
+    this.#under = under;
+    put(this.#bar, under?.bar);
+    this.#bar.hidden = !under;
+    if (under) this.#inner.prepend(under.element);
+    this.#stack();
+  }
+
+  /** What is under the windows has another size. */
+  grown(room: boolean): void {
+    this.#room = room ? ROOM : 0;
+    this.#measure();
+  }
+
+  /** Beside the windows, at the top. */
+  beside(size: { width: number; height: number }): Place {
+    return freePlace(this.#places(), size, Infinity);
   }
 
   /** The ids, from the front to the back. */
@@ -124,12 +157,12 @@ export class Surface {
       element.style.zIndex = String(i + 1);
       element.classList.toggle('front', i === all.length - 1);
     });
-    this.#empty.hidden = this.#frames.size > 0;
+    this.#empty.hidden = this.#frames.size > 0 || this.#under !== undefined;
     this.#measure();
   }
 
   #measure(): void {
-    const places = [...this.#frames.values()].map((f) => f.place);
+    const places = [...this.#places(), ...this.#under?.taken ?? []];
     const end = (far: (p: Place) => number) => places.length ? `${Math.max(...places.map(far)) + GAP + this.#room}px` : '0';
     Object.assign(this.#inner.style, { width: end((p) => p.x + p.width), height: end((p) => p.y + p.height) });
   }
@@ -142,32 +175,28 @@ export class Surface {
       width: Math.round(half >= 420 ? half : Math.max(LEAST.width, view.width - 2 * GAP)),
       height: Math.max(LEAST.height, Math.min(720, view.height - 2 * GAP)),
     };
-    return freePlace([...this.#frames.values()].map((f) => f.place), size, view.width);
+    return freePlace([...this.#places(), ...this.#under?.taken ?? []], size, view.width);
+  }
+
+  #places(): Place[] {
+    return [...this.#frames.values()].map((f) => f.place);
   }
 
   #drag(handle: HTMLElement, id: string, to: (from: Place, x: number, y: number) => Place): void {
-    let held: { pointer: number; x: number; y: number; from: Place } | undefined;
-    handle.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || this.#filled !== undefined || (e.target as Element).closest('button, input, select')) return;
-      held = { pointer: e.pointerId, x: e.clientX, y: e.clientY, from: this.#frames.get(id)!.place };
-      handle.setPointerCapture(e.pointerId);
+    drag(handle, () => {
+      const from = this.place(id);
+      if (!from || this.#filled !== undefined) return undefined;
       this.#room = ROOM;
-      e.preventDefault();
+      return {
+        move: (x, y) => this.move(id, to(from, x, y)),
+        end: () => {
+          this.#room = 0;
+          this.#measure();
+          const now = this.place(id);
+          if (now && (['x', 'y', 'width', 'height'] as const).some((k) => now[k] !== from[k])) this.#hands.moved();
+        },
+      };
     });
-    handle.addEventListener('pointermove', (e) => {
-      if (held?.pointer === e.pointerId) this.move(id, to(held.from, e.clientX - held.x, e.clientY - held.y));
-    });
-    const end = (e: PointerEvent) => {
-      if (held?.pointer !== e.pointerId) return;
-      const { from } = held;
-      held = undefined;
-      this.#room = 0;
-      this.#measure();
-      const now = this.place(id);
-      if (now && (['x', 'y', 'width', 'height'] as const).some((k) => now[k] !== from[k])) this.#hands.moved();
-    };
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
   }
 }
 

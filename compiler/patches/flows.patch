@@ -1,33 +1,9 @@
-diff --git a/crates/onsa_driver/examples/same_reads.rs b/crates/onsa_driver/examples/same_reads.rs
-new file mode 100644
-index 000000000..86e1724f9
---- /dev/null
-+++ b/crates/onsa_driver/examples/same_reads.rs
-@@ -0,0 +1,18 @@
-+use onsa_driver::{Loaded, PackageInput};
-+fn main() {
-+    let (mut files, mut flows, mut bad, mut kinds) = (0, 0, 0, [0usize; 3]);
-+    for path in std::env::args().skip(1) {
-+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-+        let Ok(mut loaded) = Loaded::from_input(PackageInput::single_file("m.onsa", &text)) else { continue };
-+        let Ok(analyzed) = onsa_driver::analyze_loaded(&mut loaded) else { continue };
-+        files += 1;
-+        let (n, d) = onsa_driver::flows::differs_from_plan(&loaded.sources, &analyzed);
-+        flows += n;
-+        for f in onsa_driver::flows::flows(&loaded.sources, &analyzed) {
-+            for l in &f.lets { kinds[match l.value.kind { onsa_driver::flows::Kind::Flow { ref flow, .. } => { if flow.is_none() && analyzed.diagnostics.is_empty() { println!("{path}: a flow not found: {}", f.path); } 0 }, onsa_driver::flows::Kind::Delay { .. } => 1, _ => 2 }] += 1; }
-+        }
-+        bad += d.len();
-+        for m in d { println!("{path}: {m}"); }
-+    }
-+    println!("{files} files, {flows} planned flows, {bad} differ; lets: {kinds:?} (flow, delay, expr)");
-+}
 diff --git a/crates/onsa_driver/src/flows.rs b/crates/onsa_driver/src/flows.rs
 new file mode 100644
-index 000000000..23058d324
+index 000000000..d56a9c078
 --- /dev/null
 +++ b/crates/onsa_driver/src/flows.rs
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,386 @@
 +//! The flows of a package for a diagram that is drawn from the code and written back to it: their names,
 +//! ports, `let`s and output, what each argument reads, and where each is in the source.
 +//!
@@ -118,6 +94,9 @@ index 000000000..23058d324
 +        name: String,
 +        #[serde(skip_serializing_if = "Option::is_none")]
 +        flow: Option<String>,
++        /// The output of that flow, known also when this body has an error.
++        #[serde(skip_serializing_if = "Option::is_none")]
++        out: Option<Port>,
 +        args: Vec<Arg>,
 +        #[serde(skip_serializing_if = "Vec::is_empty")]
 +        modifiers: Vec<Modifier>,
@@ -204,6 +183,12 @@ index 000000000..23058d324
 +        Some(Port { name: input.name.clone(), span: None, ty: self.typed(input.ty, input.caller_clock(), input.span) })
 +    }
 +
++    fn out(&self, flow: DefId) -> Option<Port> {
++        let def = self.a.def(flow);
++        let decl = def.as_flow()?;
++        Some(Port { name: String::new(), span: None, ty: self.typed(decl.out, decl.out_clock, def.span) })
++    }
++
 +    /// The flow that the path `p`, and the fields after it, name in this module.
 +    fn flow(&self, p: &Path) -> Option<DefId> {
 +        match self.a.resolve_path(self.module, p).ok()? {
@@ -288,7 +273,7 @@ index 000000000..23058d324
 +                }
 +                let name = p.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(".");
 +                modifiers.reverse();
-+                break Kind::Flow { name, flow: found.map(|f| self.a.qualified_name(f)), args, modifiers };
++                break Kind::Flow { name, flow: found.map(|f| self.a.qualified_name(f)), out: found.and_then(|f| self.out(f)), args, modifiers };
 +            }
 +            let ExprKind::Field { base, name } = &self.ast.expr(*callee).kind else { break Kind::Expr { reads: self.reads(e, false) } };
 +            modifiers.push(Modifier { name: name.name.clone(), span: self.at(name.span), args: plain(args, false) });
@@ -353,7 +338,7 @@ index 000000000..23058d324
 +        inputs: decl.inputs.iter().map(|i| Port {
 +            name: i.name.clone(), span: Some(cx.at(i.name_span)), ty: cx.typed(i.ty, i.caller_clock(), i.span),
 +        }).collect(),
-+        out: Port { name: String::new(), span: None, ty: cx.typed(decl.out, decl.out_clock, def.span) },
++        out: cx.out(id)?,
 +        lets: made,
 +        output: block.tail.map(|t| cx.value(t)),
 +    })
@@ -417,22 +402,6 @@ index e7fbc9932..a9f0bafe4 100644
  pub mod graph;
  mod input;
  pub mod interface;
-diff --git a/crates/onsa_web/examples/ask.rs b/crates/onsa_web/examples/ask.rs
-new file mode 100644
-index 000000000..1a223b213
---- /dev/null
-+++ b/crates/onsa_web/examples/ask.rs
-@@ -0,0 +1,10 @@
-+// Prints the answer to the request on stdin, and the milliseconds it took.
-+fn main() {
-+    let text = std::io::read_to_string(std::io::stdin()).unwrap();
-+    for line in text.lines() {
-+        let from = std::time::Instant::now();
-+        let a = onsa_web::answer(line);
-+        eprintln!("{:.1} ms, {} bytes", from.elapsed().as_secs_f64() * 1000.0, a.json.len());
-+        println!("{}", a.json);
-+    }
-+}
 diff --git a/crates/onsa_web/src/lib.rs b/crates/onsa_web/src/lib.rs
 index 6b2cbd37d..93177dc8f 100644
 --- a/crates/onsa_web/src/lib.rs

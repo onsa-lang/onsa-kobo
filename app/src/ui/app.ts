@@ -14,7 +14,10 @@ import { LayoutFile, keyOf } from '../project/layout.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Project } from '../project/project.ts';
 import { FlowWindow } from '../window/flow-window.ts';
+import { arrange, diagramOf, follow, sizeOf } from '../wiring/diagram.ts';
+import type { Box, Places } from '../wiring/diagram.ts';
 import { CodePane, format } from './code-pane.ts';
+import { DiagramView } from './diagram-view.ts';
 import type { MakeEditor } from './editor.ts';
 import { h, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
@@ -44,12 +47,15 @@ export class App {
 
   #project: Project | undefined;
   #checker: Checker;
-  #check: CheckResult = { diagnostics: [], flows: [], failure: undefined, files: {}, took: 0 };
+  #check: CheckResult = { diagnostics: [], flows: [], shapes: [], failure: undefined, files: {}, took: 0 };
   /** By flow: the values of the knobs stay when a window is closed and opened again. */
   #models = new Map<string, FlowWindow>();
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
+  /** The diagram on the surface, and the boxes that are open in it. */
+  #diagram: { flow: string; view: DiagramView; note: HTMLElement; kept?: Places | undefined } | undefined;
+  #boxPanes = new Map<object, CodePane>();
   /** Where the closed windows were, for as long as the project is open. */
   #left = new Map<string, Placed>();
   #changed = 0;
@@ -126,6 +132,7 @@ export class App {
     const project = await Project.open(folder);
     this.#round++;
     for (const key of [...this.#views.keys()]) this.#close(key);
+    this.#hideDiagram();
     this.#models.clear();
     this.#left.clear();
     this.#project = project;
@@ -149,7 +156,7 @@ export class App {
     await this.#checker.now();
     if (this.#project !== project) return;
     this.#arrange();
-    if (this.#views.size > 0) return;
+    if (this.#views.size > 0 || this.#diagram) return;
     // Straight to something that sounds.
     const flow = this.#check.flows.find((f) => f.exported) ?? this.#check.flows[0];
     const file = this.#check.diagnostics[0]?.span.file ?? project.paths.find((p) => p !== LAYOUT);
@@ -201,7 +208,7 @@ export class App {
       for (const w of windows) {
         const flow = w.flow === undefined ? undefined : this.#models.get(w.flow);
         const { flow: _, file: __, ...rest } = w;
-        const target: Target = w.flow === undefined ? { file: to } : { flow: `${to.replace(/\.onsa$/, '').replaceAll('/', '.')}.${w.flow.split('.').at(-1)}` };
+        const target: Target = w.flow === undefined ? { file: to } : { flow: moved(w.flow, to) };
         if (flow && target.flow !== undefined) {
           this.#models.delete(flow.flow);
           flow.flow = target.flow;
@@ -211,7 +218,15 @@ export class App {
         this.#left.set(keyOf(w), w);
         this.#open(target, { ...target, ...rest });
       }
-      if (windows.length === 0) return this.openFile(to);
+      for (const flow of this.#layout!.drawn) if (flowAt(flow).file === path) this.#layout!.moveBoxes(flow, moved(flow, to));
+      // The path of its diagram too.
+      const drawn = this.#diagram?.flow;
+      if (drawn !== undefined && flowAt(drawn).file === path) {
+        const boxes = this.#diagram!.view.places;
+        this.#hideDiagram();
+        this.#showDiagram(moved(drawn, to), boxes);
+      }
+      if (windows.length === 0 && drawn === this.#diagram?.flow) return this.openFile(to);
       void this.#rebuild(false);
       this.#keepPlaces();
     });
@@ -224,6 +239,7 @@ export class App {
 
   /** The files on the screen may be gone. */
   #filesChanged(): void {
+    this.#diagram?.view.shut((inside) => !this.#project?.file(this.#boxPanes.get(inside)!.path));
     for (const [key, view] of [...this.#views]) if (!this.#project?.file(view.code.path)) this.#close(key);
     this.#drawFrame();
   }
@@ -247,7 +263,14 @@ export class App {
 
   /** Into the file of the layout, which is written with the others at a save. */
   #keepPlaces(): void {
-    this.#layout?.write(this.#windows());
+    const drawn = this.#diagram;
+    // While the code has errors, a box that is gone may come back.
+    const clean = this.#check.diagnostics.length === 0;
+    this.#layout?.write({
+      windows: this.#windows(),
+      ...(drawn && { diagram: drawn.flow }),
+      boxes: drawn ? { [drawn.flow]: { ...(clean ? {} : this.#layout.boxes(drawn.flow)), ...drawn.view.places } } : {},
+    }, (flow) => this.#hasFlow(flow));
     this.#drawFrame();
   }
 
@@ -261,6 +284,11 @@ export class App {
       } else {
         this.#open(w, w);
       }
+    }
+    const { diagram } = this.#layout!;
+    if (diagram !== undefined && (this.#diagram?.flow !== diagram || !same(this.#layout!.boxes(diagram), this.#diagram.view.places))) {
+      this.#hideDiagram();
+      this.#showDiagram(diagram, this.#layout!.boxes(diagram));
     }
     void this.#rebuild(false);
     this.#say();
@@ -295,13 +323,18 @@ export class App {
     return this.#views.get(key);
   }
 
+  /** An error of the syntax can hide a flow from the compiler, so this looks for the words too. */
+  #hasFlow(path: string): boolean {
+    const { file, name } = flowAt(path);
+    const text = this.#project?.file(file)?.text;
+    if (text === undefined) return false;
+    return this.#check.flows.some((f) => f.path === path) || [...text.matchAll(/\bflow\s+(\w+)/g)].some((m) => m[1] === name);
+  }
+
   /** Nothing opens when there is no such flow or file. The caller has the flow built. */
   #open(target: Target, placed?: Placed): boolean {
     const flow = target.flow === undefined ? undefined : flowAt(target.flow);
-    const text = this.#project?.file(flow?.file ?? target.file!)?.text;
-    // While there are errors the compiler lists no flows, so this looks for the words.
-    const written = (name: string) => [...text!.matchAll(/\bflow\s+(\w+)/g)].some((m) => m[1] === name);
-    if (text === undefined || (flow && !this.#check.flows.some((f) => f.path === flow.path) && !written(flow.name))) return false;
+    if (flow ? !this.#hasFlow(flow.path) : !this.#project?.file(target.file!)) return false;
     const key = keyOf(target);
     const around = {
       format: (path: string) => void this.#format(path),
@@ -313,6 +346,7 @@ export class App {
         this.#keepPlaces();
       },
       changed: () => this.#drawSound(),
+      ...(target.flow !== undefined && { diagram: () => this.#toggleDiagram(target.flow) }),
     };
     if (flow) {
       let model = this.#models.get(flow.path);
@@ -339,6 +373,101 @@ export class App {
     view.close();
     this.#surface.remove(key);
     this.#drawSound();
+  }
+
+  // ---- the diagram ----
+
+  #toggleDiagram(flow: string): void {
+    const on = this.#diagram?.flow !== flow;
+    this.#hideDiagram();
+    if (on) {
+      this.#showDiagram(flow, this.#layout?.boxes(flow) ?? {});
+      this.#diagram?.view.element.querySelector('.box')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+    this.#keepPlaces();
+  }
+
+  #hideDiagram(): void {
+    this.#diagram?.view.close();
+    this.#diagram = undefined;
+    this.#surface.under = undefined;
+  }
+
+  #showDiagram(flow: string, kept: Places): void {
+    const view = new DiagramView({
+      opens: (box) => this.#check.shapes.some((s) => s.path === box.flow),
+      inside: (box) => this.#inside(box),
+      reveal: (id) => this.#revealBox(flow, id),
+      moved: () => this.#keepPlaces(),
+      grown: (room) => this.#surface.grown(room),
+    });
+    const note = h('span', { class: 'note' });
+    const bar = h('div', { class: 'bar' }, h('strong', { title: flow }, `図: ${flowAt(flow).name}`),
+      h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.#drawDiagram({}); this.#keepPlaces(); } }, '並べ直す'), note,
+      h('button', { class: 'plain close', 'aria-label': '図を閉じる', title: '図を閉じる', onclick: () => this.#toggleDiagram(flow) }, '×'));
+    this.#diagram = { flow, view, note };
+    this.#surface.under = { element: view.element, bar, get taken() { return view.taken; } };
+    this.#drawDiagram(kept);
+  }
+
+  /** From the code that was checked last. While it cannot be read, what was drawn stays. */
+  #drawDiagram(kept?: Places): void {
+    if (!this.#diagram) return;
+    const { flow, view, note } = this.#diagram;
+    const shape = this.#check.shapes.find((s) => s.path === flow);
+    view.element.classList.toggle('old', !shape?.read);
+    put(note, !shape ? 'この flow がありません' : !shape.read ? '構文の誤りがあるので、前の図を出しています' : '');
+    if (!shape?.read) {
+      // Opened with an error in it: the places wait for the boxes.
+      this.#diagram.kept = kept ?? this.#diagram.kept;
+      return;
+    }
+    const next = diagramOf(shape, this.#check.files[shape.file] ?? '');
+    const places = kept ?? this.#diagram.kept ?? follow(view.diagram, next, view.places);
+    delete this.#diagram.kept;
+    if (Object.keys(places).length > 0) {
+      const known = Object.keys(this.#layout?.boxes(flow) ?? {});
+      view.show(next, arrange(next, places));
+      // A name was changed in the code: the file goes along, once it is a whole program again.
+      const now = Object.keys(view.places);
+      if (known.length > 0 && this.#check.diagnostics.length === 0 && (known.length !== now.length || now.some((id) => !known.includes(id)))) this.#keepPlaces();
+      return;
+    }
+    // The first time: beside the windows.
+    const places0 = arrange(next, {});
+    const size = { width: 0, height: 0 };
+    for (const box of next.boxes) {
+      const [p, s] = [places0[box.id]!, sizeOf(box)];
+      Object.assign(size, { width: Math.max(size.width, p.x + s.width), height: Math.max(size.height, p.y + s.height) });
+    }
+    const { x, y } = this.#surface.beside(size);
+    view.show(next, Object.fromEntries(Object.entries(places0).map(([id, p]) => [id, { ...p, x: p.x + x, y: p.y + y }])));
+  }
+
+  /** The code of the flow that a box calls. */
+  #inside(box: Box): { element: HTMLElement; close(): void } | undefined {
+    const called = this.#check.shapes.find((s) => s.path === box.flow);
+    if (!called || !this.#project?.file(called.file)) return undefined;
+    const pane = this.#pane(called.file);
+    const inside = { element: pane.element, close: () => { pane.close(); this.#boxPanes.delete(inside); } };
+    this.#boxPanes.set(inside, pane);
+    pane.revealFlow(called.name);
+    return inside;
+  }
+
+  #revealBox(flow: string, id: string): void {
+    const shape = this.#check.shapes.find((s) => s.path === flow);
+    const at = shape?.lets.find((l) => l.names[0] === id)?.span ?? shape?.inputs.find((i) => i.name === id)?.span ?? (id === '_out' ? shape?.output?.span : undefined);
+    if (!shape || !at) return;
+    const view = this.#show({ flow });
+    view?.flow?.model.setFace('code');
+    const [line, col, end_line, end_col] = at;
+    view?.code.reveal({ line, col, end_line, end_col });
+  }
+
+  /** Every editor on the screen. */
+  #panes(): CodePane[] {
+    return [...[...this.#views.values()].map((v) => v.code), ...this.#boxPanes.values()];
   }
 
   /** The views from the front to the back. */
@@ -373,7 +502,7 @@ export class App {
     const box = h('input', { type: 'checkbox', checked: this.#vim, onchange: () => {
       this.#vim = box.checked;
       globalThis.localStorage?.setItem(VIM_KEY, box.checked ? '1' : '0');
-      for (const { code } of this.#views.values()) this.#setVim(code);
+      for (const pane of this.#panes()) this.#setVim(pane);
     } });
     return h('label', { class: 'vim', title: 'コードの面を vim のキーで使う' }, box, 'vim');
   }
@@ -415,6 +544,8 @@ export class App {
     const views = this.#inOrder();
     // The keys go to the window they are pressed in, and else to the one in front.
     const here = views.find((v) => v.element.contains(e.target as Node)) ?? views[0];
+    const box = [...this.#boxPanes.values()].find((p) => p.element.contains(e.target as Node));
+    const pane = box ?? (here && codeShown(here) ? here.code : undefined);
     if (e.type === 'keydown' && command && e.code === 'KeyS') {
       e.preventDefault();
       void this.save();
@@ -423,13 +554,14 @@ export class App {
       const model = (here?.flow ?? views.find((v) => v.flow)?.flow)?.model;
       if (model) void (model.wanted ? model.stop() : model.play());
     } else if (e.type === 'keydown' && command && e.code === 'Period') {
-      if (!here || !codeShown(here)) return;
+      if (!pane) return;
       e.preventDefault();
-      this.#fixHere(here.code);
+      this.#fixHere(pane);
     } else if (e.type === 'keydown' && e.shiftKey && e.altKey && e.code === 'KeyF') {
-      if (!here) return;
+      const path = box?.path ?? here?.code.path;
+      if (path === undefined) return;
       e.preventDefault();
-      void this.#format(here.code.path);
+      void this.#format(path);
     } else if (here?.flow?.model.face === 'gui' && !(e.target as Element).closest?.('input, select, textarea, [contenteditable]')) {
       if (here.flow.gui.key(e)) e.preventDefault();
     }
@@ -445,7 +577,8 @@ export class App {
   #checked(result: CheckResult): void {
     const flows = this.#check.flows;
     this.#check = result;
-    for (const { code } of this.#views.values()) code.mark(result.diagnostics);
+    for (const pane of this.#panes()) pane.mark(result.diagnostics);
+    if (!result.failure) this.#drawDiagram();
     this.#drawErrors();
     if (result.flows !== flows) this.#drawFrame();
     // Any change of the package may change any window: its flow may use the part that was edited.
@@ -565,6 +698,11 @@ export class App {
 }
 
 const fileOf = (t: Target): string => t.flow === undefined ? t.file : flowAt(t.flow).file;
+
+/** The path of a flow when its file has another name. */
+const moved = (flow: string, file: string): string => `${file.replace(/\.onsa$/, '').replaceAll('/', '.')}.${flow.split('.').at(-1)}`;
+
+const same = (a: Places, b: Places): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** `.onsa` may be left out. */
 function askPath(question: string, now: string): string | undefined {
