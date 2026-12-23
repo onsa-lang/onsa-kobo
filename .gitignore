@@ -159,3 +159,6 @@ vite.config.ts.timestamp-*
 # Onsa Kobo: the compiler built from onsalang (docs/design/onsalang.md)
 /compiler/onsalang/
 /compiler/out/
+
+# What Onsa Kobo writes out from an example (KT-14)
+/examples/*/target/
