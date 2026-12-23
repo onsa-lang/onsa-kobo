@@ -15,8 +15,10 @@ import { MemoryFolder } from '../project/memory.ts';
 import { Project } from '../project/project.ts';
 import { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
-import { diagramOf, follow, sizeOf } from '../wiring/diagram.ts';
+import { BOX, diagramOf, follow, sizeOf } from '../wiring/diagram.ts';
 import type { Box, Places } from '../wiring/diagram.ts';
+import type { Delay, Step } from '../wiring/edit.ts';
+import { Trouble, edit } from '../wiring/edit.ts';
 import { CodePane, format } from './code-pane.ts';
 import { DiagramView } from './diagram-view.ts';
 import type { MakeEditor } from './editor.ts';
@@ -38,6 +40,22 @@ export interface Shelf {
   std(): Promise<Tree>;
 }
 
+interface Drawing {
+  flow: string;
+  view: DiagramView;
+  note: HTMLElement;
+  /** What can be done with what is chosen. */
+  actions: HTMLElement;
+  /** The flows that a new box can call. */
+  choice: HTMLSelectElement;
+  /** Places that wait for the boxes. */
+  kept?: Places | undefined;
+  /** Where each box was last: one that comes back by an undo stands there again. */
+  seen: Places;
+  /** Holds the history of the file while no window shows it. */
+  pane?: CodePane;
+}
+
 export class App {
   #host: Host;
   #compiler: Pick<CompilerClient, 'request'>;
@@ -55,7 +73,7 @@ export class App {
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
   /** The diagram on the surface, and the boxes that are open in it. */
-  #diagram: { flow: string; view: DiagramView; note: HTMLElement; kept?: Places | undefined } | undefined;
+  #diagram: Drawing | undefined;
   #boxPanes = new Map<object, CodePane>();
   /** Where the closed windows were, for as long as the project is open. */
   #left = new Map<string, Placed>();
@@ -170,6 +188,11 @@ export class App {
     const project = this.#project;
     // Where the windows are is not worth a question.
     return !!project && project.paths.some((p) => p !== LAYOUT && project.unsaved(p));
+  }
+
+  /** The text of a file as it is on the screen. */
+  source(path: string): string | undefined {
+    return this.#project?.file(path)?.text;
   }
 
   /** Milliseconds of the last check, and of the wait before a check. */
@@ -390,6 +413,7 @@ export class App {
 
   #hideDiagram(): void {
     this.#diagram?.view.close();
+    this.#diagram?.pane?.close();
     this.#diagram = undefined;
     this.#surface.under = undefined;
   }
@@ -398,15 +422,22 @@ export class App {
     const view = new DiagramView({
       opens: (box) => this.#check.shapes.some((s) => s.path === box.flow),
       inside: (box) => this.#inside(box),
-      reveal: (id) => this.#revealBox(flow, id),
+      step: (step) => void this.#step(step),
+      chosen: () => this.#drawActions(),
       moved: () => this.#keepPlaces(),
       grown: (room) => this.#surface.grown(room),
     });
-    const note = h('span', { class: 'note' });
-    const bar = h('div', { class: 'bar' }, h('strong', { title: flow }, `図: ${flowAt(flow).name}`),
+    const [note, actions] = [h('span', { class: 'note' }), h('span', { class: 'actions' })];
+    const choice = h('select', { 'aria-label': '箱を足す', title: '箱を足す', onchange: () => {
+      const what = choice.value;
+      choice.value = '';
+      const flowOf = this.#check.shapes.find((s) => `${s.path}~` === what);
+      void this.#step({ do: 'add', what: flowOf ?? what as Delay | 'expr' });
+    } });
+    const bar = h('div', { class: 'bar' }, h('strong', { title: flow }, `図: ${flowAt(flow).name}`), choice, actions,
       h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.#drawDiagram({}); this.#keepPlaces(); } }, '並べ直す'), note,
       h('button', { class: 'plain close', 'aria-label': '図を閉じる', title: '図を閉じる', onclick: () => this.#toggleDiagram(flow) }, '×'));
-    this.#diagram = { flow, view, note };
+    this.#diagram = { flow, view, note, actions, choice, seen: {} };
     this.#surface.under = { element: view.element, bar, get taken() { return view.taken; } };
     this.#drawDiagram(kept);
   }
@@ -423,8 +454,10 @@ export class App {
       this.#diagram.kept = kept ?? this.#diagram.kept;
       return;
     }
+    this.#drawChoice();
     const next = diagramOf(shape, this.#check.files[shape.file] ?? '');
-    const places = kept ?? this.#diagram.kept ?? follow(view.diagram, next, view.places);
+    Object.assign(this.#diagram.seen, view.places);
+    const places = kept ?? this.#diagram.kept ?? { ...this.#diagram.seen, ...follow(view.diagram, next, view.places) };
     delete this.#diagram.kept;
     if (Object.keys(places).length > 0) {
       const known = Object.keys(this.#layout?.boxes(flow) ?? {});
@@ -454,6 +487,94 @@ export class App {
     this.#boxPanes.set(inside, pane);
     pane.revealFlow(called.name);
     return inside;
+  }
+
+  /** Writes what a hand did in the diagram into the code. */
+  async #step(step: Step): Promise<void> {
+    const drawing = this.#diagram;
+    if (!drawing || !this.#project) return;
+    const { file } = flowAt(drawing.flow);
+    // The places of the compiler are of the text that it checked.
+    if (this.#project.file(file)?.text !== this.#check.files[file]) await this.#checker.now();
+    const shape = this.#check.shapes.find((s) => s.path === drawing.flow);
+    if (this.#diagram !== drawing || !shape || this.#project.file(file)?.text !== this.#check.files[file]) return;
+    let done: ReturnType<typeof edit>;
+    try {
+      done = edit(shape, this.#check.files, step);
+    } catch (e) {
+      if (!(e instanceof Trouble)) throw e;
+      this.#say(e.message);
+      return;
+    }
+    this.#say();
+    if (step.do === 'add' && done.box !== undefined) {
+      const rows = typeof step.what === 'string' ? 3 : step.what.inputs.length;
+      drawing.seen[done.box] = this.#surface.spot({ width: BOX.width, height: BOX.head + BOX.row * rows + BOX.foot });
+    }
+    if (step.do === 'rename' && done.box !== undefined) drawing.seen[done.box] = drawing.view.places[step.box]!;
+    this.#historyOf(file).replace(done.text);
+    await this.#hear();
+    if (this.#diagram === drawing && done.box !== undefined && drawing.view.places[done.box]) drawing.view.choose({ box: done.box });
+    this.#keepPlaces();
+  }
+
+  /** Checks and plays at once: what a hand does in the diagram is whole when it is done. */
+  async #hear(): Promise<void> {
+    this.#changed = -Infinity;
+    await this.#checker.now();
+  }
+
+  /** The editor whose undo takes back what is done in the diagram: that of the window, so that there is one history. */
+  #historyOf(file: string): CodePane {
+    const shown = this.#inOrder().find((v) => v.code.path === file)?.code;
+    return shown ?? (this.#diagram!.pane ??= this.#pane(file));
+  }
+
+  async #undo(again: boolean): Promise<void> {
+    const drawing = this.#diagram!;
+    const { file } = flowAt(drawing.flow);
+    const panes = [...this.#inOrder().map((v) => v.code).filter((p) => p.path === file), ...(drawing.pane ? [drawing.pane] : [])];
+    if (!panes.some((p) => (again ? p.redo() : p.undo()))) return;
+    await this.#hear();
+    this.#keepPlaces();
+  }
+
+  #drawActions(): void {
+    const { view, actions, flow } = this.#diagram!;
+    const { chosen } = view;
+    const button = (label: string, title: string, onclick: () => void) => h('button', { title, onclick }, label);
+    if (!chosen) return put(actions);
+    if ('wire' in chosen) return put(actions, button('線を外す', 'Delete', () => this.#removeChosen()));
+    const box = view.diagram.boxes.find((b) => b.id === chosen.box);
+    const own = box?.kind !== 'input' && box?.kind !== 'output';
+    put(actions,
+      own && button('名前', '名前を変える（Enter か、名前を二度押す）', () => view.rename(chosen.box)),
+      button('コード', 'コードのその行を見る', () => this.#revealBox(flow, chosen.box)),
+      own && button('消す', 'Delete', () => this.#removeChosen()));
+  }
+
+  #removeChosen(): void {
+    const { chosen } = this.#diagram!.view;
+    if (!chosen) return;
+    if ('box' in chosen) void this.#step({ do: 'remove', box: chosen.box });
+    else void this.#step({ do: 'cut', from: { box: chosen.wire.from, port: chosen.wire.outlet }, to: { box: chosen.wire.to, port: chosen.wire.inlet } });
+  }
+
+  /** What a new box can be. The flows of std are not among them yet. */
+  #drawChoice(): void {
+    const { choice, flow } = this.#diagram!;
+    const { file } = flowAt(flow);
+    const flows = this.#check.shapes.filter((s) => s.path !== flow && (s.file === file || this.#isPublic(s)));
+    const words = [['', '＋ 箱'], ...flows.map((s) => [`${s.path}~`, `${s.name}~`]), ['expr', '式'], ['prev', 'prev~（1 サンプル前）'], ['delay', 'delay~（決まった長さ）'], ['vdelay', 'vdelay~（変わる長さ）']];
+    const now = words.map((w) => w.join()).join();
+    if (choice.dataset.words === now) return;
+    choice.dataset.words = now;
+    put(choice, ...words.map(([value, label]) => h('option', { value }, label)));
+    choice.value = '';
+  }
+
+  #isPublic({ file, name }: { file: string; name: string }): boolean {
+    return new RegExp(`^pub flow ${name}\\b`, 'm').test(this.#check.files[file] ?? '');
   }
 
   #revealBox(flow: string, id: string): void {
@@ -547,6 +668,11 @@ export class App {
     const here = views.find((v) => v.element.contains(e.target as Node)) ?? views[0];
     const box = [...this.#boxPanes.values()].find((p) => p.element.contains(e.target as Node));
     const pane = box ?? (here && codeShown(here) ? here.code : undefined);
+    const inDiagram = !box && this.#diagram?.view.element.contains(e.target as Node) && !(e.target as Element).closest('input');
+    if (e.type === 'keydown' && inDiagram && this.#diagramKey(e, command)) {
+      e.preventDefault();
+      return;
+    }
     if (e.type === 'keydown' && command && e.code === 'KeyS') {
       e.preventDefault();
       void this.save();
@@ -566,6 +692,18 @@ export class App {
     } else if (here?.flow?.model.face === 'gui' && !(e.target as Element).closest?.('input, select, textarea, [contenteditable]')) {
       if (here.flow.gui.key(e)) e.preventDefault();
     }
+  }
+
+  #diagramKey(e: KeyboardEvent, command: boolean): boolean {
+    const { view } = this.#diagram!;
+    const { chosen } = view;
+    if (command && e.code === 'KeyZ') void this.#undo(e.shiftKey);
+    else if (command || e.altKey || !chosen) return false;
+    else if (e.key === 'Delete' || e.key === 'Backspace') this.#removeChosen();
+    else if (e.key === 'Escape') view.choose(undefined);
+    else if (e.key === 'Enter' && 'box' in chosen && !(e.target as Element).closest('button')) view.rename(chosen.box);
+    else return false;
+    return true;
   }
 
   /** The page lost the keys: no key-up will come. */

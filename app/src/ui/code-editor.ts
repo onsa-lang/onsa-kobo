@@ -1,6 +1,6 @@
 // The editor of the code: CodeMirror 6 with only the parts we use (KD-4). Nothing outside this file,
 // code-popup.ts and code-vim.ts knows of CodeMirror.
-import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from '@codemirror/commands';
 import type { Extension, Range } from '@codemirror/state';
 import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
@@ -149,6 +149,11 @@ export function codeEditor(project: Project, around: Around): Editor {
       path = next;
       view.setState(start());
     },
+    replace(next) {
+      view.dispatch({ changes: changes(view.state.sliceDoc(), next), annotations: isolateHistory.of('full') });
+    },
+    undo: () => undo(view),
+    redo: () => redo(view),
     mark,
     reveal(from, to) {
       // In vim a selection is a mode of its own.

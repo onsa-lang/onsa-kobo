@@ -74,6 +74,22 @@ export class Surface {
     return freePlace(this.#places(), size, Infinity);
   }
 
+  /** A place in what is seen now, as near to its middle as can be, where nothing is. */
+  spot(size: { width: number; height: number }): { x: number; y: number } {
+    const { scrollLeft: left, scrollTop: top, clientWidth: width, clientHeight: height } = this.element;
+    const taken = [...this.#places(), ...this.#under?.taken ?? []];
+    const free = (x: number, y: number) => !taken.some((p) => x < p.x + p.width + GAP && p.x < x + size.width + GAP && y < p.y + p.height + GAP && p.y < y + size.height + GAP);
+    let best: { x: number; y: number; far: number } | undefined;
+    for (let y = top + 48; y + size.height <= top + height; y += 16) {
+      for (let x = left + 16; x + size.width <= left + width; x += 16) {
+        const far = Math.hypot(x + size.width / 2 - left - width / 2, y + size.height / 2 - top - height / 2);
+        if ((!best || far < best.far) && free(x, y)) best = { x, y, far };
+      }
+    }
+    const { x, y } = best ?? freePlace(taken, size, Infinity);
+    return { x: Math.round(x), y: Math.round(y) };
+  }
+
   /** The ids, from the front to the back. */
   get order(): string[] {
     return [...this.#frames.keys()].reverse();

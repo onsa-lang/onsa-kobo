@@ -80,8 +80,8 @@ test('the boxes and the wires are those of the code', () => {
     'pitch -> osc1:f0', 'filter2 ~> back:x', 'osc1 -> filter1:x', 'back -> filter1:x', 'cutoff -> filter1:cutoff', 'filter1 -> filter2:x',
     'filter2 -> split1:x', 'split1.l -> sum', 'split1.r -> sum', 'split1.l -> _out', 'sum -> _out']);
   const filter1 = boxes.find((b) => b.id === 'filter1')!;
-  assert.deepEqual([filter1.calls, filter1.flow, filter1.ins], ['filter', 'parts.filter', [{ label: 'x', text: 'osc1 + 0.5 * back' }, { label: 'cutoff' }]]);
-  assert.deepEqual(boxes.find((b) => b.id === 'spare')!.ins, [{ label: 'f0', text: '3.0' }]);
+  assert.deepEqual([filter1.calls, filter1.flow, filter1.ins], ['filter', 'parts.filter', [{ label: 'x', text: 'osc1 + 0.5 * back', wired: false }, { label: 'cutoff', text: 'cutoff', wired: true }]]);
+  assert.deepEqual(boxes.find((b) => b.id === 'spare')!.ins, [{ label: 'f0', text: '3.0', wired: false }]);
 });
 
 test('code with errors has its diagram too', () => {
@@ -283,11 +283,13 @@ test('an open box has the code of its part, and the wires stay on it', async () 
   assert.equal(from(), before);
 });
 
-test('a double click on a box shows its line', async () => {
+test('a box that is chosen shows its line', async () => {
   await open();
   await page.click('.window.front button', '図');
   await page.click('.window.front [role=tab]', 'GUI');
-  box('split1').querySelector('.head')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  box('split1').querySelector<HTMLElement>('.head')!.click();
+  assert.equal(box('split1').classList.contains('chosen'), true);
+  await page.click('.actions button', 'コード');
   assert.equal(main().selected, 'let split1 = split~(filter2)');
   assert.equal(page.find('.window.front [aria-selected=true]').textContent, 'コード');
 });
@@ -309,4 +311,122 @@ test('a compiler of the version before is told', async () => {
   const answer = { exit: 2, error: 'unknown field `flows`, expected `files` or `path` at line 1' };
   await new Checker({ request: async () => answer }, () => files, (r) => told.push(r.failure)).now();
   assert.match(told[0]!, /npm run compiler/);
+});
+
+// ---- changes from the diagram ----
+
+const dot = (id: string, side: 'in' | 'out', port = 0) => box(id).querySelectorAll(`.dot.${side}`)[port]!;
+/** From one dot to the other, as a hand does. */
+function wire(from: Element, to: Element) {
+  const at = (e: Element) => {
+    const b = e.closest<HTMLElement>('.box')!;
+    const row = [...b.querySelectorAll('.row')].indexOf(e.closest('.row')!);
+    return { x: parseFloat(b.style.left) + (e.classList.contains('out') ? parseFloat(b.style.width) : 0), y: parseFloat(b.style.top) + (row < 0 ? 14 : 39 + 22 * row) };
+  };
+  const [a, b] = [at(from), at(to)];
+  drag(from, b.x - a.x + 3, b.y - a.y - 2);
+}
+const text = () => main().text;
+const settled = (holds: () => boolean, what: string) => page.until(holds, what);
+/** The keys of the page come from the document, and the place they were pressed in with them. */
+function keyIn(e: Element, key: string, more: KeyboardEventInit = {}) {
+  const heard = (k: Event) => page.app.key(k as KeyboardEvent);
+  document.addEventListener('keydown', heard);
+  e.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+  document.removeEventListener('keydown', heard);
+}
+const diagram = () => page.find('.diagram');
+
+test('a wire drawn by hand is in the code, is heard, and one undo takes it back', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  await page.click('.window.front .play');
+  await settled(() => page.audio.sounds.length === 1, 'a sound');
+  const before = text();
+  wire(dot('spare', 'out'), dot('filter2', 'in'));
+  await settled(() => text().includes('filter~(filter1 + spare, 500.0)'), 'the wire in the code');
+  assert.equal(text().includes('let _ = spare'), false);
+  await settled(() => page.root.querySelector('.wire[data-from=spare][data-to=filter2]') !== null, 'the wire');
+  await settled(() => page.audio.sounds.length === 2, 'the new sound');
+  const places = ids().map((id) => placeOf(id!).join());
+  // The other way round, from the inlet.
+  wire(dot('cutoff', 'out'), dot('filter2', 'in', 1));
+  await settled(() => text().includes('filter~(filter1 + spare, cutoff)'), 'the second one');
+  assert.deepEqual(ids().map((id) => placeOf(id!).join()), places, 'nothing moves');
+
+  keyIn(diagram(), 'z', { code: 'KeyZ', metaKey: true });
+  await settled(() => text().includes('spare, 500.0)'), 'the undo');
+  keyIn(diagram(), 'z', { code: 'KeyZ', metaKey: true });
+  await settled(() => text() === before, 'both undone');
+  keyIn(diagram(), 'z', { code: 'KeyZ', metaKey: true, shiftKey: true });
+  await settled(() => text().includes('filter1 + spare, 500.0)'), 'the redo');
+  // The same history as in the editor.
+  main().press('z', { code: 'KeyZ', ctrlKey: true });
+  assert.equal(text(), before);
+  await page.click('.window.front .play');
+});
+
+test('a wire and a box are taken away, and a box that comes back stands where it was', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  page.root.querySelector('.grip[data-from=cutoff]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  assert.equal(page.find('.actions').textContent, '線を外す');
+  await page.click('.actions button', '線を外す');
+  // The part has a default for its knob, but the wire was cut and not the box made anew.
+  await settled(() => /filter~\(osc1 \+ 0\.5 \* back, 0\.0\)/.test(text()), 'no wire');
+  const place = placeOf('filter1');
+  box('filter1').querySelector<HTMLElement>('.head')!.click();
+  keyIn(diagram(), 'Delete');
+  await settled(() => !ids().includes('filter1'), 'no box');
+  assert.match(text(), /filter~\(0\.0, 500\.0\)/);
+  keyIn(diagram(), 'z', { code: 'KeyZ', ctrlKey: true });
+  await settled(() => ids().includes('filter1'), 'the box again');
+  assert.deepEqual(placeOf('filter1'), place);
+});
+
+test('a new box, its name and a number, without a window of the flow', async () => {
+  const folder = await open();
+  await page.click('.window.front button', '図');
+  await page.click('.window.front .close');
+  const choice = page.find('.under-bar select') as HTMLSelectElement;
+  assert.deepEqual([...choice.options].map((o) => o.value), ['', 'parts.osc~', 'parts.filter~', 'parts.split~', 'expr', 'prev', 'delay', 'vdelay']);
+  choice.value = 'parts.filter~';
+  choice.dispatchEvent(new Event('change'));
+  await settled(() => ids().includes('filter3'), 'the box');
+  assert.equal(box('filter3').classList.contains('chosen'), true);
+  assert.equal(page.root.querySelector('.window'), null);
+
+  const place = placeOf('filter3');
+  keyIn(diagram(), 'Enter');
+  const field = page.find('input.ask') as HTMLInputElement;
+  assert.equal(field.value, 'filter3');
+  field.value = 'bright';
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settled(() => ids().includes('bright'), 'the name');
+  assert.deepEqual(placeOf('bright'), place);
+  assert.equal(page.root.querySelector('input.ask'), null);
+
+  box('bright').querySelectorAll('.row')[1]!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  const value = page.find('input.ask') as HTMLInputElement;
+  assert.equal(value.value, '800.0');
+  value.value = '1200.0';
+  value.dispatchEvent(new Event('blur'));
+  await page.app.save();
+  await page.app.save();
+  assert.match(folder.files.get('main.onsa')!, /let bright = filter~\(0\.0, 1200\.0\)\n  let _ = bright\n/);
+  // Without a window the history is there all the same.
+  keyIn(diagram(), 'z', { code: 'KeyZ', metaKey: true });
+  await settled(() => box('bright').textContent!.includes('800.0'), 'the undo');
+});
+
+test('what cannot be is said, and the code stays', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  const before = text();
+  wire(dot('osc1', 'out'), dot('filter2', 'in', 1));
+  await settled(() => /つまみ/.test(page.find('.notice').textContent!), 'the reason');
+  assert.equal(text(), before);
+  // Beside every box.
+  drag(dot('osc1', 'out'), -500, -500);
+  assert.equal(text(), before);
 });

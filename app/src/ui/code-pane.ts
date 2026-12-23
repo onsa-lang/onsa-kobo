@@ -43,6 +43,18 @@ export class CodePane {
     return exact.length > 0 ? exact : here.filter((d) => d.span.line <= line && line <= d.span.end_line);
   }
 
+  replace(text: string): void {
+    this.#editor.replace(text);
+  }
+
+  undo(): boolean {
+    return this.#editor.undo();
+  }
+
+  redo(): boolean {
+    return this.#editor.redo();
+  }
+
   offer(labels: readonly string[], take: (index: number) => void): void {
     this.#editor.offer(labels, take);
   }

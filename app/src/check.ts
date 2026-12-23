@@ -1,4 +1,4 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10, KT-11). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-12). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -348,6 +348,27 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       find('[aria-label="図を閉じる"]').click();
       if (root.querySelector('.box')) throw new Error('図が閉じません');
       return `箱 ${boxes.length} 個、線 ${wires} 本、線の端のずれ ${worst.toFixed(1)} px`;
+    }],
+    ['図から線を引くとコードが変わり、取り消すと戻る', async () => {
+      find('.sidebar button', 'voice').click();
+      const code = () => app.source('voice.onsa');
+      const before = code();
+      find('.window.front .bar button', '図').click();
+      await until('箱が出ません', () => root.querySelector('.box') !== null);
+      const dot = (id: string, side: string, port: number) => root.querySelectorAll<HTMLElement>(`.box[data-id="${id}"] .dot.${side}`)[port]!;
+      const [from, to] = [dot('vowel_f1', 'out', 0), dot('f2', 'in', 2)];
+      from.scrollIntoView({ block: 'center', inline: 'center' });
+      const [a, b] = [from, to].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+      // This dialog itself may be over it.
+      const met = document.elementsFromPoint(a.left + a.width / 2, a.top + a.height / 2).find((e) => !e.closest('dialog'));
+      if (met !== from) throw new Error(`線を引く丸の上に、${met?.className ?? '何も無い所'} があります`);
+      drag(from, b.left - a.left, b.top - a.top);
+      const time = await until('線がコードに入りません', () => root.querySelector('.wire[data-from=vowel_f1][data-to=f2]') !== null);
+      if (!code()?.includes('vowel_f2, vowel_f1)')) throw new Error('コードが違います');
+      find('.diagram').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+      await until('取り消しで戻りません', () => code() === before && root.querySelector('.wire[data-from=vowel_f1][data-to=f2]') === null);
+      find('[aria-label="図を閉じる"]').click();
+      return `放してから線が出るまで ${ms(time)}`;
     }],
     ['保存していない変更が残っていない', async () => {
       if (app.unsaved) throw new Error('残っています');

@@ -18,8 +18,10 @@ export interface Box {
 
 export interface Inlet {
   label: string;
-  /** The text of the argument when it is more than one name: the wires go into this text. */
-  text?: string;
+  /** The words of the argument in the code. */
+  text: string;
+  /** They are one name, which the wire says. */
+  wired: boolean;
 }
 
 /** The first one is the whole value, and the others are its fields. */
@@ -78,7 +80,7 @@ export function diagramOf(shape: FlowShape, source: string): Diagram {
     const made: Box = { id, kind, title, ins: [], outs: [] };
     boxes.push(made);
     const inlet = (label: string, whole: string, all: readonly ReadShape[]) => {
-      made.ins.push({ label, ...(all.some((r) => r.whole) ? {} : { text: whole }) });
+      made.ins.push({ label, text: whole, wired: all.some((r) => r.whole) });
       for (const read of all) reads.push({ box: made, inlet: made.ins.length - 1, read });
     };
     if (value?.kind === 'flow' || value?.kind === 'delay') {
@@ -134,6 +136,8 @@ export interface BoxPlace {
 
 export type Places = Record<string, BoxPlace>;
 
+/** Pixels beside a box that still mean it. */
+const REACH = 16;
 /** The measures of a box in pixels: the style sheet says the same. */
 export const BOX = { width: 190, head: 28, row: 22, foot: 6 };
 
@@ -141,6 +145,23 @@ export function sizeOf(box: Box, place?: BoxPlace): { width: number; height: num
   const rows = Math.max(box.ins.length, box.outs.length - 1);
   return { width: place?.width ?? BOX.width, height: BOX.head + BOX.row * rows + (rows ? BOX.foot : 0) + (place?.height ?? 0) };
 }
+
+/** The inlet that a hand means at this point. The last of the boxes is on top. */
+export function inletNear({ boxes }: Diagram, places: Places, { x, y }: { x: number; y: number }): { box: string; port: number } | undefined {
+  const box = boxes.findLast((b) => b.ins.length > 0 && inside(b, places[b.id]!, x, y));
+  return box && { box: box.id, port: rowAt(places[box.id]!, y, box.ins.length) };
+}
+export function outletNear({ boxes }: Diagram, places: Places, { x, y }: { x: number; y: number }): { box: string; port: number } | undefined {
+  const box = boxes.findLast((b) => b.outs.length > 0 && inside(b, places[b.id]!, x, y));
+  if (!box) return undefined;
+  const place = places[box.id]!;
+  return { box: box.id, port: box.outs.length === 1 || y < place.y + BOX.head ? 0 : 1 + rowAt(place, y, box.outs.length - 1) };
+}
+function inside(box: Box, place: BoxPlace, x: number, y: number): boolean {
+  const { width, height } = sizeOf(box, place);
+  return x > place.x - REACH && x < place.x + width + REACH && y > place.y - REACH / 2 && y < place.y + height + REACH / 2;
+}
+const rowAt = (place: BoxPlace, y: number, count: number) => Math.max(0, Math.min(count - 1, Math.floor((y - place.y - BOX.head) / BOX.row)));
 
 /** Where a wire meets a box, from the corner of the surface. */
 export function inletAt(place: BoxPlace, inlet: number): { x: number; y: number } {

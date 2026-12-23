@@ -1,0 +1,711 @@
+// What a hand does in the diagram, as a change of the code (KD-11, KD-15). Only the words that have to change
+// do: an argument, a name, whole lines of `let`. The rest of the file and its comments stay as they are.
+// The compiler says where everything is; what is read here from the text itself is only what stands between
+// two of its places.
+import { toRange } from '../compiler/places.ts';
+import { namesOf } from '../compiler/names.ts';
+import type { ArgShape, At, FlowShape, PortShape, ReadShape, Tree, ValueShape } from '../compiler/protocol.ts';
+import { DELAY_INLETS, diagramOf, idsOf, outletOf, typeOf } from './diagram.ts';
+import type { Box } from './diagram.ts';
+
+export interface End {
+  box: string;
+  /** Of its outlets or of its inlets. */
+  port: number;
+}
+
+export type Step =
+  | { do: 'connect'; from: End; to: End }
+  | { do: 'cut'; from: End; to: End }
+  /** Other words for what goes into an inlet. */
+  | { do: 'write'; to: End; text: string }
+  | { do: 'add'; what: FlowShape | Delay | 'expr' }
+  | { do: 'remove'; box: string }
+  | { do: 'rename'; box: string; name: string };
+
+export type Delay = 'prev' | 'delay' | 'vdelay';
+
+export interface Done {
+  text: string;
+  /** The box that is new or has another name now. */
+  box?: string;
+}
+
+/** Why a step cannot be written into the code, for the user to read. */
+export class Trouble extends Error {}
+
+/** The text of the file of `shape` after the step. `files` are those that the shapes were made from. */
+export function edit(shape: FlowShape, files: Tree, step: Step): Done {
+  const draft = new Draft(shape, files);
+  const box = draft.take(step);
+  return { text: draft.text(), ...(box === undefined ? {} : { box }) };
+}
+
+type Kind = Omit<PortShape, 'name'>;
+
+/** What an outlet gives. */
+type Giver = Kind & { text: string; name: string; line: Line | undefined };
+
+/** One argument, or the whole of an expression. */
+interface Slot {
+  from: number;
+  to: number;
+  text: string;
+  label: string;
+  reads: Reading[];
+  port?: Kind | undefined;
+  /** The first argument of a delay: a name from below can stand here, and the value must have a tick. */
+  delayed: boolean;
+}
+
+interface Reading {
+  name: string;
+  back: boolean;
+  /** Its place in the text of the slot, while the slot is as it was. */
+  shape?: ReadShape;
+  from: number;
+  to: number;
+}
+
+/** A line of the body: a `let` that was there, or a new one. */
+interface Line {
+  id: string | undefined;
+  names: string[];
+  slots: Slot[];
+  /** Of one that was there. */
+  index?: number;
+  /** Of a new one, without its indent. */
+  text?: string;
+  /** A new one stands right before the next one that was there, and not right after the one before. */
+  leads?: boolean;
+  moved?: boolean;
+}
+
+const ZERO: Record<string, string> = {
+  F32: '0.0', F64: '0.0', Bool: 'false', ...Object.fromEntries(['I8', 'I16', 'I32', 'I64', 'U8', 'U16', 'U32', 'U64'].map((t) => [t, '0'])),
+};
+const numeric = (ty: string) => ty !== 'Bool' && ty in ZERO;
+const DELAYS: Record<Delay, string> = { prev: 'prev~(0.0 at sample)', delay: 'delay~(0.0 at sample, 100)', vdelay: 'vdelay~(0.0 at sample, 0.0, 100)' };
+const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+
+class Draft {
+  #shape: FlowShape;
+  #files: Tree;
+  #source: string;
+  #boxes: Map<string, Box>;
+  #lines: Line[];
+  #out: Slot[];
+  /** Changes of the text outside of lines that move, in any order. */
+  #edits: { from: number; to: number; insert: string }[] = [];
+  #before: Set<string>;
+  /** The `let _ = osc1` that were needed. */
+  #keepers: Set<Line>;
+
+  constructor(shape: FlowShape, files: Tree) {
+    this.#shape = shape;
+    this.#files = files;
+    this.#source = files[shape.file] ?? '';
+    if (!shape.read) throw new Trouble('構文の誤りを直してから、もう一度してください');
+    this.#boxes = new Map(diagramOf(shape, this.#source).boxes.map((b) => [b.id, b]));
+    const ids = idsOf(shape);
+    this.#lines = shape.lets.map((l, index) => ({ id: ids[index], names: [...l.names], slots: this.#slots(l.value, typeOf(l)), index }));
+    this.#out = shape.output ? this.#slots(shape.output, shape.out) : [];
+    this.#before = this.#reached();
+    this.#keepers = new Set(this.#lines.filter((l) => l.id === undefined && this.#reached(l).size < this.#before.size));
+  }
+
+  take(step: Step): string | undefined {
+    const box = this.#take(step);
+    this.#keep();
+    return box;
+  }
+
+  #take(step: Step): string | undefined {
+    switch (step.do) {
+      case 'connect': return this.#connect(step.from, step.to);
+      case 'cut': return this.#cut(step.from, step.to);
+      case 'write': return this.#write(step.to, step.text);
+      case 'add': return this.#add(step.what);
+      case 'remove': return this.#remove(step.box);
+      case 'rename': return this.#rename(step.box, step.name);
+    }
+  }
+
+  // ---- the steps ----
+
+  #connect(from: End, to: End): string | undefined {
+    const slot = this.#slot(to);
+    const source = this.#giver(from);
+    const target = this.#lineOf(to.box);
+    const { port } = slot;
+    if (slot.reads.some((r) => this.#isOf(r, from))) throw new Trouble('もうつながっています');
+    if (port?.clock === 'param' && source.clock !== undefined && source.clock !== 'param' && source.clock !== 'init') {
+      throw new Trouble(`${slot.label} はつまみ（at param）なので、音やイベントの線はつなげません。動かしたい時は、呼ばれる flow の側で ${slot.label} を at sample の入力にします`);
+    }
+    if (port?.clock === '') throw new Trouble(`${slot.label} は決まった数で書く所なので、線はつなげません`);
+    if (port?.clock === 'init' && source.clock !== undefined && source.clock !== 'init') throw new Trouble(`${slot.label} は初めに一度だけ決まる値（at init）なので、線はつなげません`);
+    if (port?.clock === 'event' && source.clock !== undefined && source.clock !== 'event') throw new Trouble(`${slot.label} はイベントの入力なので、音の線はつなげません`);
+    const ticks = source.clock !== undefined && source.clock !== 'param' && source.clock !== 'init';
+    // What goes through a loop has ticks too.
+    const loop = source.line && target && this.#needs(source.line, target);
+    const slow = (ticks || loop) && target && slot.label === '' ? this.#slow(target) : undefined;
+    if (slow) throw new Trouble(`${target!.names[0]} の値はつまみ（${slow}）に入るので、音やイベントの線はつなげません`);
+    const differs = port?.ty !== undefined && source.ty !== undefined && port.ty !== source.ty;
+    if (differs && target && slot.reads.length === 0 && (slot.delayed || slot.label === '') && !this.#wanted(target)) {
+      // Nothing reads it yet, so it can be of any type.
+      this.#untype(target);
+    } else if (differs) {
+      throw new Trouble(source.fields ? `${source.text} は ${source.ty} なので、${port.ty} の口にはつなげません。欄の口（${source.fields.map(([n]) => n).join('、')}）からつないでください`
+        : `型が違うので、つなげません（出す側は ${source.ty}、受ける側は ${port.ty}）`);
+    }
+
+    let term = source.text;
+    let made: string | undefined;
+    if (source.line && target) {
+      const [s, t] = [this.#lines.indexOf(source.line), this.#lines.indexOf(target)];
+      if (slot.delayed) {
+        if (s >= t) term = this.#fromBelow(source, target);
+      } else if (this.#needs(source.line, target)) {
+        // A loop: it goes through a `prev~` that is a box of its own (KD-12).
+        made = this.#fresh(`${source.name}_prev`);
+        const below = this.#fromBelow(source, target);
+        this.#insert({ id: made, names: [made], slots: [reading(source.name, true)], text: `let ${made} = prev~(${below})`, leads: true }, this.#lines.indexOf(target));
+        term = made;
+      } else if (s > t) {
+        this.#reorder(source.line, target);
+      }
+    }
+    const name = made ?? /^\^?(\w+)/.exec(term)![1]!;
+    const reads = [{ name, back: slot.delayed, from: 0, to: 0 }];
+    const ty = port?.ty ?? source.ty;
+    if (slot.reads.length === 0) this.#put(slot, term, reads);
+    else if (ty === undefined || numeric(ty)) {
+      // A delay after it ticks with one clock: an event is read as it stands at each sample (E0815).
+      const mixed = (slot.delayed || slot.label === '') && (source.clock === 'event') !== slot.reads.some((r) => this.#clockOf(r) === 'event');
+      const [a, b] = mixed ? [slot.text, term].map((t, i) => ((i === 0) === (source.clock === 'event') || /\bat\b/.test(t) ? t : `(${sum(t)} at sample)`)) as [string, string] : [slot.text, term];
+      this.#put(slot, `${sum(a)} + ${b}`, [...slot.reads, ...reads]);
+    }
+    else if (slot.reads.length === 1 && slot.reads[0]!.shape?.whole) this.#put(slot, term, reads);
+    else throw new Trouble('ここには式が入っているので、コードで直してください');
+    return made;
+  }
+
+  #cut(from: End, to: End): undefined {
+    const slot = this.#slot(to);
+    this.#unread(slot, slot.reads.filter((r) => this.#isOf(r, from)), this.#lineOf(to.box));
+  }
+
+  #write(to: End, text: string): undefined {
+    const slot = this.#slot(to);
+    const words = text.trim();
+    if (words === '' || /\n|\/\//.test(words) || !balanced(words)) throw new Trouble('一つの値か式を、一行で書いてください');
+    const names = new Set(this.#lines.flatMap((l) => l.names).concat(this.#shape.inputs.map((i) => i.name)));
+    const read = [...words.replace(/"(?:[^"\\]|\\.)*"/g, (s) => ' '.repeat(s.length)).matchAll(/(?<![\w.]|\.\s)([a-z]\w*)/g)].map((m) => m[1]!).filter((n) => names.has(n));
+    this.#put(slot, words, [...new Set(read)].map((name) => ({ name, back: slot.delayed, from: 0, to: 0 })));
+    const line = this.#lineOf(to.box);
+    if (!line) return;
+    if (/^-?[\d_]+\.[\d_]+$/.test(words) && (slot.delayed || slot.label === '')) this.#annotate(line);
+    if (slot.delayed) return;
+    for (const name of read) {
+      const source = this.#lines.find((l) => l.names.includes(name));
+      if (source && this.#lines.indexOf(source) > this.#lines.indexOf(line) && !this.#needs(source, line)) this.#reorder(source, line);
+    }
+  }
+
+  #add(what: FlowShape | Delay | 'expr'): string {
+    let name: string;
+    let text: string;
+    if (what === 'expr') {
+      name = this.#fresh('value', 1);
+      text = `let ${name}: F32 = 0.0`;
+    } else if (typeof what === 'string') {
+      name = this.#fresh(what === 'prev' ? 'back' : 'echo', 1);
+      text = `let ${name}: F32 = ${DELAYS[what]}`;
+    } else {
+      name = this.#fresh(what.name, 1);
+      const args = what.inputs.map((input, i) => {
+        if (input.clock === 'event') throw new Trouble(`${what.name} の ${input.name} はイベントの入力で、空のままでは書けません。コードで足してください`);
+        const value = this.#default(what, i) ?? ZERO[input.ty ?? ''];
+        if (value === undefined) throw new Trouble(`${what.name} の ${input.name}（${input.ty ?? '型が不明'}）は、空のままでは書けません。コードで足してください`);
+        return value;
+      });
+      text = `let ${name} = ${this.#import(what)}~(${args.join(', ')})`;
+    }
+    this.#insert({ id: name, names: [name], slots: [], text }, this.#lines.length);
+    return name;
+  }
+
+  #remove(id: string): undefined {
+    const box = this.#boxes.get(id);
+    if (box?.kind === 'input') throw new Trouble('入力は flow の見出しにあるので、コードで消してください');
+    if (box?.kind === 'output') throw new Trouble('出力の箱は消せません');
+    const line = this.#lineOf(id);
+    if (!line) throw new Trouble('この箱はもうありません');
+    const gone = new Set(line.names);
+    for (const other of [...this.#lines]) {
+      if (other === line) continue;
+      if (other.id === undefined && other.slots[0]!.reads.some((r) => gone.has(r.name))) this.#drop(other);
+      else for (const slot of other.slots) this.#unread(slot, slot.reads.filter((r) => gone.has(r.name)), other);
+    }
+    for (const slot of this.#out) this.#unread(slot, slot.reads.filter((r) => gone.has(r.name)), undefined);
+    this.#drop(line);
+  }
+
+  #rename(id: string, name: string): string {
+    const line = this.#lineOf(id);
+    if (!line) throw new Trouble('この箱の名前は、コードで変えてください');
+    if (name === id) return id;
+    if (line.names.length > 1) throw new Trouble('いくつもの名前に分けている箱です。コードで変えてください');
+    if (!NAME.test(name)) throw new Trouble('名前は、英小文字で始め、英小文字と数字と _ で書いてください');
+    if (this.#has(name)) throw new Trouble(`${name} は、もう使われています`);
+    const { from, to } = this.#range(this.#shape.lets[line.index!]!.name_span);
+    const [old] = line.names;
+    if (this.#source.slice(from, to) !== (old ?? '_')) throw new Trouble('この箱の名前は、コードで変えてください');
+    this.#edits.push({ from, to, insert: name });
+    if (old !== undefined) {
+      for (const read of [...this.#lines.flatMap((l) => l.slots), ...this.#out].flatMap((s) => s.reads.filter((r) => r.name === old).map((r) => s.from + r.from))) {
+        const at = this.#source[read] === '^' ? read + 1 : read;
+        this.#edits.push({ from: at, to: at + old.length, insert: name });
+      }
+      for (const slot of [...this.#lines.flatMap((l) => l.slots), ...this.#out]) for (const r of slot.reads) if (r.name === old) r.name = name;
+      if (this.#before.has(old)) this.#before.add(name);
+    } else {
+      this.#before.add(name);
+    }
+    line.names = [name];
+    return name;
+  }
+
+  // ---- what the body has ----
+
+  #range(at: At): { from: number; to: number } {
+    const [line, col, end_line, end_col] = at;
+    return toRange(this.#source, { line, col, end_line, end_col });
+  }
+
+  #slots(value: ValueShape, kind: Kind): Slot[] {
+    const slot = (at: At, reads: ReadShape[], label: string, port: Kind | undefined, delayed: boolean): Slot => {
+      const { from, to } = this.#range(at);
+      return {
+        from, to, text: this.#source.slice(from, to), label, port, delayed,
+        reads: reads.map((shape) => {
+          const r = this.#range(shape.span);
+          return { name: shape.name, back: shape.back === true, shape, from: r.from - from, to: r.to - from };
+        }),
+      };
+    };
+    if (value.kind !== 'flow' && value.kind !== 'delay') {
+      // The clock of an expression comes from what it reads, and asks nothing of it.
+      return [slot(value.span, value.reads ?? [], '', kind.ty === undefined ? undefined : { ty: kind.ty }, false)];
+    }
+    const of = (a: ArgShape, i: number) => {
+      if (value.kind === 'flow') return slot(a.span, a.reads, a.port?.name ?? `${i + 1} 番目`, a.port, false);
+      const label = DELAY_INLETS[value.name]?.[i] ?? `${i + 1} 番目`;
+      const own = kind.ty === undefined ? {} : { ty: kind.ty };
+      return slot(a.span, a.reads, label, { x: own, init: { ...own, clock: 'init' }, d: { ty: 'F32' }, n: { ty: 'U32', clock: '' }, max: { ty: 'U32', clock: '' } }[label], i === 0);
+    };
+    return [...value.args.map(of), ...(value.modifiers ?? []).flatMap((m) => m.args.map((a) => slot(a.span, a.reads, `.${m.name}~`, undefined, false)))];
+  }
+
+  #lineOf(id: string): Line | undefined {
+    return this.#lines.find((l) => l.id === id);
+  }
+
+  #slot({ box, port }: End): Slot {
+    const slot = (box === '_out' ? this.#out : this.#lineOf(box)?.slots)?.[port];
+    if (!slot) throw new Trouble('この口はもうありません');
+    return slot;
+  }
+
+  /** What an outlet gives, as words. */
+  #giver({ box: id, port }: End): Giver {
+    const box = this.#boxes.get(id);
+    const line = this.#lineOf(id);
+    const kind: Kind | undefined = line ? typeOf(this.#shape.lets[line.index!]!) : this.#shape.inputs.find((i) => i.name === id);
+    const outlet = box?.outs[port];
+    if (!kind || !outlet) throw new Trouble('この口はもうありません');
+    const clock = outlet.clock === undefined ? {} : { clock: outlet.clock };
+    if (line && line.names.length !== 1) {
+      const name = line.names[port - 1];
+      if (name === undefined) throw new Trouble(line.names.length ? `${line.names.join(' か ')} の口からつないでください` : '名前の無い箱です。先に名前を付けてください');
+      return { text: name, name, line, ...clock };
+    }
+    const field = port === 0 ? undefined : kind.fields?.[port - 1];
+    if (field) return { text: `${id}.${field[0]}`, name: id, line, ty: field[1], ...clock };
+    return { text: id, name: id, line, ...clock, ...(kind.ty === undefined ? {} : { ty: kind.ty }), ...(kind.fields?.length ? { fields: kind.fields } : {}) };
+  }
+
+  #isOf(read: Reading, { box, port }: End): boolean {
+    const names = this.#lineOf(box)?.names ?? [box];
+    return read.shape !== undefined && names.includes(read.name) && outletOf(this.#boxes.get(box)?.outs ?? [], names, read.shape) === port;
+  }
+
+  /** Whether `a` cannot be there before `b` is: it reads it, or reads what does. A delay needs nothing. */
+  #needs(a: Line, b: Line, seen = new Set<Line>()): boolean {
+    if (a === b) return true;
+    if (seen.has(a)) return false;
+    seen.add(a);
+    return a.slots.some((s) => s.reads.some((r) => {
+      const line = r.back ? undefined : this.#lines.find((l) => l.names.includes(r.name));
+      return line !== undefined && this.#needs(line, b, seen);
+    }));
+  }
+
+  /** Whether it reads itself in the end, also through delays, and nothing else says its type then. */
+  #loops(line: Line, slot: Slot, gone: readonly Reading[], seen = new Set<Line>()): boolean {
+    return (seen.size === 0 ? slot.reads.filter((r) => !gone.includes(r)) : [...seen].at(-1)!.slots.flatMap((s) => s.reads)).some((r) => {
+      const next = this.#lines.find((l) => l.names.includes(r.name));
+      return next === line || next !== undefined && !seen.has(next) && this.#loops(line, slot, gone, seen.add(next));
+    });
+  }
+
+  /** The names that the output, or a `let` without a name, reads in the end. `but` counts for nothing. */
+  #reached(but?: Line): Set<string> {
+    const reached = new Set<string>();
+    const read = (slots: Slot[]) => {
+      for (const { name } of slots.flatMap((s) => s.reads)) {
+        if (reached.has(name)) continue;
+        reached.add(name);
+        read(this.#lines.find((l) => l.names.includes(name))?.slots ?? []);
+      }
+    };
+    read(this.#out);
+    for (const line of this.#lines) if (line.names.length === 0 && line !== but) read(line.slots);
+    return reached;
+  }
+
+  /** The knob that takes its value in the end: the clock of all between has to be that of a knob. */
+  #slow(line: Line, seen = new Set<Line>()): string | undefined {
+    if (seen.has(line)) return undefined;
+    seen.add(line);
+    for (const other of this.#lines) for (const slot of other.slots) {
+      if (!slot.reads.some((r) => !r.back && line.names.includes(r.name))) continue;
+      if (slot.port?.clock === 'param' || slot.port?.clock === 'init') return `${other.names[0] ?? '_'} の ${slot.label}`;
+      const further = slot.label === '' ? this.#slow(other, seen) : undefined;
+      if (further) return further;
+    }
+    return undefined;
+  }
+
+  /** Whether anything but a `let _` reads it. */
+  #wanted(line: Line): boolean {
+    return [...this.#lines.filter((l) => l.id !== undefined && l !== line).flatMap((l) => l.slots), ...this.#out].some((s) => s.reads.some((r) => line.names.includes(r.name)));
+  }
+
+  /** A word of the file, also in a comment: it is not to mean two things. */
+  #has(name: string): boolean {
+    return new RegExp(`\\b${name}\\b`).test(this.#source) || this.#lines.some((l) => l.names.includes(name));
+  }
+
+  #fresh(base: string, from?: number): string {
+    if (from === undefined && !this.#has(base)) return base;
+    for (let i = from ?? 2; ; i++) {
+      const name = /\d$/.test(base) ? `${base}_${i}` : `${base}${i}`;
+      if (!this.#has(name)) return name;
+    }
+  }
+
+  // ---- the changes ----
+
+  #put(slot: Slot, text: string, reads: Reading[], ticks = slot.delayed): void {
+    // What a delay takes needs a tick, which a number and a knob have none of (E0813).
+    if (ticks && !/\bat\b/.test(text) && !reads.some((r) => this.#clockOf(r) !== undefined)) text = `${/^\^?[\w.]+$/.test(text) ? text : `(${text})`} at sample`;
+    slot.text = text;
+    slot.reads = reads.map(({ name, back }) => ({ name, back, from: 0, to: 0 }));
+    this.#edits.push({ from: slot.from, to: slot.to, insert: text });
+  }
+
+  /** Takes reads out of an argument. What was added is gone; elsewhere zero stands for it. */
+  #unread(slot: Slot, gone: Reading[], line: Line | undefined): void {
+    if (gone.length === 0) return;
+    let { text } = slot;
+    let zeros = false;
+    for (const read of [...gone].sort((a, b) => b.from - a.from)) {
+      let [before, rest] = [text.slice(0, read.from), text.slice(read.to)];
+      // `(note.level at sample)` goes as one.
+      const [open, close] = [/(?<!\w)\(\s*$/.exec(before), /^\s+at\s+\w+\s*\)/.exec(rest)];
+      if (open && close) [before, rest] = [before.slice(0, open.index), rest.slice(close[0].length)];
+      const after = before.trim() === '' && /^\s+at\s+\w+$/.test(rest) ? '' : rest;
+      const cut = /^\s*(?:$|[+\-)\],])/.test(after) ? /(?<=[\w)\]}])\s*[+-]\s*$/.exec(before) : null;
+      const next = /^\s*\+\s*/.exec(after);
+      if (cut) {
+        text = before.slice(0, cut.index) + after;
+      } else if (next && /(?:^|[(,[])\s*$/.test(before)) {
+        text = before + after.slice(next[0].length);
+      } else {
+        const whole = before.trim() === '' && after.trim() === '';
+        // In a condition or in a delay inside of the expression, a zero would mean something else.
+        if (!whole && (!/^[\w.\s+\-*/^(),]*$/.test(slot.text) || /\b(?:if|match|par)\b/.test(slot.text))) {
+          throw new Trouble(`${line?.names.join(', ') || (line ? '名前の無い箱' : '出力')} の式の中で使っているので、コードで直してください`);
+        }
+        const zero = ZERO[(whole ? slot.port?.ty : undefined) ?? this.#typeOfRead(read) ?? 'F32'];
+        if (zero === undefined) throw new Trouble('外した後に渡す値が決まらないので、コードで直してください');
+        if (whole && slot.port?.clock === 'event') throw new Trouble(`${slot.label} はイベントの入力で、空にはできません。ほかの線をつなぐか、箱を消してください`);
+        text = before + zero + after;
+        zeros = true;
+      }
+    }
+    if (line && (slot.delayed || slot.label === '') && (zeros || gone.length === slot.reads.length || this.#loops(line, slot, gone))) this.#annotate(line);
+    // A `let` keeps its clock, for those that read it.
+    const l = line?.index === undefined || slot.label !== '' ? undefined : typeOf(this.#shape.lets[line.index]!);
+    this.#put(slot, text, slot.reads.filter((r) => !gone.includes(r)), slot.delayed || l?.clock === 'sample');
+  }
+
+  /** The clock of a read when it has ticks. `''`: it is not known. */
+  #clockOf({ name }: Reading): string | undefined {
+    const l = this.#shape.lets.find(({ names }) => names.includes(name));
+    const kind: Kind | undefined = l ? typeOf(l) : this.#shape.inputs.find((i) => i.name === name);
+    if (kind?.ty === undefined) return '';
+    return kind.clock === 'param' || kind.clock === 'init' ? undefined : kind.clock;
+  }
+
+  #typeOfRead(read: Reading): string | undefined {
+    const l = this.#shape.lets.find(({ names }) => names.includes(read.name));
+    if (l && l.names.length > 1) return undefined;
+    const kind: Kind | undefined = l ? typeOf(l) : this.#shape.inputs.find((i) => i.name === read.name);
+    const [field] = read.shape?.fields ?? [];
+    return field === undefined ? kind?.ty : kind?.fields?.find(([n]) => n === field)?.[1];
+  }
+
+  /** Writes the type of a `let` that a number alone does not say (E0405). */
+  #annotate(line: Line): boolean {
+    if (line.index === undefined || line.names.length !== 1) return false;
+    const l = this.#shape.lets[line.index]!;
+    const [from, to] = [this.#range(l.name_span).to, this.#range(l.value.span).from];
+    if (/^\s*:/.test(this.#source.slice(from, to))) return true;
+    const { ty = 'F32' } = typeOf(l);
+    if (!(ty in ZERO) && !this.#knows(ty)) return false;
+    if (!this.#edits.some((e) => e.from === from && e.to === from)) this.#edits.push({ from, to: from, insert: `: ${ty}` });
+    return true;
+  }
+
+  /** Takes the type off again. */
+  #untype(line: Line): void {
+    const l = this.#shape.lets[line.index!]!;
+    const { to } = this.#range(l.name_span);
+    const words = /^\s*:[^=]*?(?=\s*=)/.exec(this.#source.slice(to))?.[0] ?? '';
+    this.#edits.push({ from: to, to: to + words.length, insert: '' });
+  }
+
+  /** Whether the file can say this type. */
+  #knows(ty: string): boolean {
+    const { items, uses } = namesOf(this.#source);
+    return items.some((i) => i.name === ty) || uses.some((u) => u.module !== '' && u.names.includes(ty));
+  }
+
+  /** `^name` for the first argument of a delay that stands above it. */
+  #fromBelow(source: Giver, target: Line): string {
+    const { text, name, line } = source;
+    // The type of what is below is not known there unless it is written, and a field needs it (E0420).
+    if (text === name || this.#annotate(line!)) return `^${text}`;
+    if (line === target) throw new Trouble('この輪は、コードで書いてください');
+    const part = this.#fresh(text.replace('.', '_'));
+    this.#insert({ id: part, names: [part], slots: [reading(name, false)], text: `let ${part} = ${text}` }, this.#lines.indexOf(line!) + 1);
+    source.name = part;
+    return `^${part}`;
+  }
+
+  #insert(line: Line, at: number): void {
+    this.#lines.splice(at, 0, line);
+  }
+
+  /** `source` comes to stand before `target`, with as few lines moved as can be. */
+  #reorder(source: Line, target: Line): void {
+    const [s, t] = [this.#lines.indexOf(source), this.#lines.indexOf(target)];
+    const between = this.#lines.slice(t, s + 1);
+    const up = between.filter((l) => this.#needs(source, l));
+    const down = between.filter((l) => this.#needs(l, target));
+    const rest = (move: Line[]) => between.filter((l) => !move.includes(l));
+    const move = up.length <= down.length ? up : down;
+    for (const l of move) l.moved = true;
+    this.#lines.splice(t, between.length, ...(move === up ? [...up, ...rest(up)] : [...rest(down), ...down]));
+  }
+
+  /** Off the body, with the attribute above it. A comment above stays. */
+  #drop(line: Line): void {
+    this.#lines.splice(this.#lines.indexOf(line), 1);
+    if (line.index === undefined) return;
+    const { from, to } = this.#block(line.index, false);
+    this.#edits.push({ from, to, insert: '' });
+  }
+
+  /** Every `let` has to be read in the end (E0309): `let _ = osc1` reads one that nothing does yet (KD-15). */
+  #keep(): void {
+    let reached = this.#reached();
+    for (const line of [...this.#lines].reverse()) {
+      for (const name of line.names) {
+        if (reached.has(name) || line.index !== undefined && !this.#before.has(name)) continue;
+        this.#insert({ id: undefined, names: [], slots: [reading(name, false)], text: `let _ = ${name}` }, this.#lines.indexOf(line) + 1);
+        reached = this.#reached();
+      }
+    }
+    for (const line of [...this.#lines]) {
+      if (this.#keepers.has(line) && this.#reached(line).size === reached.size) this.#drop(line);
+    }
+  }
+
+  /** The way a call of the flow is written in this file, which gets its `use` when it has none. */
+  #import(flow: FlowShape): string {
+    if (flow.file === this.#shape.file) return flow.name;
+    const module = flow.path.slice(0, flow.path.lastIndexOf('.'));
+    const { items, uses } = namesOf(this.#source);
+    if (uses.some((u) => u.module === module && u.names.includes(flow.name))) return flow.name;
+    const path = module.split('.').at(-1)!;
+    if (uses.some((u) => (u.module === '' ? u.names[0] : `${u.module}.${u.names[0]}`) === module)) return `${path}.${flow.name}`;
+    if (items.some((i) => i.name === flow.name) || uses.some((u) => u.names.includes(flow.name)) || this.#lines.some((l) => l.names.includes(flow.name)) || this.#shape.inputs.some((i) => i.name === flow.name)) {
+      throw new Trouble(`このファイルには、ほかの ${flow.name} があります。コードで足してください`);
+    }
+    // Into the braces that are there, in the order of the alphabet when they are in it.
+    const same = uses.find((u) => u.module === module && this.#source.slice(u.from, u.to).includes('{') && !/\n|\/\//.test(this.#source.slice(u.from, u.to)));
+    if (same) {
+      const [open, close] = [this.#source.indexOf('{', same.from) + 1, this.#source.indexOf('}', same.from)];
+      const all = [...same.names, flow.name];
+      const sorted = [...all].sort((a, b) => (a < b ? -1 : 1));
+      const inOrder = [...same.names].sort((a, b) => (a < b ? -1 : 1)).join() === same.names.join();
+      this.#edits.push({ from: open, to: close, insert: (inOrder ? sorted : all).join(', ') });
+      return flow.name;
+    }
+    const last = uses.at(-1);
+    if (last) {
+      const end = this.#source.indexOf('\n', last.to);
+      const at = end < 0 ? this.#source.length : end;
+      this.#edits.push({ from: at, to: at, insert: `\nuse ${module}.${flow.name}` });
+    } else {
+      // After the comment on the file.
+      const at = /^(?:\/\/!.*\n|\s*\n)*/.exec(this.#source)![0].length;
+      this.#edits.push({ from: at, to: at, insert: `use ${module}.${flow.name}\n\n` });
+    }
+    return flow.name;
+  }
+
+  /** The `default` of a knob, when it is written as a number. */
+  #default(flow: FlowShape, index: number): string | undefined {
+    const text = this.#files[flow.file] ?? '';
+    const at = ([line, col, end_line, end_col]: At) => toRange(text, { line, col, end_line, end_col });
+    const before = text.slice(index === 0 ? at(flow.name_span).to : at(flow.inputs[index - 1]!.span).to, at(flow.inputs[index]!.span).from);
+    return /@param\([^]*\bdefault:\s*(-?\d[\d_]*(?:\.[\d_]+)?|true|false)\s*[,)]/.exec(before)?.[1];
+  }
+
+  // ---- the text ----
+
+  /** The lines of a `let`, with the attributes above it and, to move it, its comments. */
+  #block(index: number, comments: boolean): { from: number; to: number } {
+    const span = this.#range(this.#shape.lets[index]!.span);
+    let from = this.#source.lastIndexOf('\n', span.from - 1) + 1;
+    const end = this.#source.indexOf('\n', span.to);
+    if (this.#source.slice(from, span.from).trim() !== '' || end < 0 || !/^\s*(?:\/\/.*)?$/.test(this.#source.slice(span.to, end))) {
+      throw new Trouble('一行に一つずつ書いてある所だけを直せます。整形（⇧⌥F）してから、もう一度してください');
+    }
+    for (;;) {
+      const above = this.#source.lastIndexOf('\n', from - 2) + 1;
+      const line = this.#source.slice(above, from).trim();
+      if (from === 0 || !(line.startsWith('@') || comments && line.startsWith('//'))) break;
+      from = above;
+    }
+    return { from, to: end + 1 };
+  }
+
+  text(): string {
+    this.#feedback();
+    const { lets, output } = this.#shape;
+    const first = lets[0]?.span ?? output?.span;
+    if (!first) throw new Trouble('出力の式を書いてから、もう一度してください');
+    const start = this.#range(first).from;
+    const head = this.#source.slice(this.#source.lastIndexOf('\n', start - 1) + 1, start);
+    const alone = head.trim() === '';
+    const indent = alone ? head : `${/^\s*/.exec(head)![0]}  `;
+
+    // Lines that move are cut out with the changes in them, and put in again elsewhere.
+    const pieces = new Map<Line, string>();
+    for (const line of this.#lines) {
+      if (line.index === undefined) pieces.set(line, `${indent}${line.text!}\n`);
+      if (!line.moved) continue;
+      const { from, to } = this.#block(line.index!, true);
+      const inside = this.#edits.filter((e) => e.from >= from && e.to <= to);
+      this.#edits = this.#edits.filter((e) => !inside.includes(e));
+      pieces.set(line, apply(this.#source, inside, from, to));
+      this.#edits.push({ from, to, insert: '' });
+    }
+    let after: number | undefined;
+    this.#lines.forEach((line, i) => {
+      const piece = pieces.get(line);
+      if (piece === undefined) {
+        after = this.#block(line.index!, false).to;
+        return;
+      }
+      const next = this.#lines.slice(i).find((l) => !pieces.has(l));
+      const beside = line.leads && next ? this.#block(next.index!, true).from : after;
+      if (beside !== undefined) {
+        this.#edits.push({ from: beside, to: beside, insert: piece });
+      } else if (next) {
+        const at = this.#block(next.index!, true).from;
+        this.#edits.push({ from: at, to: at, insert: piece });
+      } else if (lets.length > 0) {
+        const at = this.#block(lets.length - 1, false).to;
+        this.#edits.push({ from: at, to: at, insert: piece });
+      } else if (alone) {
+        const at = start - head.length;
+        this.#edits.push({ from: at, to: at, insert: piece });
+      } else {
+        this.#edits.push({ from: start, to: start, insert: piece });
+      }
+    });
+    if (lets.length === 0 && !alone && pieces.size > 0) {
+      // The body was on one line.
+      const [open, close] = [this.#range(this.#shape.body_span).from + 1, this.#range(this.#shape.body_span).to - 1];
+      const end = this.#range(output!.span).to;
+      this.#edits.unshift({ from: open, to: start, insert: '\n' });
+      this.#edits.push({ from: start, to: start, insert: indent }, { from: end, to: close, insert: `\n${/^\s*/.exec(head)![0]}` });
+    }
+    return apply(this.#source, this.#edits, 0, this.#source.length);
+  }
+
+  /** `^` stands before a name exactly while its `let` is not above. */
+  #feedback(): void {
+    if (!this.#lines.some((l) => l.moved)) return;
+    this.#lines.forEach((line, i) => {
+      for (const slot of line.slots) for (const read of slot.reads) {
+        const from = this.#lines.findIndex((l) => l.names.includes(read.name));
+        if (!read.back || !read.shape || from < 0) continue;
+        const at = slot.from + read.from;
+        const has = this.#source[at] === '^';
+        if (from >= i && !has) {
+          if (read.shape.fields && !this.#annotate(this.#lines[from]!)) throw new Trouble(`${read.name} の let に型を書いてから、もう一度してください`);
+          this.#edits.push({ from: at, to: at, insert: '^' });
+        }
+        if (from < i && has) this.#edits.push({ from: at, to: at + 1, insert: '' });
+      }
+    });
+  }
+}
+
+const reading = (name: string, back: boolean): Slot => ({ from: 0, to: 0, text: '', label: '', delayed: back, reads: [{ name, back, from: 0, to: 0 }] });
+
+/** Fit to stand before a `+`: in brackets when an operator in it binds less, or a block is in it. */
+function sum(text: string): string {
+  let inner = text;
+  for (let last = ''; last !== inner;) inner = (last = inner).replace(/\([^(){}]*\)|\[[^[\]{}]*\]/g, '');
+  return /^[\w.\s+\-*/^~]*$/.test(inner) && !/\b(?:if|match|as|at|in|par)\b/.test(inner) ? text : `(${text})`;
+}
+
+function balanced(text: string): boolean {
+  const open: string[] = [];
+  for (const c of text.replace(/"(?:[^"\\]|\\.)*"/g, '')) {
+    if ('([{'.includes(c)) open.push(')]}'['([{'.indexOf(c)]!);
+    else if (')]}'.includes(c) && open.pop() !== c || c === ',' && open.length === 0 || c === '"') return false;
+  }
+  return open.length === 0;
+}
+
+/** The text from `from` to `to` with the changes in it. Those at one place go in the order they were made. */
+function apply(source: string, edits: readonly { from: number; to: number; insert: string }[], from: number, to: number): string {
+  let text = '';
+  let at = from;
+  for (const e of edits.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from || a.to - b.to || a.i - b.i)) {
+    // Inside of what an earlier one took away.
+    if (e.from < at && e.to <= at && e.insert === '') continue;
+    text += source.slice(at, Math.max(at, e.from)) + e.insert;
+    at = Math.max(at, e.to);
+  }
+  return text + source.slice(at, to);
+}

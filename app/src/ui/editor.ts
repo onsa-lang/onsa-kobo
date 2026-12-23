@@ -14,6 +14,11 @@ export interface Editor {
   readonly cursor: number;
   /** The file it shows. The text is the project's: the editor writes there and hears what others write. */
   open(path: string): void;
+  /** Another text for the open file, as one step that `undo` takes back like what was typed. */
+  replace(text: string): void;
+  /** False when there is nothing to take back. */
+  undo(): boolean;
+  redo(): boolean;
   /** Underlines the places of errors in the open file. */
   mark(marks: readonly Mark[]): void;
   /** Selects the place, brings it into view and takes the keys. */

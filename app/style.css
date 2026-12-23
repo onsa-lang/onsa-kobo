@@ -70,16 +70,31 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .wire.param { stroke: var(--soft); stroke-width: 1.2; }
 .wire.event { stroke: var(--accent); }
 .wire.back { stroke-dasharray: 6 4; }
+/* Only the wires take the hand, and not the room between them. */
+.grip { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+.wire.chosen { stroke: var(--accent); stroke-width: 2.6; opacity: 1; }
+.loose { fill: none; stroke-width: 1.6; stroke: var(--accent); opacity: 1; }
+.diagram:focus { outline: none; }
+.box.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.box .dot { position: absolute; width: 16px; height: 16px; cursor: crosshair; touch-action: none; }
+.box .dot.in { left: -9px; }
+.box .dot.out { right: -9px; }
+.box .dot::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; border: 1.5px solid var(--soft); background: var(--panel); }
+.box .dot:hover::after, .box .dot.aim::after { border-color: var(--accent); background: var(--accent); }
+.box .ask { position: absolute; left: -1px; right: -1px; width: auto; min-width: 100%; padding: 0 8px; border-color: var(--accent); border-radius: 4px; font: 12px var(--mono); z-index: 2; }
+.actions { display: flex; gap: 6px; }
 /* The measures are those of BOX in src/wiring/diagram.ts. */
 .box { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 22px; display: flex; flex-direction: column; }
 .box.input, .box.output { border-radius: 14px; }
 .box.delay { border-style: dashed; }
 .box .head { flex: none; height: 28px; line-height: 26px; display: flex; gap: 6px; padding: 0 8px; cursor: grab; touch-action: none; user-select: none; white-space: nowrap; }
-.box .head > * { overflow: hidden; text-overflow: ellipsis; }
+.box .head > :not(.dot) { overflow: hidden; text-overflow: ellipsis; }
+.box .head .dot { top: 5px; overflow: visible; }
 .box .head button { flex: none; margin-left: auto; padding: 0 2px; font-size: 12px; }
 .box .calls { color: var(--soft); min-width: 0; }
 .box .rows { flex: none; cursor: grab; touch-action: none; user-select: none; }
-.box .row { height: 22px; display: flex; justify-content: space-between; gap: 8px; padding: 0 8px; white-space: nowrap; }
+.box .row .dot { top: 3px; }
+.box .row { position: relative; height: 22px; display: flex; justify-content: space-between; gap: 8px; padding: 0 8px; white-space: nowrap; }
 .box .inlet { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
 .box .inlet code { font-family: var(--mono); font-size: 11px; color: var(--text); margin-left: 6px; }
 .box .inlet code:first-child { margin-left: 0; }

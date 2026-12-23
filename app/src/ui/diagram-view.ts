@@ -1,7 +1,8 @@
-// The boxes and the wires on the surface, under the windows (KD-19). It draws a diagram at its places and tells
-// when a hand moved them; it changes no code.
-import type { Box, BoxPlace, Diagram, Places } from '../wiring/diagram.ts';
-import { inletAt, outletAt, sizeOf } from '../wiring/diagram.ts';
+// The boxes and the wires on the surface, under the windows (KD-19). It draws a diagram at its places, and tells
+// what a hand does in it: it changes no code itself.
+import type { Box, BoxPlace, Diagram, Places, Wire } from '../wiring/diagram.ts';
+import { BOX, inletAt, inletNear, outletAt, outletNear, sizeOf } from '../wiring/diagram.ts';
+import type { End, Step } from '../wiring/edit.ts';
 import { Router, pathOf } from '../wiring/route.ts';
 import { h, put, set, svg } from './dom.ts';
 import { drag } from './drag.ts';
@@ -16,13 +17,18 @@ export interface Around {
   /** The code of the flow that the box calls. `undefined`: there is none to show, as `opens` says. */
   inside(box: Box): Inside | undefined;
   opens(box: Box): boolean;
-  /** Shows where the box is in the code. */
-  reveal(id: string): void;
+  /** A change that is wanted in the code. */
+  step(step: Step): void;
+  /** Another box or wire is chosen, or none. */
+  chosen(): void;
   /** A box was moved, sized, opened or closed. */
   moved(): void;
   /** Another size, also while a box moves: `room` is wanted beyond the last box. */
   grown(room: boolean): void;
 }
+
+type Ends = Pick<Wire, 'from' | 'outlet' | 'to' | 'inlet'>;
+export type Chosen = { box: string } | { wire: Ends };
 
 interface Drawn {
   element: HTMLElement;
@@ -36,16 +42,23 @@ const OPEN = { width: 440, height: 280 };
 const LEAST = { width: 220, height: 80 };
 
 export class DiagramView {
-  readonly element = h('div', { class: 'diagram' });
+  /** Takes the keys while something in it is chosen. */
+  readonly element = h('div', { class: 'diagram', tabindex: '-1' });
   places: Places = {};
   #around: Around;
   #wires = svg('svg', { class: 'wires', 'aria-hidden': 'true' });
   #diagram: Diagram = { boxes: [], wires: [] };
   #drawn = new Map<string, Drawn>();
+  #chosen: Chosen | undefined;
+  /** The wire in the hand. */
+  #loose = svg('path', { class: 'loose' });
+  #field: { element: HTMLInputElement; close(): void } | undefined;
 
   constructor(around: Around) {
     this.#around = around;
     this.element.append(this.#wires);
+    // Beside all boxes and wires.
+    this.element.addEventListener('click', (e) => { if (e.target === this.element) this.choose(undefined); });
   }
 
   get diagram(): Diagram {
@@ -60,6 +73,18 @@ export class DiagramView {
   /** The places that boxes take on the surface. */
   get taken(): { x: number; y: number; width: number; height: number }[] {
     return this.#diagram.boxes.map((box) => ({ ...this.places[box.id]!, ...sizeOf(box, this.places[box.id]) }));
+  }
+
+  get chosen(): Chosen | undefined {
+    return this.#chosen;
+  }
+
+  choose(chosen: Chosen | undefined): void {
+    this.#chosen = chosen;
+    for (const [id, { element }] of this.#drawn) element.classList.toggle('chosen', !!chosen && 'box' in chosen && chosen.box === id);
+    this.#drawWires();
+    if (chosen) this.element.focus({ preventScroll: true });
+    this.#around.chosen();
   }
 
   /** `places` has one for each box. */
@@ -81,6 +106,11 @@ export class DiagramView {
     }
     for (const gone of before.values()) this.#drop(gone);
     for (const drawn of this.#drawn.values()) drawn.draw();
+    const chosen = this.#chosen;
+    if (chosen && !('box' in chosen ? this.#drawn.has(chosen.box) : diagram.wires.some((w) => same(w, chosen.wire)))) {
+      this.#chosen = undefined;
+      this.#around.chosen();
+    }
     this.#drawWires();
     this.#around.grown(false);
   }
@@ -120,7 +150,11 @@ export class DiagramView {
     const body = h('div', { class: 'body', hidden: true });
     const corner = h('div', { class: 'corner', title: '大きさを変える', hidden: true });
     const element = h('section', { ondblclick: (e: Event) => {
-      if (!(e.target as Element).closest('button, .body')) this.#around.reveal(drawn.box.id);
+      const row = (e.target as Element).closest('.row');
+      if (row) this.write(drawn.box.id, [...rows.children].indexOf(row));
+      else if ((e.target as Element).closest('.head') && !(e.target as Element).closest('button')) this.rename(drawn.box.id);
+    }, onclick: (e: Event) => {
+      if (!(e.target as Element).closest('button, .body, input')) this.choose({ box: drawn.box.id });
     } }, head, rows, body, corner);
     this.element.append(element);
     const hold = (to: (from: BoxPlace, x: number, y: number) => BoxPlace) => () => {
@@ -157,7 +191,8 @@ export class DiagramView {
       }
       const { width, height } = sizeOf(box, place);
       Object.assign(element.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${width}px`, height: `${height}px` });
-      set(element, { class: `box ${box.kind}`, 'data-id': box.id, 'aria-label': box.title });
+      const chosen = this.#chosen && 'box' in this.#chosen && this.#chosen.box === box.id;
+      set(element, { class: `box ${box.kind}${chosen ? ' chosen' : ''}`, 'data-id': box.id, 'aria-label': box.title });
       set(body, { hidden: !open });
       set(corner, { hidden: !open });
       put(head,
@@ -165,16 +200,96 @@ export class DiagramView {
         (open || this.#around.opens(box)) && h('button', {
           class: 'plain', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? '箱を閉じる' : '箱を開く', title: open ? '箱を閉じる' : '箱を開く',
           onclick: () => this.#open(box.id, !open),
-        }, open ? '▾' : '▸'));
+        }, open ? '▾' : '▸'),
+        box.outs.length > 0 && this.#dot(box.id, 'out', 0));
       const count = Math.max(box.ins.length, box.outs.length - 1);
       put(rows, ...Array.from({ length: count }, (_, i) => {
         const [inlet, outlet] = [box.ins[i], box.outs[i + 1]];
         return h('div', { class: 'row' },
-          inlet && h('span', { class: 'inlet' }, inlet.label, inlet.text !== undefined && h('code', { title: inlet.text }, inlet.text)),
-          outlet && h('span', { class: 'outlet' }, outlet.name));
+          inlet && this.#dot(box.id, 'in', i),
+          inlet && h('span', { class: 'inlet' }, inlet.label, !inlet.wired && h('code', { title: inlet.text }, inlet.text)),
+          outlet && h('span', { class: 'outlet' }, outlet.name),
+          outlet && this.#dot(box.id, 'out', i + 1));
       }));
     } };
     return drawn;
+  }
+
+  /** Where a wire begins or ends. A wire can be drawn from both. */
+  #dot(id: string, side: 'in' | 'out', port: number): HTMLElement {
+    const dot = h('span', { class: `dot ${side}`, title: side === 'out' ? '引いて、つなぐ先の入力で放す' : '引いて、つなぐ元の出力で放す' });
+    drag(dot, () => {
+      const box = this.#drawn.get(id)?.box;
+      if (!box) return undefined;
+      const start = side === 'out' ? outletAt(box, this.places[id]!, port) : inletAt(this.places[id]!, port);
+      let other: End | undefined;
+      this.#around.grown(true);
+      return {
+        move: (x, y) => {
+          const end = { x: start.x + x, y: start.y + y };
+          other = side === 'out' ? inletNear(this.#diagram, this.places, end) : outletNear(this.#diagram, this.places, end);
+          this.#aim(other, side === 'out' ? 'in' : 'out');
+          const [a, b] = side === 'out' ? [start, end] : [end, start];
+          const bend = Math.max(30, Math.abs(b.x - a.x) / 2);
+          set(this.#loose, { d: pathOf([a, { x: a.x + bend, y: a.y }, { x: b.x - bend, y: b.y }, b]) });
+        },
+        end: () => {
+          this.#aim(undefined, 'in');
+          set(this.#loose, { d: undefined });
+          this.#around.grown(false);
+          const own = { box: id, port };
+          if (other) this.#around.step({ do: 'connect', ...(side === 'out' ? { from: own, to: other } : { from: other, to: own }) });
+        },
+      };
+    });
+    return dot;
+  }
+
+  /** Marks the dot where the wire in the hand would end. */
+  #aim(end: End | undefined, side: 'in' | 'out'): void {
+    for (const dot of this.element.querySelectorAll('.dot.aim')) dot.classList.remove('aim');
+    if (end) this.#drawn.get(end.box)?.element.querySelectorAll(`.dot.${side}`)[end.port]?.classList.add('aim');
+  }
+
+  /** A field over the name of a box. */
+  rename(id: string): void {
+    const box = this.#drawn.get(id)?.box;
+    if (!box || box.kind === 'input' || box.kind === 'output') return;
+    this.#ask(id, '箱の名前', 0, BOX.head, box.id.startsWith('_') ? '' : box.id, (name) => this.#around.step({ do: 'rename', box: id, name: name.trim() }));
+  }
+
+  /** A field over what goes into an inlet. */
+  write(id: string, inlet: number): void {
+    const now = this.#drawn.get(id)?.box.ins[inlet];
+    if (now) this.#ask(id, now.label ? `${now.label} に入る値か式` : '式', BOX.head + BOX.row * inlet, BOX.row, now.text, (text) => this.#around.step({ do: 'write', to: { box: id, port: inlet }, text }));
+  }
+
+  /** Enter and a press elsewhere take what is in the field, Esc nothing. */
+  #ask(id: string, label: string, top: number, height: number, value: string, take: (value: string) => void): void {
+    this.#field?.close();
+    const element = h('input', { class: 'ask', 'aria-label': label, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', style: `top: ${top}px; height: ${height}px` });
+    element.value = value;
+    let done = false;
+    const close = (taken = false) => {
+      if (done) return;
+      done = true;
+      element.remove();
+      this.#field = undefined;
+      if (taken && element.value !== value) take(element.value);
+    };
+    element.addEventListener('keydown', (e) => {
+      // Enter also ends a Japanese conversion.
+      if (e.isComposing || e.key !== 'Enter' && e.key !== 'Escape') return;
+      e.stopPropagation();
+      e.preventDefault();
+      close(e.key === 'Enter');
+      this.element.focus({ preventScroll: true });
+    });
+    element.addEventListener('blur', () => close(true));
+    this.#field = { element, close: () => close() };
+    this.#drawn.get(id)!.element.append(element);
+    element.focus();
+    element.select();
   }
 
   #drawWires(): void {
@@ -182,12 +297,18 @@ export class DiagramView {
     const { width, height } = this.size;
     set(this.#wires, { width, height });
     const router = new Router(this.taken);
-    this.#wires.replaceChildren(...this.#diagram.wires.map((w) => {
+    this.#wires.replaceChildren(...this.#diagram.wires.flatMap((w) => {
       const from = outletAt(boxes.get(w.from)!, this.places[w.from]!, w.outlet);
       const to = inletAt(this.places[w.to]!, w.inlet);
       const kind = ['wire', w.back && 'back', w.clock === 'param' && 'param', w.clock === 'event' && 'event'].filter((c) => c).join(' ');
-      return svg('path', { class: kind, 'data-from': w.from, 'data-to': w.to, d: pathOf(router.route(from, to, `${w.from} ${w.outlet}`)) });
-    }));
+      const d = pathOf(router.route(from, to, `${w.from} ${w.outlet}`));
+      const chosen = this.#chosen && 'wire' in this.#chosen && same(w, this.#chosen.wire);
+      return [
+        svg('path', { class: `${kind}${chosen ? ' chosen' : ''}`, 'data-from': w.from, 'data-to': w.to, d }),
+        // Wide enough to be met by a hand.
+        svg('path', { class: 'grip', 'data-from': w.from, 'data-to': w.to, d, onclick: () => this.choose({ wire: w }) }),
+      ];
+    }), this.#loose);
   }
 
   get size(): { width: number; height: number } {
@@ -195,3 +316,5 @@ export class DiagramView {
     return { width: end((p) => p.x + p.width), height: end((p) => p.y + p.height) };
   }
 }
+
+const same = (a: Ends, b: Ends) => a.from === b.from && a.outlet === b.outlet && a.to === b.to && a.inlet === b.inlet;

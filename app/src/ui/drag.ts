@@ -13,6 +13,8 @@ export function drag(handle: HTMLElement, begin: (e: PointerEvent) => Hold | und
     if (e.button !== 0 || held || (e.target as Element).closest('button, input, select')) return;
     const hold = begin(e);
     if (!hold) return;
+    // What it stands in may be a handle too.
+    e.stopPropagation();
     held = { pointer: e.pointerId, x: e.clientX, y: e.clientY, hold };
     handle.setPointerCapture(e.pointerId);
     e.preventDefault();
