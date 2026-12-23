@@ -50,9 +50,11 @@ test('the colours', () => {
   assert.deepEqual(of('"open'), ['string:"open']);
 });
 
+const around = { complete: () => undefined, save() {} };
+
 async function open(path = 'voice.onsa') {
   const project = await Project.open(new MemoryFolder('p', example('first')));
-  const editor = codeEditor(project);
+  const editor = codeEditor(project, around);
   document.body.replaceChildren(editor.element);
   editor.open(path);
   return { project, editor, view: EditorView.findFromDOM(editor.element.querySelector<HTMLElement>('.cm-editor')!)! };
@@ -77,7 +79,7 @@ test('what is typed goes to the project, and what the project gets comes to the 
 
 test('two editors of one file: each takes back what was typed in it', async () => {
   const { project, view } = await open();
-  const other = codeEditor(project);
+  const other = codeEditor(project, around);
   document.body.append(other.element);
   other.open('voice.onsa');
   const second = EditorView.findFromDOM(other.element.querySelector<HTMLElement>('.cm-editor')!)!;

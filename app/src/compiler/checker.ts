@@ -10,6 +10,8 @@ export interface CheckResult {
   flows: readonly FlowName[];
   /** Why there is no result for the text of now. The rest is then of the check before. */
   failure: string | undefined;
+  /** The sources that were checked: the places of the diagnostics are in these texts. */
+  files: Tree;
   /** Milliseconds from asking the compiler to its answers, without the wait before. */
   took: number;
 }
@@ -27,7 +29,7 @@ export class Checker {
   #running: Promise<void> | undefined;
   #again = false;
   #generation = 0;
-  #result: CheckResult = { diagnostics: [], flows: [], failure: undefined, took: 0 };
+  #result: CheckResult = { diagnostics: [], flows: [], failure: undefined, files: {}, took: 0 };
 
   constructor(compiler: Pick<CompilerClient, 'request'>, tree: () => Tree, told: (result: CheckResult) => void) {
     this.#compiler = compiler;
@@ -52,7 +54,7 @@ export class Checker {
   /** Another project: nothing of the old one stays. */
   reset(): void {
     this.#generation++;
-    this.#result = { diagnostics: [], flows: [], failure: undefined, took: 0 };
+    this.#result = { diagnostics: [], flows: [], failure: undefined, files: {}, took: 0 };
     this.#told(this.#result);
   }
 
@@ -74,9 +76,9 @@ export class Checker {
     const checked = await this.#compiler.request({ cmd: 'check', files });
     if (!checked.diagnostics) return { ...old, failure: checked.error ?? `終了コード ${checked.exit}` };
     const { diagnostics } = checked;
-    if (checked.exit !== 0) return { diagnostics, flows: old.flows, failure: undefined };
+    if (checked.exit !== 0) return { diagnostics, flows: old.flows, failure: undefined, files };
     const listed = await this.#compiler.request({ cmd: 'interface', files });
-    if (!listed.interface) return { diagnostics, flows: old.flows, failure: listed.error };
-    return { diagnostics, flows: flowsOf(listed.interface), failure: undefined };
+    if (!listed.interface) return { diagnostics, flows: old.flows, failure: listed.error, files };
+    return { diagnostics, flows: flowsOf(listed.interface), failure: undefined, files };
   }
 }

@@ -5,6 +5,7 @@ import { GlobalWindow } from 'happy-dom';
 import type { Folder, Host } from '../src/host/host.ts';
 import type { App as TheApp } from '../src/ui/app.ts';
 import { example, request } from './compiler.ts';
+import { std } from '../tools/serve.ts';
 import { NodeAudio } from './node-audio.ts';
 
 const window = new GlobalWindow({ url: 'http://localhost/' });
@@ -38,9 +39,32 @@ export interface Page {
 /** The editor in this part of the page: its text, and typing in it. */
 export function editorIn(element: Element) {
   const view = EditorView.findFromDOM(element.querySelector<HTMLElement>('.cm-editor')!)!;
+  const press = (key: string, more: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more });
+    view.contentDOM.dispatchEvent(e);
+    return e;
+  };
   return {
+    view,
+    press,
     get text() { return view.state.sliceDoc(); },
     get selected() { return view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to); },
+    /** The labels of the open list. */
+    get choices() { return [...view.dom.querySelectorAll('.cm-choices .label')].map((l) => l.textContent); },
+    /** Puts the cursor after these words. */
+    go(words: string) {
+      const at = view.state.sliceDoc().indexOf(words);
+      if (at < 0) throw new Error(`no "${words}"`);
+      view.dispatch({ selection: { anchor: at + words.length } });
+    },
+    /** Letter by letter, as the keyboard does. */
+    type(words: string) {
+      for (const c of words) {
+        if (press(c).defaultPrevented) continue;
+        const { from, to } = view.state.selection.main;
+        view.dispatch({ changes: { from, to, insert: c }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
+      }
+    },
     replace(words: string, by: string) {
       const from = view.state.sliceDoc().indexOf(words);
       if (from < 0) throw new Error(`no "${words}"`);
@@ -60,7 +84,7 @@ export async function openPage(): Promise<Page> {
   const root = document.createElement('div');
   document.body.replaceChildren(root);
   localStorage.clear();
-  const app = new App(root, host, { request: async (q) => request(q) }, codeEditor, async () => ({ first: example('first') }));
+  const app = new App(root, host, { request: async (q) => request(q) }, codeEditor, { examples: async () => ({ first: example('first') }), std: async () => std() });
   const page: Page = {
     app, root, audio, picks,
     find(selector, words = '') {

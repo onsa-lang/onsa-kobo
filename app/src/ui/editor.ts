@@ -1,4 +1,5 @@
 // What the rest of the app knows of an editor. The kind of editor behind it can change (KD-4).
+import type { Completion } from '../compiler/complete.ts';
 import type { Project } from '../project/project.ts';
 
 export interface Mark {
@@ -9,13 +10,26 @@ export interface Mark {
 
 export interface Editor {
   readonly element: HTMLElement;
+  /** The place of the cursor. */
+  readonly cursor: number;
   /** The file it shows. The text is the project's: the editor writes there and hears what others write. */
   open(path: string): void;
   /** Underlines the places of errors in the open file. */
   mark(marks: readonly Mark[]): void;
   /** Selects the place, brings it into view and takes the keys. */
   reveal(from: number, to: number): void;
+  /** A list at the cursor to take one from. */
+  offer(labels: readonly string[], take: (index: number) => void): void;
+  /** The keys of vim, or the usual ones. The first time takes a moment: they are loaded then. */
+  setVim(on: boolean): Promise<void>;
   close(): void;
 }
 
-export type MakeEditor = (project: Project) => Editor;
+/** What an editor asks of the page around it. */
+export interface Around {
+  complete(path: string, text: string, at: number, asked: boolean): Completion | undefined;
+  /** For `:w` of vim. */
+  save(): void;
+}
+
+export type MakeEditor = (project: Project, around: Around) => Editor;

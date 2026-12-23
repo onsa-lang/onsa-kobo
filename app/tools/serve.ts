@@ -34,7 +34,7 @@ function packages(): Map<string, string> {
       if (found.has(name)) continue;
       const { exports, module, dependencies } = JSON.parse(readFileSync(join(app, 'node_modules', name, 'package.json'), 'utf8'));
       const entry = exports?.['.'] ?? exports;
-      found.set(name, posix.join('/packages/', name, entry?.import ?? module));
+      found.set(name, posix.join('/packages/', name, entry?.import ?? entry?.default ?? module));
       add(dependencies);
     }
   };
@@ -47,15 +47,23 @@ function page(): string {
   return readFileSync(join(app, 'index.html'), 'utf8').replace('<!-- imports -->', () => `<script type="importmap">${imports}</script>`);
 }
 
-/** `{ first: { 'onsa.toml': '…', 'voice.onsa': '…' } }` */
+/** `{ 'onsa.toml': '…', 'voice.onsa': '…' }` */
+function sources(at: string): Record<string, string> {
+  return Object.fromEntries(readdirSync(at, { recursive: true, encoding: 'utf8' })
+    .filter((p) => p.endsWith('.onsa') || p.endsWith('onsa.toml'))
+    .map((p) => [p.split(sep).join('/'), readFileSync(join(at, p), 'utf8')]));
+}
+
+/** `{ first: <its sources> }` */
 function examples(): Record<string, Record<string, string>> {
   const at = join(root, 'examples');
   const names = readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  return Object.fromEntries(names.map((name) => [name, Object.fromEntries(
-    readdirSync(join(at, name), { recursive: true, encoding: 'utf8' })
-      .filter((p) => p.endsWith('.onsa') || p.endsWith('onsa.toml'))
-      .map((p) => [p.split(sep).join('/'), readFileSync(join(at, name, p), 'utf8')]),
-  )]));
+  return Object.fromEntries(names.map((name) => [name, sources(join(at, name))]));
+}
+
+/** The sources of std that the compiler was built from, for the names in them. */
+export function std(): Record<string, string> {
+  return sources(join(root, 'compiler/onsalang/std'));
 }
 
 function find(path: string): string | undefined {
@@ -76,6 +84,7 @@ function answer(path: string): { type: string; body: string | Buffer } | undefin
       ? { type: JS, body: readFileSync(join(app, 'node_modules', path.slice('/packages/'.length))) } : undefined;
   }
   if (path === '/examples.json') return { type: JSON_TYPE, body: JSON.stringify(examples()) };
+  if (path === '/std.json') return { type: JSON_TYPE, body: JSON.stringify(std()) };
   const file = find(path);
   if (!file) return undefined;
   const type = TYPES[extname(file)] ?? 'application/octet-stream';

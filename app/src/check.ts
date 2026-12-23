@@ -145,6 +145,59 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       const time = await until('誤りが消えません', () => find('.errors h2').textContent === '誤りはありません');
       return waited(time);
     }],
+    ['続きの候補が出て、Tab で入る', async () => {
+      const editor = find('.window .cm-content');
+      const before = editor.textContent;
+      for (const c of 'use std.dsp.db') {
+        document.execCommand('insertText', false, c);
+        await pause(5);
+      }
+      await until('候補が出ません', () => root.querySelector('.cm-choices') !== null);
+      const { width, height } = find('.cm-choices').getBoundingClientRect();
+      if (width < 50 || height < 20) throw new Error(`候補の大きさが ${width} × ${height} です`);
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      if (!editor.textContent!.includes('use std.dsp.db_to_amp')) throw new Error('入りませんでした');
+      for (let i = 0; i < 'use std.dsp.db_to_amp'.length; i++) document.execCommand('delete');
+      await pause(50);
+      if (editor.textContent !== before) throw new Error('消しても元に戻りません');
+      return `${width.toFixed(0)} × ${height.toFixed(0)}`;
+    }],
+    ['vim のキーに切り替え、戻す', async () => {
+      const box = find('.vim input') as HTMLInputElement;
+      const was = box.checked;
+      const turn = async (on: boolean) => {
+        if (box.checked !== on) box.click();
+        await until('切り替わりません', () => (root.querySelector('.window .cm-vim-panel') !== null) === on);
+        await pause(50);
+      };
+      await turn(false);
+      const from = performance.now();
+      await turn(true);
+      const loaded = performance.now() - from - 50;
+      const editor = find('.window .cm-content');
+      const before = editor.textContent;
+      const press = async (key: string) => {
+        editor.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode: key === 'Escape' ? 27 : 0, bubbles: true, cancelable: true }));
+        await pause(50);
+        if (document.activeElement !== editor) throw new Error(`${key} の後で、編集の画面がキーを失いました`);
+      };
+      try {
+        editor.focus();
+        await press('Escape');
+        document.execCommand('insertText', false, 'x');
+        if (editor.textContent !== before) throw new Error('命令の間に、字が入りました');
+        await press('i');
+        document.execCommand('insertText', false, '音');
+        await pause(50);
+        if (editor.textContent === before) throw new Error('i の後で、字が入りません');
+        await press('Escape');
+        await press('u');
+        if (editor.textContent !== before) throw new Error('u で戻りません');
+      } finally {
+        await turn(was);
+      }
+      return `読み込みと切り替えに ${ms(loaded)}`;
+    }],
     ['止める', async () => {
       find('.play').click();
       return `無音まで ${ms(await until('音が止まりません', () => loudness() === 0))}`;

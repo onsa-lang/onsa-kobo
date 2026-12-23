@@ -25,7 +25,8 @@ decided = 2026-12-23
 
 | 入る所 | 名前 | 数（間接を含む） | 理由 |
 |---|---|---|---|
-| 動く物 | `@codemirror/state`・`view`・`commands` | 12 | 編集の部品（KD-4）。束ねて縮めると 275 KB、gzip で 89 KB。ほかの物は無い |
+| 動く物 | `@codemirror/state`・`view`・`commands` | 12 | 編集の部品（KD-4）。束ねて縮めると 275 KB、gzip で 89 KB |
+| 動く物（vim を使う時だけ読む） | `@replit/codemirror-vim`・`@codemirror/search`。`@codemirror/language` は前から間接に入っていて、数は増えない | 3 | vim のキー（KD-4）。縮めて 137 KB、gzip で 43 KB 増える。全て MIT |
 | 作る時 | `typescript` | 2 | 型の検査 |
 | 作る時 | `@types/node` | 2 | テストと道具の型 |
 | 作る時 | `happy-dom` | 7 | ブラウザ無しで画面のテストを動かす。jsdom は 29 個 |

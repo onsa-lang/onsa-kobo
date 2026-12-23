@@ -1,13 +1,14 @@
-// The editor of the code: CodeMirror 6 with only the parts we use (KD-4). Nothing outside this file knows
-// of CodeMirror.
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import type { Range } from '@codemirror/state';
-import { Annotation, EditorSelection, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
+// The editor of the code: CodeMirror 6 with only the parts we use (KD-4). Nothing outside this file,
+// code-popup.ts and code-vim.ts knows of CodeMirror.
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
+import type { Extension, Range } from '@codemirror/state';
+import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
 import { changes } from '../project/changes.ts';
 import type { Project } from '../project/project.ts';
-import type { Editor, Mark } from './editor.ts';
+import type { Around, Editor, Mark } from './editor.ts';
+import { completeBy, offer, popups, vimKeys } from './code-popup.ts';
 import { h } from './dom.ts';
 import { colours } from './highlight.ts';
 
@@ -79,12 +80,19 @@ function newLine(view: EditorView): boolean {
       changes: { from, to, insert: head + (closes ? `\n${indent}` : '') },
       range: EditorSelection.cursor(from + head.length),
     };
-  }), { scrollIntoView: true, userEvent: 'input' });
+  }), { scrollIntoView: true, userEvent: 'input.type.line' });
   return true;
 }
 
-export function codeEditor(project: Project): Editor {
+/** The history, and before it the keys of vim when they are on. */
+const plain: Extension = history();
+
+export function codeEditor(project: Project, around: Around): Editor {
   let path = '';
+  let vim = false;
+  let closed = false;
+  let keysNow = plain;
+  const keysOf = new Compartment();
   const text = () => project.file(path)?.text ?? '';
   const view = new EditorView({ parent: h('div', { class: 'code-editor' }) });
   const element = view.dom.parentElement!;
@@ -105,7 +113,10 @@ export function codeEditor(project: Project): Editor {
   const start = () => EditorState.create({
     doc: text(),
     extensions: [
-      lineNumbers(), history(), drawSelection(), highlightActiveLine(), marks, colouring,
+      // First, so that vim sees a key before the keymaps do.
+      keysOf.of(keysNow), popups, completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
+      EditorState.languageData.of(() => [{ commentTokens: { line: '//' } }]),
+      lineNumbers(), drawSelection(), highlightActiveLine(), marks, colouring,
       EditorState.tabSize.of(2),
       EditorState.lineSeparator.of('\n'),
       EditorState.allowMultipleSelections.of(true),
@@ -123,22 +134,41 @@ export function codeEditor(project: Project): Editor {
     view.dispatch({
       changes: changes(view.state.sliceDoc(), text()),
       // What another editor of the same file wrote is undone there; what the app wrote, here too.
-      annotations: [fromProject.of(true), Transaction.addToHistory.of(e.by === undefined)],
+      annotations: [
+        fromProject.of(true), Transaction.addToHistory.of(e.by === undefined),
+        // One step to take back, also right after something was typed.
+        ...(e.by === undefined ? [isolateHistory.of('full')] : []),
+      ],
     });
   });
 
   return {
     element,
+    get cursor() { return view.state.selection.main.head; },
     open(next) {
       path = next;
       view.setState(start());
     },
     mark,
     reveal(from, to) {
-      view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      // In vim a selection is a mode of its own.
+      const head = view.state.facet(vimKeys) ? from : to;
+      view.dispatch({ selection: { anchor: from, head }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
       view.focus();
     },
+    offer(labels, take) {
+      offer(view, labels, take);
+      view.focus();
+    },
+    async setVim(on) {
+      vim = on;
+      const extension = on ? (await import('./code-vim.ts')).vimWith(around.save) : plain;
+      // Changed again, or closed, while it was loaded.
+      if (vim !== on || closed) return;
+      view.dispatch({ effects: keysOf.reconfigure(keysNow = extension) });
+    },
     close() {
+      closed = true;
       stop();
       view.destroy();
     },

@@ -20,6 +20,8 @@ npm start
 `http://localhost:5170/` を Chrome で開く。
 
 - `npm run compiler` は、決めたコミットの onsalang からコンパイラを作る。初めは数分かかる。隣の `../onsalang` に手元の clone があれば、そこからコミットを読む（読むだけで、変えない）。別の場所なら `npm run compiler -- <場所>`。
+- 新しい版にする時は、`git pull` の後に `npm ci --ignore-scripts`。`compiler/onsalang.json` が変わっていれば `npm run compiler` も。
+- コードの面のキー: 候補は Enter か Tab で入れ、Ctrl+Space か ⌥Esc で呼ぶ。⌘.（Ctrl+.）で修正候補を当てる。上の「vim」で vim のキーになる。
 - 「見本を開く」は `examples/first` をメモリに開く。保存しても、ディスクには書かない。
 - `http://localhost:5170/?check` は、開く、鳴らす、回す、書き間違える、直す、保存するまでを一度に通し、結果と測った時間を出す。
 - テストは `npm test`、型の検査は `npm run check`。

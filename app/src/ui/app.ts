@@ -2,9 +2,12 @@
 import type { CompilerClient } from '../compiler/client.ts';
 import type { CheckResult } from '../compiler/checker.ts';
 import { Checker, DEFAULT_WAIT } from '../compiler/checker.ts';
-import type { Diagnostic, FlowName, Tree } from '../compiler/protocol.ts';
+import { Completer } from '../compiler/complete.ts';
+import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
 import type { Folder, Host } from '../host/host.ts';
 import { MANIFEST } from '../host/paths.ts';
+import { applyFix } from '../project/fixes.ts';
+import type { Mended } from '../project/fixes.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Project } from '../project/project.ts';
 import { FlowWindow } from '../window/flow-window.ts';
@@ -27,23 +30,35 @@ interface OpenWindow {
 
 const WAIT_KEY = 'onsa-kobo.wait';
 const VOLUME_KEY = 'onsa-kobo.volume';
+const VIM_KEY = 'onsa-kobo.vim';
 /** Milliseconds from the last change to the change of the sound. Longer than the wait for the errors, so that a half-written flow is not heard (KD-17). */
 const SOUND_WAIT = 2000;
+
+/** What the page reads from the server beside the compiler. */
+export interface Shelf {
+  examples(): Promise<Record<string, Tree>>;
+  /** The sources of std, for the names in them. */
+  std(): Promise<Tree>;
+}
 
 export class App {
   #host: Host;
   #compiler: Pick<CompilerClient, 'request'>;
   #makeEditor: MakeEditor;
-  #examples: () => Promise<Record<string, Tree>>;
+  #shelf: Shelf;
+  #completer = new Completer(() => this.#project?.tree() ?? {});
+  #vim = kept(VIM_KEY) === 1;
 
   #project: Project | undefined;
   #checker: Checker;
-  #check: CheckResult = { diagnostics: [], flows: [], failure: undefined, took: 0 };
+  #check: CheckResult = { diagnostics: [], flows: [], failure: undefined, files: {}, took: 0 };
   /** By flow: the values of the knobs stay when another flow is opened and this one again. */
   #models = new Map<string, FlowWindow>();
   #window: OpenWindow | undefined;
   #changed = 0;
   #swap: ReturnType<typeof setTimeout> | undefined;
+  /** The last fix that changed several files, while they are as it left them. */
+  #mended: Mended | undefined;
   #part: { pane: CodePane; element: HTMLElement } | undefined;
 
   #title = h('span', { class: 'project' });
@@ -54,11 +69,13 @@ export class App {
   #stage = h('main', { class: 'stage' });
   #errors = h('section', { class: 'errors', 'aria-label': '誤り' });
 
-  constructor(root: HTMLElement, host: Host, compiler: Pick<CompilerClient, 'request'>, makeEditor: MakeEditor, examples: () => Promise<Record<string, Tree>>) {
+  constructor(root: HTMLElement, host: Host, compiler: Pick<CompilerClient, 'request'>, makeEditor: MakeEditor, shelf: Shelf) {
     this.#host = host;
     this.#compiler = compiler;
     this.#makeEditor = makeEditor;
-    this.#examples = examples;
+    this.#shelf = shelf;
+    // Without it the words of std are missing, and nothing else.
+    void shelf.std().then((std) => { this.#completer.std = std; }, console.error);
     this.#checker = new Checker(compiler, () => this.#project?.tree() ?? {}, (result) => this.#checked(result));
     this.#checker.wait = storedWait();
 
@@ -71,7 +88,7 @@ export class App {
       h('header', {}, h('h1', {}, 'Onsa Kobo'),
         h('button', { onclick: () => void this.#pick() }, 'フォルダを開く'), this.#reopen,
         h('button', { onclick: () => void this.#openExample() }, '見本を開く'),
-        this.#title, this.#save, volumeView(host), version),
+        this.#title, this.#save, volumeView(host), this.#vimView(), version),
       this.#notice, h('div', { class: 'middle' }, this.#sidebar, this.#stage), this.#errors);
     this.#drawAll();
     void this.#offerLast();
@@ -99,7 +116,7 @@ export class App {
 
   async #openExample(): Promise<void> {
     await this.#attempt('見本を開けません', async () => {
-      const [first] = Object.entries(await this.#examples());
+      const [first] = Object.entries(await this.#shelf.examples());
       if (first) await this.open(new MemoryFolder(`見本（${first[0]}）`, first[1]));
     });
   }
@@ -114,6 +131,7 @@ export class App {
     project.listen((e) => {
       if (this.#project !== project) return;
       if (e.type === 'files') this.#filesChanged();
+      else if (this.#mended) this.#say();
       this.#changed = performance.now();
       clearTimeout(this.#swap);
       this.#checker.changed();
@@ -189,20 +207,41 @@ export class App {
   openFlow(flow: FlowName): void {
     if (this.#window?.flow.path === flow.path) return;
     this.#closeWindow();
-    const project = this.#project!;
     let model = this.#models.get(flow.path);
     if (!model) {
       model = new FlowWindow(flow.path, this.#compiler, this.#host.audio, () => this.#project?.tree() ?? {});
       this.#models.set(flow.path, model);
     }
-    this.#window = openWindow(flow, model, new CodePane(project, this.#makeEditor, flow.file), {
+    this.#window = openWindow(flow, model, this.#pane(flow.file), {
       format: (path) => void this.#format(path),
       open: (file, line) => this.reveal({ file, line, col: 1, end_line: line, end_col: 1 }),
     });
-    this.#window.code.mark(this.#check.diagnostics);
     this.#drawAll();
     if (model.face === 'code') this.#window.code.revealFlow(flow.name);
     void model.rebuild();
+  }
+
+  #pane(path: string): CodePane {
+    const pane = new CodePane(this.#project!, this.#makeEditor, {
+      complete: (...asked) => this.#completer.at(...asked),
+      save: () => void this.save(),
+    }, path);
+    pane.mark(this.#check.diagnostics);
+    if (this.#vim) this.#setVim(pane);
+    return pane;
+  }
+
+  #setVim(pane: CodePane): void {
+    void this.#attempt('vim のキーを読み込めません', () => pane.setVim(this.#vim));
+  }
+
+  #vimView(): HTMLElement {
+    const box = h('input', { type: 'checkbox', checked: this.#vim, onchange: () => {
+      this.#vim = box.checked;
+      globalThis.localStorage?.setItem(VIM_KEY, box.checked ? '1' : '0');
+      for (const pane of [this.#window?.code, this.#part?.pane]) if (pane) this.#setVim(pane);
+    } });
+    return h('label', { class: 'vim', title: 'コードの面を vim のキーで使う' }, box, 'vim');
   }
 
   /** Opens a file by its path: in the window when it is the file of the flow there, else beside it. */
@@ -213,8 +252,7 @@ export class App {
     }
     if (this.#part?.pane.path === path) return;
     this.#closePart();
-    const pane = new CodePane(this.#project!, this.#makeEditor, path);
-    pane.mark(this.#check.diagnostics);
+    const pane = this.#pane(path);
     this.#part = {
       pane,
       element: h('section', { class: 'window part', 'aria-label': path },
@@ -238,6 +276,27 @@ export class App {
     this.#say(why && `${path} を整形できません: ${why}`);
   }
 
+  /** Mends the error in one step, which one undo takes back. */
+  fix(fix: Fix): void {
+    const project = this.#project!;
+    const mended = applyFix(project, this.#check.files, fix);
+    if (!mended) {
+      void this.#checker.now().then(() => this.#say('検査の後で字が変わっていたので、当てませんでした。検査し直したので、もう一度選んでください'));
+      return;
+    }
+    // An undo in an editor takes back only its own file.
+    this.#mended = mended.size > 1 ? mended : undefined;
+    this.#say();
+  }
+
+  /** The ways to mend what is at the cursor: the only one at once, else a list. */
+  #fixHere(pane: CodePane): void {
+    const fixes = pane.atCursor(this.#check.diagnostics).flatMap((d) => d.fixes);
+    if (fixes.length === 1) this.fix(fixes[0]!);
+    else if (fixes.length > 1) pane.offer(fixes.map((f) => f.title), (i) => this.fix(fixes[i]!));
+    else this.#say('ここには、当てられる修正候補がありません');
+  }
+
   #closeWindow(): void {
     this.#window?.close();
     this.#window = undefined;
@@ -252,6 +311,7 @@ export class App {
 
   key(e: KeyboardEvent): void {
     const command = e.metaKey || e.ctrlKey;
+    const part = this.#part?.pane.element.contains(e.target as Node) ? this.#part.pane : undefined;
     if (e.type === 'keydown' && command && e.code === 'KeyS') {
       e.preventDefault();
       void this.save();
@@ -259,8 +319,13 @@ export class App {
       e.preventDefault();
       const model = this.#window?.model;
       if (model) void (model.wanted ? model.stop() : model.play());
+    } else if (e.type === 'keydown' && command && e.code === 'Period') {
+      const pane = part ?? (this.#window?.model.face === 'code' ? this.#window.code : this.#part?.pane);
+      if (!pane) return;
+      e.preventDefault();
+      this.#fixHere(pane);
     } else if (e.type === 'keydown' && e.shiftKey && e.altKey && e.code === 'KeyF') {
-      const path = this.#part?.pane.element.contains(e.target as Node) ? this.#part.pane.path : this.#window?.flow.file;
+      const path = part?.path ?? this.#window?.flow.file;
       if (!path) return;
       e.preventDefault();
       void this.#format(path);
@@ -328,7 +393,11 @@ export class App {
   /** One line under the header: a trouble, or the files that wait for a choice. */
   #say(trouble?: string): void {
     const project = this.#project;
+    if (this.#mended && ![...this.#mended].every(([path, { after }]) => project?.file(path)?.text === after)) this.#mended = undefined;
+    const mended = this.#mended;
     put(this.#notice,
+      mended && h('p', {}, `${mended.size} 個のファイルを直しました: ${[...mended.keys()].join('、')}`,
+        h('button', { onclick: () => { for (const [path, { before }] of mended) project!.edit(path, before); this.#say(); } }, '全て元に戻す')),
       trouble && h('p', { class: 'bad' }, trouble),
       ...(project?.conflicts ?? []).map((path) => {
         const gone = project!.file(path)!.theirs === null;
@@ -353,6 +422,7 @@ export class App {
       h('ul', {}, ...diagnostics.map((d) => h('li', {},
         h('button', { onclick: () => this.reveal(d.span) },
           h('span', { class: 'place' }, `${d.span.file}:${d.span.line}:${d.span.col}`), h('span', { class: 'code' }, d.code), d.message),
+        ...d.fixes.map((fix) => h('button', { class: 'fix', title: '⌘. / Ctrl+.（カーソルのある所の誤り）', onclick: () => { this.reveal(d.span); this.fix(fix); } }, `直す: ${fix.title}`)),
         ...d.notes.map((n) => h('p', { class: 'note' }, n.message))))));
   }
 

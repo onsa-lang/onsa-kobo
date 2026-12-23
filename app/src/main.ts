@@ -8,11 +8,12 @@ import { codeEditor } from './ui/code-editor.ts';
 const compiler = new CompilerClient(() =>
   new Worker(new URL('./compiler/worker.ts', import.meta.url), { type: 'module' }) as Port);
 const root = document.getElementById('app')!;
-const examples = async () => (await fetch('/examples.json')).json();
+const read = async (path: string) => (await fetch(path)).json();
+const shelf = { examples: () => read('/examples.json'), std: () => read('/std.json') };
 
 // `?check` runs the page by itself, once, and writes down what it saw (KT-7).
 const checking = new URLSearchParams(location.search).has('check') ? await import('./check.ts') : undefined;
-const app = new App(root, checking?.host ?? browserHost(), compiler, codeEditor, examples);
+const app = new App(root, checking?.host ?? browserHost(), compiler, codeEditor, shelf);
 checking?.offer(app, root);
 
 addEventListener('keydown', (e) => app.key(e));

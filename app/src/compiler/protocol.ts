@@ -36,6 +36,14 @@ export interface Diagnostic {
   message: string;
   span: Span;
   notes: { message: string; span?: Span }[];
+  /** More than one only when it is not clear which is meant. */
+  fixes: Fix[];
+}
+
+/** The edits go together, may be in several files, and do not overlap. */
+export interface Fix {
+  title: string;
+  edits: { span: Span; replace: string }[];
 }
 
 export interface Interface {

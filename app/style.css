@@ -36,6 +36,8 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .project { font-weight: 600; margin-left: 8px; }
 .volume { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--soft); }
 .volume input { width: 90px; padding: 0; accent-color: var(--accent); }
+.vim { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--soft); }
+.vim input { accent-color: var(--accent); }
 .version { margin-left: auto; color: var(--soft); font-size: 12px; }
 .version.bad { color: var(--bad); }
 .notice p { padding: 6px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
@@ -91,6 +93,20 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .cm-error { text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
 .cm-error-line { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 
+.code-editor .cm-tooltip { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px #0003; overflow: hidden; z-index: 5; }
+.cm-choices { width: max-content; max-width: min(560px, 80vw); font: 13px/20px var(--mono); }
+.cm-choices ul { max-height: 224px; overflow: auto; }
+.cm-choices li { display: flex; gap: 8px; padding: 1px 10px 1px 6px; cursor: pointer; white-space: nowrap; }
+.cm-choices [aria-selected=true] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.cm-choices .kind { flex: none; width: 16px; text-align: center; color: var(--accent); }
+.cm-choices .detail { color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
+.cm-choices .doc { width: 0; min-width: 100%; max-height: 82px; overflow: auto; border-top: 1px solid var(--line); padding: 4px 10px; font: 12px/18px system-ui, "Hiragino Sans", sans-serif; }
+.code-editor .cm-panels { background: none; color: inherit; border-top: 1px solid var(--line); }
+.code-editor .cm-vim-panel { padding: 2px 10px; font: 12px/20px var(--mono); color: var(--soft); }
+.code-editor .cm-vim-panel input { background: none; color: var(--text); border: 0; outline: none; padding: 0 4px; border-radius: 0; font: inherit; }
+.code-editor .cm-editor .cm-fat-cursor { background: var(--accent); color: var(--panel) !important; }
+.code-editor .cm-editor:not(.cm-focused) .cm-fat-cursor { background: none; outline: 1px solid var(--accent); color: transparent !important; }
+
 .gui-face { flex: 1; overflow: auto; padding: 20px; }
 .gui-face section { margin-bottom: 24px; }
 .knobs { display: flex; flex-wrap: wrap; gap: 20px; }
@@ -123,6 +139,7 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .errors label input { width: 60px; padding: 1px 4px; }
 .errors li { border-top: 1px solid var(--line); }
 .errors li button { width: 100%; text-align: left; border: 0; border-radius: 0; background: none; }
+.errors li .fix { width: auto; margin: 0 0 4px 24px; padding: 1px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; }
 .errors li p { padding: 0 10px 4px 24px; font-size: 12px; }
 .place { font-family: var(--mono); font-size: 12px; color: var(--soft); margin-right: 8px; }
 .code { font-family: var(--mono); font-size: 12px; color: var(--bad); margin-right: 8px; }

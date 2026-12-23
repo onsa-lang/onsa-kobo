@@ -3,7 +3,7 @@ import type { CompilerClient } from '../compiler/client.ts';
 import { toRange } from '../compiler/places.ts';
 import type { Diagnostic, Span } from '../compiler/protocol.ts';
 import type { Project } from '../project/project.ts';
-import type { MakeEditor } from './editor.ts';
+import type { Around, MakeEditor } from './editor.ts';
 
 export class CodePane {
   readonly element: HTMLElement;
@@ -11,9 +11,9 @@ export class CodePane {
   #project: Project;
   #editor: ReturnType<MakeEditor>;
 
-  constructor(project: Project, make: MakeEditor, path: string) {
+  constructor(project: Project, make: MakeEditor, around: Around, path: string) {
     this.#project = project;
-    this.#editor = make(project);
+    this.#editor = make(project, around);
     this.element = this.#editor.element;
     this.path = path;
     this.#editor.open(path);
@@ -28,6 +28,27 @@ export class CodePane {
   reveal(span: Pick<Span, 'line' | 'col' | 'end_line' | 'end_col'>): void {
     const { from, to } = toRange(this.#project.file(this.path)?.text ?? '', span);
     this.#editor.reveal(from, to);
+  }
+
+  /** Those at the cursor, or else those of its line. */
+  atCursor(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+    const text = this.#project.file(this.path)?.text ?? '';
+    const at = this.#editor.cursor;
+    const line = text.slice(0, at).split('\n').length;
+    const here = diagnostics.filter((d) => d.span.file === this.path);
+    const exact = here.filter((d) => {
+      const { from, to } = toRange(text, d.span);
+      return from <= at && at <= to;
+    });
+    return exact.length > 0 ? exact : here.filter((d) => d.span.line <= line && line <= d.span.end_line);
+  }
+
+  offer(labels: readonly string[], take: (index: number) => void): void {
+    this.#editor.offer(labels, take);
+  }
+
+  setVim(on: boolean): Promise<void> {
+    return this.#editor.setVim(on);
   }
 
   /** Shows where the flow is written. The compiler does not tell the place, so this looks for the words. */
