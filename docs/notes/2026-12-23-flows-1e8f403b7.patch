@@ -1,0 +1,466 @@
+diff --git a/crates/onsa_driver/src/flows.rs b/crates/onsa_driver/src/flows.rs
+new file mode 100644
+index 000000000..d56a9c078
+--- /dev/null
++++ b/crates/onsa_driver/src/flows.rs
+@@ -0,0 +1,386 @@
++//! The flows of a package for a diagram that is drawn from the code and written back to it: their names,
++//! ports, `let`s and output, what each argument reads, and where each is in the source.
++//!
++//! Made of the AST and the signatures, so that a flow with an error of a name or a type has all of it, and
++//! one with a syntax error its heading. Who reads what needs no name resolution: no binding of a body hides
++//! a name it sees (§5.1), so a name of the flow is the input or the `let` of that name everywhere in it.
++
++use std::collections::HashSet;
++
++use onsa_diag::{SourceMap, Span};
++use onsa_sema::def::{DefKind, Fields};
++use onsa_sema::flow::FlowInfo;
++use onsa_sema::resolve::Entity;
++use onsa_sema::{Analysis, Clock, DefId, ModId, Ty, TyId};
++use onsa_syntax::ast::{Ast, CallKind, ExprId, ExprKind, Path, PatId, PatKind, StmtKind};
++use serde::Serialize;
++
++use crate::Analyzed;
++
++/// `[line, col, end_line, end_col]` in the file of the flow, counted as in a diagnostic (§18.1).
++pub type At = [u32; 4];
++
++#[derive(Debug, Serialize)]
++pub struct Flow {
++    /// `dsp.voice`, as `audition` takes it.
++    pub path: String,
++    pub file: String,
++    pub name: String,
++    pub export: bool,
++    pub span: At,
++    pub name_span: At,
++    /// The body with its braces.
++    pub body_span: At,
++    /// False when the body has a syntax error: `lets` and `output` are then empty.
++    pub read: bool,
++    pub inputs: Vec<Port>,
++    pub out: Port,
++    pub lets: Vec<Let>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub output: Option<Value>,
++}
++
++#[derive(Debug, Clone, Serialize)]
++pub struct Port {
++    #[serde(skip_serializing_if = "String::is_empty")]
++    pub name: String,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub span: Option<At>,
++    #[serde(flatten)]
++    pub ty: Typed,
++}
++
++/// A type and its clock; absent while they are not known.
++#[derive(Debug, Clone, Default, Serialize)]
++pub struct Typed {
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub ty: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub clock: Option<String>,
++    /// Of a struct, the fields that can be read here.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub fields: Vec<(String, String)>,
++}
++
++#[derive(Debug, Serialize)]
++pub struct Let {
++    /// The names it binds: none of `_`.
++    pub names: Vec<String>,
++    pub span: At,
++    pub name_span: At,
++    #[serde(flatten)]
++    pub ty: Typed,
++    pub value: Value,
++}
++
++#[derive(Debug, Serialize)]
++pub struct Value {
++    pub span: At,
++    #[serde(flatten)]
++    pub kind: Kind,
++}
++
++#[derive(Debug, Serialize)]
++#[serde(tag = "kind", rename_all = "snake_case")]
++pub enum Kind {
++    /// `f~(a, b)`, with its modifiers. `flow`: the path of the flow, when it is found.
++    Flow {
++        name: String,
++        #[serde(skip_serializing_if = "Option::is_none")]
++        flow: Option<String>,
++        /// The output of that flow, known also when this body has an error.
++        #[serde(skip_serializing_if = "Option::is_none")]
++        out: Option<Port>,
++        args: Vec<Arg>,
++        #[serde(skip_serializing_if = "Vec::is_empty")]
++        modifiers: Vec<Modifier>,
++    },
++    /// `prev~`, `delay~`, `vdelay~`.
++    Delay {
++        name: String,
++        args: Vec<Arg>,
++        #[serde(skip_serializing_if = "Vec::is_empty")]
++        modifiers: Vec<Modifier>,
++    },
++    /// Anything else, with all that it reads in the order of the text.
++    Expr { reads: Vec<Read> },
++}
++
++#[derive(Debug, Serialize)]
++pub struct Arg {
++    pub span: At,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub port: Option<Port>,
++    pub reads: Vec<Read>,
++}
++
++#[derive(Debug, Serialize)]
++pub struct Modifier {
++    pub name: String,
++    pub span: At,
++    pub args: Vec<Arg>,
++}
++
++#[derive(Debug, Clone, Serialize)]
++pub struct Read {
++    /// An input or a name of a `let` of this flow.
++    pub name: String,
++    /// `["l"]` of `split1.l`.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub fields: Vec<String>,
++    /// With its fields and its `^`.
++    pub span: At,
++    /// Read one tick or more later: in the first argument of a delay.
++    #[serde(skip_serializing_if = "std::ops::Not::not")]
++    pub back: bool,
++    /// It is the whole of its argument or value.
++    #[serde(skip_serializing_if = "std::ops::Not::not")]
++    pub whole: bool,
++}
++
++struct Cx<'a> {
++    s: &'a SourceMap,
++    a: &'a Analysis,
++    ast: &'a Ast,
++    module: ModId,
++    names: HashSet<String>,
++}
++
++impl Cx<'_> {
++    fn at(&self, span: Span) -> At {
++        let file = self.s.file(span.file);
++        let (a, b) = (file.line_col(span.start), file.line_col(span.end));
++        [a.line, a.col, b.line, b.col]
++    }
++
++    fn typed(&self, ty: TyId, clock: Clock, span: Span) -> Typed {
++        let fields = match self.a.types.get(ty) {
++            Ty::Named(d, _) => match &self.a.def(*d).kind {
++                DefKind::Struct(s) if s.generics.is_empty() => match &s.fields {
++                    Fields::Named(fs) => fs.iter().map(|f| (f.name.clone(), self.a.display_type(f.ty))).collect(),
++                    Fields::Opaque => vec![],
++                },
++                _ => vec![],
++            },
++            _ => vec![],
++        };
++        let known = !matches!(self.a.types.get(ty), Ty::Error);
++        let clock = match clock {
++            Clock::Error | Clock::Const => None,
++            c => Some(c.written(span)),
++        };
++        Typed { ty: known.then(|| self.a.display_type(ty)), clock, fields }
++    }
++
++    fn port(&self, flow: DefId, index: usize) -> Option<Port> {
++        let input = self.a.def(flow).as_flow()?.inputs.get(index)?;
++        Some(Port { name: input.name.clone(), span: None, ty: self.typed(input.ty, input.caller_clock(), input.span) })
++    }
++
++    fn out(&self, flow: DefId) -> Option<Port> {
++        let def = self.a.def(flow);
++        let decl = def.as_flow()?;
++        Some(Port { name: String::new(), span: None, ty: self.typed(decl.out, decl.out_clock, def.span) })
++    }
++
++    /// The flow that the path `p`, and the fields after it, name in this module.
++    fn flow(&self, p: &Path) -> Option<DefId> {
++        match self.a.resolve_path(self.module, p).ok()? {
++            Entity::Def(d) if self.a.def(d).as_flow().is_some() => Some(d),
++            _ => None,
++        }
++    }
++
++    /// The names of the chain `a.b.c`, and its root node.
++    fn chain(&self, e: ExprId) -> Option<(Path, bool)> {
++        match &self.ast.expr(e).kind {
++            ExprKind::Path(p) => Some((p.clone(), false)),
++            ExprKind::Feedback(i) => Some((Path { segments: vec![i.clone()], span: self.ast.expr(e).span }, true)),
++            ExprKind::Field { base, name } => {
++                let (mut p, back) = self.chain(*base)?;
++                p.segments.push(name.clone());
++                Some((p, back))
++            }
++            _ => None,
++        }
++    }
++
++    fn reads(&self, e: ExprId, back: bool) -> Vec<Read> {
++        let mut out = Vec::new();
++        // With an explicit stack: the text may nest to the limit.
++        let mut todo = vec![(e, back)];
++        while let Some((x, back)) = todo.pop() {
++            if let Some((p, _)) = self.chain(x)
++                && let [first, rest @ ..] = p.segments.as_slice()
++                && self.names.contains(&first.name)
++            {
++                let fields = rest.iter().map(|i| i.name.clone()).collect();
++                out.push(Read { name: first.name.clone(), fields, span: self.at(self.ast.expr(x).span), back, whole: x == e });
++                continue;
++            }
++            // What a node inside holds is read by that node, at its own time.
++            let node = match self.ast.expr(x).kind {
++                // Not the call of a modifier (`….reset_if~(c)`), which is no node.
++                ExprKind::Call { kind: CallKind::Flow, callee, .. } => self.chain(callee).is_some(),
++                ExprKind::Par { .. } => true,
++                _ => false,
++            };
++            if let ExprKind::Call { callee, kind: CallKind::Flow, args } = &self.ast.expr(x).kind
++                && self.delay(*callee).is_some()
++            {
++                todo.extend(args.iter().enumerate().rev().map(|(i, a)| (a.expr, i == 0)));
++                continue;
++            }
++            todo.extend(self.ast.sub_exprs(x).into_iter().rev().map(|c| (c, back && !node)));
++        }
++        out
++    }
++
++    fn delay(&self, callee: ExprId) -> Option<String> {
++        match &self.ast.expr(callee).kind {
++            ExprKind::Path(p) => match p.segments.as_slice() {
++                [one] if ["prev", "delay", "vdelay"].contains(&one.name.as_str()) => Some(one.name.clone()),
++                _ => None,
++            },
++            _ => None,
++        }
++    }
++
++    fn value(&self, e: ExprId) -> Value {
++        let mut modifiers = Vec::new();
++        let mut head = e;
++        let plain = |args: &[onsa_syntax::ast::Arg], delay: bool| {
++            args.iter().enumerate().map(|(i, a)| Arg { span: self.at(a.span), port: None, reads: self.reads(a.expr, delay && i == 0) }).collect::<Vec<_>>()
++        };
++        let kind = loop {
++            let ExprKind::Call { callee, kind: CallKind::Flow, args } = &self.ast.expr(head).kind else { break Kind::Expr { reads: self.reads(e, false) } };
++            if let Some(name) = self.delay(*callee) {
++                modifiers.reverse();
++                let args = plain(args, true);
++                break Kind::Delay { name, args, modifiers };
++            }
++            if let Some((p, false)) = self.chain(*callee) {
++                let found = self.flow(&p);
++                let mut args = plain(args, false);
++                for (i, a) in args.iter_mut().enumerate() {
++                    a.port = found.and_then(|f| self.port(f, i));
++                }
++                let name = p.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(".");
++                modifiers.reverse();
++                break Kind::Flow { name, flow: found.map(|f| self.a.qualified_name(f)), out: found.and_then(|f| self.out(f)), args, modifiers };
++            }
++            let ExprKind::Field { base, name } = &self.ast.expr(*callee).kind else { break Kind::Expr { reads: self.reads(e, false) } };
++            modifiers.push(Modifier { name: name.name.clone(), span: self.at(name.span), args: plain(args, false) });
++            head = *base;
++        };
++        Value { span: self.at(self.ast.expr(e).span), kind }
++    }
++}
++
++fn bound(ast: &Ast, p: PatId, out: &mut Vec<String>) {
++    match &ast.pat(p).kind {
++        PatKind::Bind(i) => out.push(i.name.clone()),
++        PatKind::Tuple(ps) | PatKind::TupleStruct { elems: ps, .. } => ps.iter().for_each(|&p| bound(ast, p, out)),
++        PatKind::Struct { fields, .. } => fields.iter().for_each(|&(_, p)| bound(ast, p, out)),
++        _ => {}
++    }
++}
++
++/// Every flow of the user's package, in the order of the text.
++pub fn flows(sources: &SourceMap, analyzed: &Analyzed) -> Vec<Flow> {
++    crate::graph::own_flows(&analyzed.analysis).filter_map(|id| flow(sources, analyzed, id)).collect()
++}
++
++fn flow(s: &SourceMap, analyzed: &Analyzed, id: DefId) -> Option<Flow> {
++    let a = &analyzed.analysis;
++    let def = a.def(id);
++    let decl = def.as_flow()?;
++    let ast = &a.ast(&analyzed.pkg, def.module)?.parsed.ast;
++    let mut cx = Cx { s, a, ast, module: def.module, names: decl.inputs.iter().map(|i| i.name.clone()).collect() };
++    let body = ast.expr(decl.body);
++    let empty = onsa_syntax::ast::Block { stmts: vec![], tail: None };
++    let (read, block) = match &body.kind {
++        ExprKind::Block(b) => (true, b),
++        _ => (false, &empty),
++    };
++    let lets: Vec<_> = block.stmts.iter().filter_map(|&st| match &ast.stmt(st).kind {
++        StmtKind::Let { pat, init, .. } => {
++            let mut names = Vec::new();
++            bound(ast, *pat, &mut names);
++            Some((names, ast.stmt(st).span, ast.pat(*pat).span, *init))
++        }
++        _ => None,
++    }).collect();
++    cx.names.extend(lets.iter().flat_map(|l| l.0.iter().cloned()));
++    let info: Option<&FlowInfo> = a.plan(onsa_sema::FlowId::decl(id)).filter(|i| i.planned() && i.lets.len() == lets.len());
++    let made = lets.into_iter().enumerate().map(|(i, (names, span, name_span, init))| Let {
++        names,
++        span: cx.at(span),
++        name_span: cx.at(name_span),
++        ty: info.map(|f| &f.lets[i]).map_or_else(Typed::default, |l| cx.typed(l.ty, l.clock, l.span)),
++        value: cx.value(init),
++    }).collect();
++    Some(Flow {
++        path: a.qualified_name(id),
++        file: s.file(def.span.file).name().to_string(),
++        name: def.name.clone(),
++        export: def.export.is_some(),
++        span: cx.at(def.span),
++        name_span: cx.at(def.name_span),
++        body_span: cx.at(body.span),
++        read,
++        inputs: decl.inputs.iter().map(|i| Port {
++            name: i.name.clone(), span: Some(cx.at(i.name_span)), ty: cx.typed(i.ty, i.caller_clock(), i.span),
++        }).collect(),
++        out: cx.out(id)?,
++        lets: made,
++        output: block.tail.map(|t| cx.value(t)),
++    })
++}
++
++impl Value {
++    pub fn all_reads(&self) -> Vec<&Read> {
++        match &self.kind {
++            Kind::Expr { reads } => reads.iter().collect(),
++            Kind::Flow { args, modifiers, .. } | Kind::Delay { args, modifiers, .. } => {
++                args.iter().chain(modifiers.iter().flat_map(|m| &m.args)).flat_map(|a| &a.reads).collect()
++            }
++        }
++    }
++}
++
++/// The reads of a planned flow are the edges of its plan, as names read by a `let` or the output.
++pub fn differs_from_plan(sources: &SourceMap, analyzed: &Analyzed) -> (usize, Vec<String>) {
++    use onsa_sema::flow::{Owner, Vertex};
++    use std::collections::BTreeSet;
++    let a = &analyzed.analysis;
++    let mut bad = Vec::new();
++    let mut seen = 0;
++    for id in crate::graph::own_flows(a) {
++        let Some(info) = a.plan(onsa_sema::FlowId::decl(id)).filter(|i| i.planned()) else { continue };
++        let Some(f) = flow(sources, analyzed, id) else { continue };
++        seen += 1;
++        let known: HashSet<&str> = f.inputs.iter().map(|p| p.name.as_str()).chain(f.lets.iter().flat_map(|l| l.names.iter().map(|n| n.as_str()))).collect();
++        let top = |mut n: onsa_sema::NodeId| loop {
++            match info.node(n).owner {
++                Owner::Let(k) => break k as usize,
++                Owner::Output => break usize::MAX,
++                Owner::Par(p) => n = p,
++            }
++        };
++        let plan: BTreeSet<(String, usize, bool)> = info.edges.iter().filter_map(|e| {
++            let Vertex::Local(l) = e.from else { return None };
++            let name = &info.body.locals[l.0 as usize].name;
++            let to = match e.to { Vertex::Node(n) => top(n), Vertex::Let(k) => k as usize, Vertex::Output => usize::MAX, Vertex::Local(_) => return None };
++            known.contains(name.as_str()).then(|| (name.clone(), to, e.lookback))
++        }).collect();
++        let mine: BTreeSet<(String, usize, bool)> = f.lets.iter().map(|l| &l.value).chain(&f.output).enumerate().flat_map(|(i, v)| {
++            let to = if i == f.lets.len() { usize::MAX } else { i };
++            v.all_reads().into_iter().map(move |r| (r.name.clone(), to, r.back))
++        }).collect();
++        if !f.read || f.lets.len() != info.lets.len() || plan != mine {
++            bad.push(format!("{}: only plan {:?}, only text {:?}", f.path, plan.difference(&mine).collect::<Vec<_>>(), mine.difference(&plan).collect::<Vec<_>>()));
++        }
++    }
++    (seen, bad)
++}
+diff --git a/crates/onsa_driver/src/lib.rs b/crates/onsa_driver/src/lib.rs
+index 85cc8e0fc..e01594461 100644
+--- a/crates/onsa_driver/src/lib.rs
++++ b/crates/onsa_driver/src/lib.rs
+@@ -11,6 +11,7 @@ pub mod backends;
+ pub mod build;
+ mod file_commands;
+ pub mod flow_plan;
++pub mod flows;
+ pub mod graph;
+ mod input;
+ pub mod interface;
+diff --git a/crates/onsa_web/src/lib.rs b/crates/onsa_web/src/lib.rs
+index 5b635a6d4..fc09350df 100644
+--- a/crates/onsa_web/src/lib.rs
++++ b/crates/onsa_web/src/lib.rs
+@@ -62,6 +62,8 @@ enum Request {
+         files: Files,
+         #[serde(default)]
+         path: Optional,
++        #[serde(default)]
++        flows: bool,
+     },
+     Fmt {
+         files: Files,
+@@ -110,6 +112,8 @@ struct Fields {
+     note: Option<String>,
+     #[serde(flatten)]
+     output: Option<Output>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    flows: Option<Vec<driver::flows::Flow>>,
+ }
+ 
+ #[derive(Serialize)]
+@@ -122,12 +126,12 @@ enum Output {
+ }
+ 
+ fn plain(outcome: Outcome, result: Output) -> Answer {
+-    let fields = Fields { exit: outcome.code(), note: None, output: Some(result) };
++    let fields = Fields { exit: outcome.code(), note: None, output: Some(result), flows: None };
+     Answer { json: serde_json::to_string(&fields).expect("answer serializes"), blobs: vec![] }
+ }
+ 
+ fn diagnostics(s: &SourceMap, d: &[Diagnostic], outcome: Outcome, note: Option<String>) -> Answer {
+-    let fields = Fields { exit: outcome.code(), note, output: None };
++    let fields = Fields { exit: outcome.code(), note, output: None, flows: None };
+     Answer { json: onsa_diag::to_json_document(s, d, &fields), blobs: vec![] }
+ }
+ 
+@@ -138,7 +142,7 @@ fn artifacts(files: Vec<(String, Vec<u8>)>, note: Option<String>) -> Answer {
+         names.insert(name, blobs.len());
+         blobs.push(bytes);
+     }
+-    let fields = Fields { exit: Outcome::Ok.code(), note, output: Some(Output::Files(names)) };
++    let fields = Fields { exit: Outcome::Ok.code(), note, output: Some(Output::Files(names)), flows: None };
+     Answer { json: serde_json::to_string(&fields).expect("answer serializes"), blobs }
+ }
+ 
+@@ -181,7 +185,14 @@ fn run(request: &str) -> Result<Answer, BuildError> {
+             plain(Outcome::Ok, Output::Messages(onsa_lsp::messages(message.into(), tree)))
+         }
+         Bug {} => onsa_diag::internal::bug(None, "requested compiler failure"),
+-        Check { files, path } => {
++        Check { files, path, flows: true } => {
++            let mut loaded = package(files, path)?;
++            let (analyzed, checked) = driver::checked_loaded(&mut loaded, driver::Purpose::Check).map_err(|e| internal(&loaded.sources, e))?;
++            let flows = Some(driver::flows::flows(&loaded.sources, &analyzed));
++            let fields = Fields { exit: Outcome::of(checked.diagnostics()).code(), note: None, output: None, flows };
++            Answer { json: onsa_diag::to_json_document(&loaded.sources, checked.diagnostics(), &fields), blobs: vec![] }
++        }
++        Check { files, path, .. } => {
+             let mut loaded = package(files, path)?;
+             let r = driver::check_loaded(&mut loaded).map_err(|e| internal(&loaded.sources, e))?;
+             diagnostics(&loaded.sources, &r.diagnostics, Outcome::of(&r.diagnostics), r.note())
