@@ -132,7 +132,10 @@ export interface BoxPlace {
   /** Only of a box that is open: the size of what is in it. */
   width?: number;
   height?: number;
+  /** What an open box shows. Absent: the knobs when it has some, else the code. */
+  face?: Face;
 }
+export type Face = 'code' | 'gui';
 
 export type Places = Record<string, BoxPlace>;
 

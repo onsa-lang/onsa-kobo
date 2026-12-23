@@ -250,7 +250,8 @@ test('any steps one after another leave whole code, and the other wires as they 
   for (let round = 0; round < rounds; round++) {
     let t = round % 2 ? tree() : tree(RICH, HEAD.replace('Wide, ', 'Wide, env, '));
     for (let i = 0; i < 12; i++) {
-      const shape = shapeOf(t);
+      const { shapes: known } = check(t);
+      const shape = known.find((s) => s.path === 'main.patch')!;
       const { boxes, wires: all } = diagramOf(shape, t['main.onsa']!);
       const [from, to] = [pick(boxes.filter((b) => b.outs.length > 0)), pick(boxes.filter((b) => b.ins.length > 0))];
       const wire = all.length > 0 ? pick(all) : undefined;
@@ -260,6 +261,11 @@ test('any steps one after another leave whole code, and the other wires as they 
         ...(wire ? [cut(wire.from, wire.outlet, wire.to, wire.inlet)] : []),
         ...(boxes.length > 9 ? [{ do: 'remove', box: from.id } as const] : []),
         { do: 'rename', box: from.id, name: `name${random(9)}` },
+        ...boxes.flatMap((b) => {
+          const called = known.find((s) => s.path === b.flow);
+          const port = called?.inputs.findIndex((i) => i.clock === 'param') ?? -1;
+          return called && port >= 0 ? [{ do: 'expose', to: { box: b.id, port }, called } as const] : [];
+        }),
       ];
       const step = pick(steps);
       let text: string;
@@ -272,7 +278,7 @@ test('any steps one after another leave whole code, and the other wires as they 
       const next = { ...t, 'main.onsa': text };
       const say = `${JSON.stringify(step)}\n${t['main.onsa']}\n${text}`;
       assert.deepEqual(check(next).codes, [], say);
-      assert.ok(text.startsWith(t['main.onsa']!.slice(0, t['main.onsa']!.indexOf('sample {'))), say);
+      if (step.do !== 'expose') assert.ok(text.startsWith(t['main.onsa']!.slice(0, t['main.onsa']!.indexOf('sample {'))), say);
       const [was, is] = [wires(t), new Set(wires(next))];
       const name = (e: { box: string; port: number }, side: 'outs' | 'ins') => {
         const port = boxes.find((b) => b.id === e.box)![side][e.port]!;
@@ -289,5 +295,5 @@ test('any steps one after another leave whole code, and the other wires as they 
       t = next;
     }
   }
-  assert.ok(done > 200, `${done} steps`);
+  assert.ok(done > 6 * rounds, `${done} steps`);
 });

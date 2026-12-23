@@ -193,6 +193,7 @@ async function openAgain(folder: MemoryFolder) {
 }
 const box = (id: string) => page.find(`.box[data-id="${id}"]`);
 const ids = () => [...page.root.querySelectorAll('.box')].map((b) => b.getAttribute('data-id'));
+const face = (id: string, name: string) => [...box(id).querySelectorAll<HTMLElement>('.faces [role=tab]')].find((t) => t.textContent === name)!.click();
 const placeOf = (id: string) => [parseFloat(box(id).style.left), parseFloat(box(id).style.top)];
 const kept = (folder: MemoryFolder) => readLayout(folder.files.get(LAYOUT)!);
 const main = () => editorIn(page.find('.window[aria-label="main.main_patch"]'));
@@ -263,11 +264,15 @@ test('an open box has the code of its part, and the wires stay on it', async () 
   const from = () => Number(/^M([\d.]+)/.exec(page.find('.wire[data-from=filter1]').getAttribute('d')!)![1]);
   const before = from();
   box('filter1').querySelector('button')!.click();
+  // The knobs come first, when it has some.
+  assert.deepEqual([...box('filter1').querySelectorAll('.faces [role=tab]')].map((t) => t.getAttribute('aria-selected')), ['true', 'false']);
+  face('filter1', 'コード');
   const inside = editorIn(box('filter1'));
   assert.match(inside.text, /pub flow filter/);
   assert.equal(from() - before, 440 - 190);
   // Its text is that of the file, for every other box and window too.
   box('filter2').querySelector('button')!.click();
+  face('filter2', 'コード');
   inside.replace('let z = y', 'let z = 0.5 * y');
   assert.match(editorIn(box('filter2')).text, /0\.5 \* y/);
   assert.equal(page.app.unsaved, true);
@@ -429,4 +434,60 @@ test('what cannot be is said, and the code stays', async () => {
   // Beside every box.
   drag(dot('osc1', 'out'), -500, -500);
   assert.equal(text(), before);
+});
+
+test('the knob of a part is heard at once, is written when it is let go, and makes no gap', async () => {
+  // A saw that stays in its range.
+  const parts = files['parts.onsa'].replace('let q = p + f0 / sample_rate()', 'let r = p + f0 / sample_rate()\n  let q = if r >= 1.0 { r - 1.0 } else { r }');
+  const folder = await open({ ...files, 'parts.onsa': parts, 'main.onsa': files['main.onsa'].replace('osc~(pitch)', 'osc~(900.0)') });
+  await page.click('.window.front button', '図');
+  await page.click('.window.front .close');
+  await page.click('.under-bar .play');
+  await settled(() => page.find('.under-bar .play').classList.contains('on'), 'a sound');
+  const level = async () => {
+    await page.audio.render(400);
+    const [left] = [...(await page.audio.render(400)).values()].at(-1)!;
+    return Math.max(...left) - Math.min(...left);
+  };
+  const before = await level();
+  box('filter2').querySelector('button')!.click();
+  const dial = () => box('filter2').querySelector('.knob[data-id=".filter2.cutoff"] .dial')!;
+  assert.equal(dial().getAttribute('aria-valuenow'), '500');
+  const hand = (type: string, clientY: number) => dial().dispatchEvent(new PointerEvent(type, { clientY, pointerId: 1, button: 0 }));
+  hand('pointerdown', 300);
+  hand('pointermove', 290);
+  const held = dial();
+  hand('pointermove', 100);
+  const code = () => page.app.source('main.onsa')!;
+  assert.match(code(), /filter~\(filter1, 500\.0\)/, 'not while it is held');
+  assert.ok(await level() > 3 * before, 'heard already');
+  hand('pointerup', 100);
+  await settled(() => /filter~\(filter1, 8000\.0\)/.test(code()), 'the number in the code');
+  await page.app.save();
+  assert.equal(dial(), held);
+  assert.equal(page.audio.sounds.length, 1, 'the same sound goes on');
+  assert.match(folder.files.get('main.onsa')!, /8000\.0/);
+
+  keyIn(diagram(), 'z', { code: 'KeyZ', metaKey: true });
+  await settled(() => dial().getAttribute('aria-valuenow') === '500', 'the undo');
+  const after = await level();
+  assert.ok(Math.abs(after - before) < 0.2 * before, `${after} as ${before}`);
+  assert.equal(page.audio.sounds.length, 1);
+
+  // A knob of the flow itself is the same here and there.
+  box('filter1').querySelector('button')!.click();
+  assert.match(box('filter1').querySelector('.knobs')!.textContent!, /= cutoff/);
+  await page.click('.under-bar .play');
+  assert.equal(page.find('.under-bar .play').textContent, '▶ 鳴らす');
+});
+
+test('a knob of a part becomes one of the flow', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  box('filter2').querySelector('button')!.click();
+  box('filter2').querySelector<HTMLElement>('button.out')!.click();
+  await settled(() => text().includes('filter~(filter1, filter2_cutoff)'), 'the code');
+  assert.match(text(), /  cutoff: F32 at param,\n  @param\(min: 20\.0, max: 8000\.0, default: 500\.0, id: "filter2\.cutoff"\)\n  filter2_cutoff: F32 at param,\n\) ->/);
+  await settled(() => ids().includes('filter2_cutoff'), 'the input');
+  await settled(() => /= filter2_cutoff/.test(box('filter2').textContent!), 'the knob of the flow');
 });

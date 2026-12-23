@@ -7,6 +7,7 @@ import { namesOf } from '../compiler/names.ts';
 import type { ArgShape, At, FlowShape, PortShape, ReadShape, Tree, ValueShape } from '../compiler/protocol.ts';
 import { DELAY_INLETS, diagramOf, idsOf, outletOf, typeOf } from './diagram.ts';
 import type { Box } from './diagram.ts';
+import { attributeOf, headOf, numberOf, written } from './knobs.ts';
 
 export interface End {
   box: string;
@@ -19,6 +20,8 @@ export type Step =
   | { do: 'cut'; from: End; to: End }
   /** Other words for what goes into an inlet. */
   | { do: 'write'; to: End; text: string }
+  /** The number of a part becomes a knob of the flow itself. `called` is the flow of the part. */
+  | { do: 'expose'; to: End; called: FlowShape }
   | { do: 'add'; what: FlowShape | Delay | 'expr' }
   | { do: 'remove'; box: string }
   | { do: 'rename'; box: string; name: string };
@@ -125,6 +128,7 @@ class Draft {
       case 'connect': return this.#connect(step.from, step.to);
       case 'cut': return this.#cut(step.from, step.to);
       case 'write': return this.#write(step.to, step.text);
+      case 'expose': return this.#expose(step.to, step.called);
       case 'add': return this.#add(step.what);
       case 'remove': return this.#remove(step.box);
       case 'rename': return this.#rename(step.box, step.name);
@@ -178,7 +182,11 @@ class Draft {
     const name = made ?? /^\^?(\w+)/.exec(term)![1]!;
     const reads = [{ name, back: slot.delayed, from: 0, to: 0 }];
     const ty = port?.ty ?? source.ty;
-    if (slot.reads.length === 0) this.#put(slot, term, reads);
+    if (slot.reads.length === 0) {
+      // What reads the box may count on its samples (E0815).
+      const sampled = source.clock === 'event' && slot.label === '' && /\bat sample$/.test(slot.text);
+      this.#put(slot, sampled ? `${term} at sample` : term, reads);
+    }
     else if (ty === undefined || numeric(ty)) {
       // A delay after it ticks with one clock: an event is read as it stands at each sample (E0815).
       const mixed = (slot.delayed || slot.label === '') && (source.clock === 'event') !== slot.reads.some((r) => this.#clockOf(r) === 'event');
@@ -209,6 +217,62 @@ class Draft {
     for (const name of read) {
       const source = this.#lines.find((l) => l.names.includes(name));
       if (source && this.#lines.indexOf(source) > this.#lines.indexOf(line) && !this.#needs(source, line)) this.#reorder(source, line);
+    }
+  }
+
+  #expose(to: End, called: FlowShape): undefined {
+    const slot = this.#slot(to);
+    const ty = slot.port?.ty ?? '';
+    if (slot.port?.clock !== 'param' || slot.reads.length > 0 || !/^(?:-?\d[\d_]*(?:\.[\d_]+)?|true|false)$/.test(slot.text) || !(ty in ZERO)) throw new Trouble('数だけが書いてあるつまみを、外に出せます');
+    // The id stays with what was recorded for it, so another knob does not get it (E0809).
+    const taken = this.#source.slice(this.#range(this.#shape.name_span).to, this.#range(this.#shape.body_span).from);
+    let id = `${to.box}.${slot.label}`;
+    for (let n = 2; taken.includes(`"${id}"`); n++) id = `${to.box}.${slot.label}${n}`;
+    const name = this.#fresh(`${to.box}_${slot.label}`.replace(/^_+/, '').replace(/_+/g, '_').replace(/_$/, ''));
+    const keys = { ...attributeOf(called, to.port, this.#files), default: slot.text, id: `"${id}"` } as Record<string, string>;
+    if (ty !== 'Bool') {
+      // The number that is there has to be in the range (E0809).
+      const value = Number(slot.text.replaceAll('_', ''));
+      const number = (key: string) => (keys[key] === undefined ? undefined : Number(keys[key].replaceAll('_', '')));
+      const [min, max] = [number('min') ?? Math.min(0, value), number('max') ?? Math.max(1, 2 * value)];
+      if (keys.min === undefined || value < min) keys.min = numberOf(Math.min(min, value), ty);
+      if (keys.max === undefined || value > max) keys.max = numberOf(Math.max(max, value), ty);
+      if (keys.scale === '"log"' && Number(keys.min) <= 0) delete keys.scale;
+    }
+    const order = ['min', 'max', 'default', 'step', 'unit', 'scale', 'label', 'id'];
+    this.#input(written(Object.fromEntries(order.flatMap((k) => (keys[k] === undefined ? [] : [[k, keys[k]]])))), `${name}: ${ty} at param`);
+    this.#put(slot, name, []);
+  }
+
+  /** A new last input of the flow. */
+  #input(attribute: string, words: string): void {
+    const text = this.#source;
+    const open = headOf(text, this.#range(this.#shape.name_span).to);
+    if (open === undefined) throw new Trouble('flow の見出しを読めないので、コードで足してください');
+    let last = open;
+    let at = open;
+    for (let depth = 0; at < text.length; at++) {
+      const c = text[at]!;
+      if (/\s/.test(c)) continue;
+      if (text.startsWith('//', at)) {
+        at = text.indexOf('\n', at);
+        if (at < 0) break;
+        continue;
+      }
+      if (c === ')' && depth === 0) break;
+      if (c === '"') while (++at < text.length && text[at] !== '"') if (text[at] === '\\') at++;
+      if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+      last = at + 1;
+    }
+    const comma = last === open || text[last - 1] === ',' ? '' : ',';
+    if (text.slice(open, at).includes('\n')) {
+      const start = text.lastIndexOf('\n', at - 1) + 1;
+      const indent = `${/^\s*/.exec(text.slice(start))![0]}  `;
+      if (comma) this.#edits.push({ from: last, to: last, insert: comma });
+      this.#edits.push({ from: start, to: start, insert: `${indent}${attribute}\n${indent}${words},\n` });
+    } else {
+      this.#edits.push({ from: last, to: last, insert: `${comma}${last === open ? '' : ' '}${attribute} ${words}` });
     }
   }
 
@@ -580,10 +644,7 @@ class Draft {
 
   /** The `default` of a knob, when it is written as a number. */
   #default(flow: FlowShape, index: number): string | undefined {
-    const text = this.#files[flow.file] ?? '';
-    const at = ([line, col, end_line, end_col]: At) => toRange(text, { line, col, end_line, end_col });
-    const before = text.slice(index === 0 ? at(flow.name_span).to : at(flow.inputs[index - 1]!.span).to, at(flow.inputs[index]!.span).from);
-    return /@param\([^]*\bdefault:\s*(-?\d[\d_]*(?:\.[\d_]+)?|true|false)\s*[,)]/.exec(before)?.[1];
+    return attributeOf(flow, index, this.#files)?.default;
   }
 
   // ---- the text ----

@@ -1,6 +1,6 @@
 // The boxes and the wires on the surface, under the windows (KD-19). It draws a diagram at its places, and tells
 // what a hand does in it: it changes no code itself.
-import type { Box, BoxPlace, Diagram, Places, Wire } from '../wiring/diagram.ts';
+import type { Box, BoxPlace, Diagram, Face, Places, Wire } from '../wiring/diagram.ts';
 import { BOX, inletAt, inletNear, outletAt, outletNear, sizeOf } from '../wiring/diagram.ts';
 import type { End, Step } from '../wiring/edit.ts';
 import { Router, pathOf } from '../wiring/route.ts';
@@ -10,12 +10,14 @@ import { drag } from './drag.ts';
 /** What stands in an open box. */
 export interface Inside {
   element: HTMLElement;
+  /** The code was checked again, or another face is wanted. */
+  update(): void;
   close(): void;
 }
 
 export interface Around {
   /** The code of the flow that the box calls. `undefined`: there is none to show, as `opens` says. */
-  inside(box: Box): Inside | undefined;
+  inside(box: Box, face: () => Face | undefined, show: (face: Face) => void): Inside | undefined;
   opens(box: Box): boolean;
   /** A change that is wanted in the code. */
   step(step: Step): void;
@@ -68,6 +70,11 @@ export class DiagramView {
   /** What the open boxes show. */
   get insides(): Inside[] {
     return [...this.#drawn.values()].flatMap((d) => d.inside ?? []);
+  }
+
+  /** The box that this is in now: it may have got another name. */
+  idOf(inside: Inside): string | undefined {
+    return [...this.#drawn.values()].find((d) => d.inside === inside)?.box.id;
   }
 
   /** The places that boxes take on the surface. */
@@ -179,7 +186,10 @@ export class DiagramView {
       const place = this.places[box.id]!;
       const open = place.height !== undefined;
       if (open && !drawn.inside) {
-        const inside = this.#around.inside(box);
+        const inside = this.#around.inside(box, () => this.places[drawn.box.id]?.face, (face) => {
+          this.#move(drawn.box.id, { ...this.places[drawn.box.id]!, face });
+          this.#around.moved();
+        });
         if (inside) {
           drawn.inside = inside;
           put(body, inside.element);
@@ -189,6 +199,7 @@ export class DiagramView {
         delete drawn.inside;
         put(body);
       }
+      drawn.inside?.update();
       const { width, height } = sizeOf(box, place);
       Object.assign(element.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${width}px`, height: `${height}px` });
       const chosen = this.#chosen && 'box' in this.#chosen && this.#chosen.box === box.id;

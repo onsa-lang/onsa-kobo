@@ -4,6 +4,7 @@ import type { CheckResult } from '../compiler/checker.ts';
 import { Checker, DEFAULT_WAIT } from '../compiler/checker.ts';
 import { Completer } from '../compiler/complete.ts';
 import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
+import { toRange } from '../compiler/places.ts';
 import { flowAt } from '../compiler/protocol.ts';
 import type { Folder, Host } from '../host/host.ts';
 import { LAYOUT, MANIFEST } from '../host/paths.ts';
@@ -13,14 +14,19 @@ import type { Placed, Target } from '../project/layout.ts';
 import { LayoutFile, keyOf } from '../project/layout.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Project } from '../project/project.ts';
+import type { Source } from '../window/flow-window.ts';
 import { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
-import { BOX, diagramOf, follow, sizeOf } from '../wiring/diagram.ts';
-import type { Box, Places } from '../wiring/diagram.ts';
+import { BOX, diagramOf, follow, idsOf, sizeOf } from '../wiring/diagram.ts';
+import type { Box, Face, Places } from '../wiring/diagram.ts';
+import { partId, withKnobs } from '../wiring/knobs.ts';
 import type { Delay, Step } from '../wiring/edit.ts';
 import { Trouble, edit } from '../wiring/edit.ts';
 import { CodePane, format } from './code-pane.ts';
+import type { Inside } from './diagram-view.ts';
 import { DiagramView } from './diagram-view.ts';
+import type { Port } from './box-face.ts';
+import { boxFace } from './box-face.ts';
 import type { MakeEditor } from './editor.ts';
 import { h, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
@@ -54,6 +60,8 @@ interface Drawing {
   seen: Places;
   /** Holds the history of the file while no window shows it. */
   pane?: CodePane;
+  /** Stops listening to the sound. */
+  deaf(): void;
 }
 
 export class App {
@@ -91,7 +99,7 @@ export class App {
   #sidebar = h('nav', { class: 'sidebar' });
   #surface = new Surface({ moved: () => this.#keepPlaces(), raised: () => this.#frontChanged() });
   #front: string | undefined;
-  #silence = h('button', { onclick: () => { for (const { flow } of this.#views.values()) flow?.model.stop(); } }, '■ 全て止める');
+  #silence = h('button', { onclick: () => { for (const model of this.#shownModels()) model.stop(); } }, '■ 全て止める');
   #errors = h('section', { class: 'errors', 'aria-label': '誤り' });
 
   constructor(root: HTMLElement, host: Host, compiler: Pick<CompilerClient, 'request'>, makeEditor: MakeEditor, shelf: Shelf) {
@@ -373,11 +381,7 @@ export class App {
       ...(target.flow !== undefined && { diagram: () => this.#toggleDiagram(target.flow) }),
     };
     if (flow) {
-      let model = this.#models.get(flow.path);
-      if (!model) {
-        model = new FlowWindow(flow.path, this.#compiler, this.#host.audio, () => this.#project?.tree() ?? {});
-        this.#models.set(flow.path, model);
-      }
+      const model = this.#model(flow.path);
       if (placed?.face) model.setFace(placed.face);
       this.#views.set(key, flowView(flow, model, this.#pane(flow.file), around));
     } else {
@@ -390,11 +394,41 @@ export class App {
     return true;
   }
 
+  #model(flow: string): FlowWindow {
+    let model = this.#models.get(flow);
+    if (!model) {
+      const made: FlowWindow = new FlowWindow(flow, this.#compiler, this.#host.audio, () => this.#sourceOf(made.flow));
+      this.#models.set(flow, model = made);
+    }
+    return model;
+  }
+
+  /** What a flow is built from: the text that was checked last, for the knobs of its parts are found by the places in it. */
+  async #sourceOf(flow: string): Promise<Source> {
+    const now = this.#project?.tree() ?? {};
+    const old = this.#check.files;
+    if (Object.keys(now).length !== Object.keys(old).length || Object.keys(now).some((p) => now[p] !== old[p])) await this.#checker.now();
+    return this.#heardOf(flow) ?? { files: this.#project?.tree() ?? {}, parts: [] };
+  }
+
+  #heardOf(flow: string): Source | undefined {
+    const { shapes, files, diagnostics, failure } = this.#check;
+    const shape = shapes.find((s) => s.path === flow);
+    return shape && diagnostics.length === 0 && failure === undefined ? withKnobs(shape, shapes, files) : undefined;
+  }
+
+  /** The flows that are on the screen, from the front to the back: a window for each, and the diagram, which may be alone. */
+  #shownModels(): FlowWindow[] {
+    const drawn = this.#diagram && this.#models.get(this.#diagram.flow);
+    return [...new Set([...this.#inOrder().flatMap((v) => v.flow?.model ?? []), ...(drawn ? [drawn] : [])])];
+  }
+
   #close(key: string): void {
     const view = this.#views.get(key);
     if (!view) return;
     this.#views.delete(key);
-    view.close();
+    // What the diagram plays goes on without the window.
+    view.close(view.target.flow !== undefined && view.target.flow === this.#diagram?.flow);
     this.#surface.remove(key);
     this.#drawSound();
   }
@@ -412,8 +446,12 @@ export class App {
   }
 
   #hideDiagram(): void {
-    this.#diagram?.view.close();
-    this.#diagram?.pane?.close();
+    const drawing = this.#diagram;
+    if (!drawing) return;
+    drawing.view.close();
+    drawing.pane?.close();
+    drawing.deaf();
+    if (!this.#views.has(keyOf({ flow: drawing.flow }))) this.#models.get(drawing.flow)?.stop();
     this.#diagram = undefined;
     this.#surface.under = undefined;
   }
@@ -421,12 +459,21 @@ export class App {
   #showDiagram(flow: string, kept: Places): void {
     const view = new DiagramView({
       opens: (box) => this.#check.shapes.some((s) => s.path === box.flow),
-      inside: (box) => this.#inside(box),
+      inside: (box, face, show) => this.#inside(box, face, show),
       step: (step) => void this.#step(step),
       chosen: () => this.#drawActions(),
       moved: () => this.#keepPlaces(),
       grown: (room) => this.#surface.grown(room),
     });
+    const model = this.#model(flow);
+    const play = h('button', { class: 'play', title: 'つながりの全体を鳴らす', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });
+    const shown = () => {
+      put(play, model.wanted ? '■ 止める' : '▶ 鳴らす');
+      play.classList.toggle('on', model.sounding);
+      set(play, { title: model.problem ?? 'つながりの全体を鳴らす' });
+      this.#drawSound();
+      for (const inside of this.#diagram?.view.insides ?? []) inside.update();
+    };
     const [note, actions] = [h('span', { class: 'note' }), h('span', { class: 'actions' })];
     const choice = h('select', { 'aria-label': '箱を足す', title: '箱を足す', onchange: () => {
       const what = choice.value;
@@ -434,12 +481,14 @@ export class App {
       const flowOf = this.#check.shapes.find((s) => `${s.path}~` === what);
       void this.#step({ do: 'add', what: flowOf ?? what as Delay | 'expr' });
     } });
-    const bar = h('div', { class: 'bar' }, h('strong', { title: flow }, `図: ${flowAt(flow).name}`), choice, actions,
+    const bar = h('div', { class: 'bar' }, h('strong', { title: flow }, `図: ${flowAt(flow).name}`), play, choice, actions,
       h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.#drawDiagram({}); this.#keepPlaces(); } }, '並べ直す'), note,
       h('button', { class: 'plain close', 'aria-label': '図を閉じる', title: '図を閉じる', onclick: () => this.#toggleDiagram(flow) }, '×'));
-    this.#diagram = { flow, view, note, actions, choice, seen: {} };
+    this.#diagram = { flow, view, note, actions, choice, seen: {}, deaf: model.listen(shown) };
+    shown();
     this.#surface.under = { element: view.element, bar, get taken() { return view.taken; } };
     this.#drawDiagram(kept);
+    void model.rebuild();
   }
 
   /** From the code that was checked last. While it cannot be read, what was drawn stays. */
@@ -455,6 +504,8 @@ export class App {
       return;
     }
     this.#drawChoice();
+    // Before the knobs are drawn: they show the numbers of the code.
+    this.#model(flow).adopt(withKnobs(shape, this.#check.shapes, this.#check.files).parts);
     const next = diagramOf(shape, this.#check.files[shape.file] ?? '');
     Object.assign(this.#diagram.seen, view.places);
     const places = kept ?? this.#diagram.kept ?? { ...this.#diagram.seen, ...follow(view.diagram, next, view.places) };
@@ -478,12 +529,33 @@ export class App {
     view.show(next, Object.fromEntries(Object.entries(places0).map(([id, p]) => [id, { ...p, x: p.x + x, y: p.y + y }])));
   }
 
-  /** The code of the flow that a box calls. */
-  #inside(box: Box): { element: HTMLElement; close(): void } | undefined {
+  /** The two faces of an open box: the knobs of this one part, and the code of the flow that it calls. */
+  #inside(box: Box, face: () => Face | undefined, show: (face: Face) => void): Inside | undefined {
     const called = this.#check.shapes.find((s) => s.path === box.flow);
     if (!called || !this.#project?.file(called.file)) return undefined;
     const pane = this.#pane(called.file);
-    const inside = { element: pane.element, close: () => { pane.close(); this.#boxPanes.delete(inside); } };
+    const drawing = this.#diagram!;
+    const tab = (which: Face, label: string) => h('button', { role: 'tab', onclick: () => show(which) }, label);
+    const tabs = { gui: tab('gui', 'GUI'), code: tab('code', 'コード') };
+    const id = () => drawing.view.idOf(inside);
+    const gui = boxFace(this.#model(drawing.flow), () => this.#portsOf(drawing.flow, id() ?? box.id), {
+      write: (port, text) => void this.#step({ do: 'write', to: { box: id()!, port }, text }),
+      expose: (port) => void this.#step({ do: 'expose', to: { box: id()!, port }, called: this.#check.shapes.find((s) => s.path === box.flow)! }),
+    });
+    const inside: Inside = {
+      element: h('div', { class: 'faces' }, h('div', { role: 'tablist' }, tabs.gui, tabs.code), gui.element, pane.element),
+      update: () => {
+        gui.update();
+        const now = face() ?? (called.inputs.some((i) => i.clock === 'param') ? 'gui' : 'code');
+        for (const which of ['gui', 'code'] as const) set(tabs[which], { 'aria-selected': now === which ? 'true' : 'false' });
+        set(gui.element, { hidden: now !== 'gui' });
+        set(pane.element, { hidden: now !== 'code' });
+      },
+      close: () => {
+        pane.close();
+        this.#boxPanes.delete(inside);
+      },
+    };
     this.#boxPanes.set(inside, pane);
     pane.revealFlow(called.name);
     return inside;
@@ -575,6 +647,24 @@ export class App {
 
   #isPublic({ file, name }: { file: string; name: string }): boolean {
     return new RegExp(`^pub flow ${name}\\b`, 'm').test(this.#check.files[file] ?? '');
+  }
+
+  /** The knobs that the flow of a box has, and what the code gives to each. */
+  #portsOf(flow: string, id: string): Port[] {
+    const shape = this.#check.shapes.find((s) => s.path === flow);
+    const value = id === '_out' ? shape?.output : shape?.lets[idsOf(shape).indexOf(id)]?.value;
+    if (!shape || value?.kind !== 'flow') return [];
+    const source = this.#check.files[shape.file] ?? '';
+    return value.args.flatMap(({ port, span: [line, col, end_line, end_col], reads }, index) => {
+      if (port?.clock !== 'param') return [];
+      const { from, to } = toRange(source, { line, col, end_line, end_col });
+      const [read] = reads;
+      const part = partId(id, port.name);
+      return [{
+        index, name: port.name, text: source.slice(from, to), ...(this.#model(flow).part(part) && { part }),
+        ...(read?.whole && !read.fields && shape.inputs.some((i) => i.name === read.name) && { input: read.name }),
+      }];
+    });
   }
 
   #revealBox(flow: string, id: string): void {
@@ -722,6 +812,8 @@ export class App {
     if (result.flows !== flows) this.#drawFrame();
     // Any change of the package may change any window: its flow may use the part that was edited.
     if (result.diagnostics.length > 0 || result.failure) return;
+    // A number that changed is heard at once: it needs no new build.
+    for (const model of this.#shownModels()) model.adopt(this.#heardOf(model.flow)?.parts ?? []);
     clearTimeout(this.#swap);
     this.#round++;
     const rest = this.#changed + SOUND_WAIT - performance.now();
@@ -736,7 +828,7 @@ export class App {
    */
   async #rebuild(sounding: boolean): Promise<void> {
     const round = this.#round;
-    const models = this.#inOrder().flatMap(({ flow }) => flow && flow.model.wanted === sounding ? [flow.model] : []);
+    const models = this.#shownModels().filter((m) => m.wanted === sounding);
     for (const model of models) {
       if (round !== this.#round) return;
       await model.rebuild();
@@ -750,7 +842,7 @@ export class App {
   }
 
   #drawSound(): void {
-    set(this.#silence, { disabled: ![...this.#views.values()].some((v) => v.flow?.model.wanted) });
+    set(this.#silence, { disabled: !this.#shownModels().some((m) => m.wanted) });
   }
 
   /** The names, the unsaved marks and the questions. */

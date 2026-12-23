@@ -3,6 +3,7 @@
 import type { Panic, Playing, Audio } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
 import type { Tree } from '../compiler/protocol.ts';
+import type { Heard, PartKnob } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
 import { readKnobs, readTable } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
@@ -16,13 +17,19 @@ interface Built {
   knobs: Knob[];
 }
 
+/** What a window builds: the sources, with the knobs of the parts in them (src/wiring/knobs.ts). */
+export type Source = Heard;
+
 export class FlowWindow {
   /** `dsp.voice`. It changes with the name of its file. */
   flow: string;
   face: 'code' | 'gui' = 'code';
   #compiler: Pick<CompilerClient, 'request'>;
   #audio: Audio;
-  #tree: () => Tree;
+  #source: () => Promise<Source>;
+  /** By id: the knobs of the parts, whose values are in the code. */
+  #parts = new Map<string, PartKnob>();
+  #from: Tree | undefined;
   #values = new Map<string, number>();
   #signals = new Map<string, Signal>();
   #built: Built | undefined;
@@ -36,11 +43,11 @@ export class FlowWindow {
   problem: string | undefined;
   panic: Panic | undefined;
 
-  constructor(flow: string, compiler: Pick<CompilerClient, 'request'>, audio: Audio, tree: () => Tree) {
+  constructor(flow: string, compiler: Pick<CompilerClient, 'request'>, audio: Audio, source: () => Promise<Source>) {
     this.flow = flow;
     this.#compiler = compiler;
     this.#audio = audio;
-    this.#tree = tree;
+    this.#source = source;
   }
 
   /** Hears every change but the values of knobs, which the one who turns them knows. */
@@ -50,12 +57,29 @@ export class FlowWindow {
   }
 
   get table(): FlowTable | undefined { return this.#built?.table; }
-  get knobs(): readonly Knob[] { return this.#built?.knobs ?? []; }
+  /** Those of the flow itself. */
+  get knobs(): readonly Knob[] { return this.#built?.knobs.filter((k) => !this.#parts.has(k.id)) ?? []; }
   get wanted(): boolean { return this.#wanted; }
   get sounding(): boolean { return this.#playing !== undefined; }
 
+  /** The knob of a part (`partId`), when the code has a number for it. */
+  part(id: string): Knob | undefined {
+    return this.#parts.get(id)?.knob;
+  }
+
+  /** The numbers that the code has now. One that is another than before is heard, also without a new build. */
+  adopt(parts: readonly PartKnob[]): void {
+    for (const part of parts) {
+      if (this.#parts.get(part.id)?.value === part.value) continue;
+      this.#values.set(part.id, part.value);
+      this.#playing?.voice.set(part.id, part.value);
+    }
+    this.#parts = new Map(parts.map((p) => [p.id, p]));
+  }
+
   value(knob: Knob): number {
     const kept = this.#values.get(knob.id);
+    if (this.#parts.has(knob.id)) return kept ?? knob.initial;
     return kept === undefined ? knob.initial : fit(knob, kept);
   }
 
@@ -118,10 +142,18 @@ export class FlowWindow {
   async #build(): Promise<void> {
     while (this.#stale) {
       this.#stale = false;
-      const answer = await this.#compiler.request({ cmd: 'audition', files: this.#tree(), flow: this.flow });
+      const { files, parts } = await this.#source();
+      if (this.#stale) continue;
+      this.adopt(parts);
+      if (this.#built && this.#from && sameTree(this.#from, files) && (!this.#wanted || this.#playing)) {
+        this.#tell();
+        continue;
+      }
+      const answer = await this.#compiler.request({ cmd: 'audition', files, flow: this.flow });
       if (this.#stale) continue;
       const [wasm] = Object.values(answer.files ?? {});
       try {
+        this.#from = wasm && files;
         if (wasm) {
           await this.#take(wasm);
         } else {
@@ -174,6 +206,11 @@ export class FlowWindow {
   #tell(): void {
     for (const heard of [...this.#heard]) heard();
   }
+}
+
+function sameTree(a: Tree, b: Tree): boolean {
+  const paths = Object.keys(a);
+  return paths.length === Object.keys(b).length && paths.every((p) => a[p] === b[p]);
 }
 
 function same(a: Uint8Array, b: Uint8Array): boolean {

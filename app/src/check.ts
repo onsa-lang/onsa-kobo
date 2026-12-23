@@ -1,4 +1,4 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-12). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-13). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -74,7 +74,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   document.body.append(h('dialog', { open: true, style: 'position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、最後にもう一度 3 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
 }
 
 function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
@@ -369,6 +369,44 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       await until('取り消しで戻りません', () => code() === before && root.querySelector('.wire[data-from=vowel_f1][data-to=f2]') === null);
       find('[aria-label="図を閉じる"]').click();
       return `放してから線が出るまで ${ms(time)}`;
+    }],
+    ['箱の中のつまみを回すと、切れずにすぐ聞こえる', async () => {
+      find('.sidebar button', 'voice').click();
+      const code = () => app.source('voice.onsa');
+      const before = code();
+      find('.window.front .bar button', '図').click();
+      await until('箱が出ません', () => root.querySelector('.box[data-id=f1]') !== null);
+      const play = find('.under-bar .play');
+      play.click();
+      await until('音が出ません', () => loudness() > 0.3);
+      await pause(300);
+      const most = async (time: number) => {
+        let [peak, silent] = [0, false];
+        for (const end = performance.now() + time; performance.now() < end; await pause(2)) {
+          peak = Math.max(peak, loudness());
+          silent ||= loudness() < 0.01;
+        }
+        return { peak, silent };
+      };
+      const was = await most(100);
+      find('.box[data-id=f1] button').click();
+      await until('つまみが出ません', () => root.querySelector('.box[data-id=f1] .knob[data-id=".f1.bw"] input') !== null);
+      const field = find('.box[data-id=f1] .knob[data-id=".f1.bw"] input') as HTMLInputElement;
+      field.value = '8000';
+      field.dispatchEvent(new Event('input'));
+      const time = await until('音が変わりません', () => loudness() > 1.2 * was.peak);
+      if (code() !== before) throw new Error('放す前に、コードが変わりました');
+      field.dispatchEvent(new Event('change'));
+      await until('コードに数が入りません', () => code()!.includes('resonator~(src, vowel_f1, 8000.0)'));
+      const now = await most(1500);
+      if (was.silent || now.silent) throw new Error('音が途切れました');
+      if (now.peak < 1.2 * was.peak) throw new Error('コードに入った後、音が戻りました');
+      find('.diagram').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+      await until('取り消しで戻りません', () => code() === before && field.value === '80');
+      play.click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('[aria-label="図を閉じる"]').click();
+      return `回してから音が変わるまで ${ms(time)}`;
     }],
     ['保存していない変更が残っていない', async () => {
       if (app.unsaved) throw new Error('残っています');

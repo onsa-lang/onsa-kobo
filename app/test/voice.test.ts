@@ -85,7 +85,7 @@ test('NaN does not reach the output', async () => {
 
 test('a value is put into the range and onto the steps of its knob', () => {
   const knob = (o: Partial<Knob>): Knob =>
-    ({ id: 'k', label: '', unit: '', kind: 'float', ranged: true, min: 0, max: 1, initial: 0.5, scale: 'linear', ty: 'F32', offset: 0, ...o });
+    ({ id: 'k', label: '', unit: '', kind: 'float', ranged: true, min: 0, max: 1, initial: 0.5, scale: 'linear', ty: 'F32', offset: 0, input: 'k', ...o });
   assert.equal(fit(knob({}), 2), 1);
   assert.equal(fit(knob({}), NaN), 0.5);
   assert.equal(fit(knob({ ranged: false }), -7.5), -7.5);

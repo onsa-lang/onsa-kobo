@@ -13,7 +13,8 @@ export interface WindowView {
   code: CodePane;
   /** Only the window of a flow has it. */
   flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace };
-  close(): void;
+  /** `on`: the sound goes on. */
+  close(on?: boolean): void;
 }
 
 export interface Around {
@@ -83,10 +84,10 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     element: h('section', { class: 'window', 'aria-label': name.path },
       h('div', { class: 'bar' }, h('h2', { title: name.path }, name.name), play, h('div', { role: 'tablist' }, tabs.code, tabs.gui), tidy, wiring, ...buttons(around)),
       state, faces.code, faces.gui),
-    close() {
+    close(on = false) {
       stop();
       gui.release();
-      model.stop();
+      if (!on) model.stop();
       code.close();
     },
   };

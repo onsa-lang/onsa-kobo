@@ -72,6 +72,8 @@ export interface Knob {
   scale: 'linear' | 'log';
   ty: string;
   offset: number;
+  /** The name of the input in the code. */
+  input: string;
 }
 
 export const MIDI_MESSAGE = 'std.midi.Message';
@@ -89,20 +91,20 @@ export function readKnobs(flow: FlowTable): Knob[] {
     if (host !== undefined) continue;
     if (!param) {
       const kind = ty === 'Bool' ? 'bool' : ty.startsWith('F') ? 'float' : 'integer';
-      knobs.push({ id: name, label: name, unit: '', kind, ranged: false, min: 0, max: 1, initial: 0, scale: 'linear', ty, offset });
+      knobs.push({ id: name, label: name, unit: '', kind, ranged: false, min: 0, max: 1, initial: 0, scale: 'linear', ty, offset, input: name });
       continue;
     }
     const { id, unit, scale } = param;
     const label = param.label || name;
     const initial = Number(param.default);
     if (ty === 'Bool') {
-      knobs.push({ id, label, unit, kind: 'bool', ranged: true, min: 0, max: 1, initial, step: 1, scale: 'linear', ty, offset });
+      knobs.push({ id, label, unit, kind: 'bool', ranged: true, min: 0, max: 1, initial, step: 1, scale: 'linear', ty, offset, input: name });
       continue;
     }
     const kind = ty.startsWith('F') ? 'float' : 'integer';
     const step = param.step ?? (kind === 'integer' ? 1 : undefined);
     const { min = 0, max = 1 } = param;
-    knobs.push({ id, label, unit, kind, ranged: true, min, max, initial, ...(step === undefined ? {} : { step }), scale, ty, offset });
+    knobs.push({ id, label, unit, kind, ranged: true, min, max, initial, ...(step === undefined ? {} : { step }), scale, ty, offset, input: name });
   }
   return knobs;
 }
