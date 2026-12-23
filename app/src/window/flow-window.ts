@@ -83,6 +83,20 @@ export class FlowWindow {
     return kept === undefined ? knob.initial : fit(knob, kept);
   }
 
+  /** The knobs of the flow itself that do not stand at their `default`. */
+  get turned(): Record<string, number> {
+    // Seven figures are all that an F32 has.
+    return Object.fromEntries(this.knobs.filter((k) => this.value(k) !== k.initial).map((k) => [k.id, Number(this.value(k).toPrecision(7))]));
+  }
+
+  /** The knobs stand as they were kept. */
+  recall(values: Readonly<Record<string, number>>): void {
+    for (const id of [...this.#values.keys()]) if (!this.#parts.has(id)) this.#values.delete(id);
+    for (const [id, value] of Object.entries(values)) this.#values.set(id, value);
+    for (const knob of this.knobs) this.#playing?.voice.set(knob.id, this.value(knob));
+    this.#tell();
+  }
+
   turn(knob: Knob, value: number): void {
     const v = fit(knob, value);
     this.#values.set(knob.id, v);
@@ -174,6 +188,8 @@ export class FlowWindow {
       const table = readTable(await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>)).flows[0];
       if (!table) throw new Error('この .wasm には flow がありません');
       this.#built = { wasm, table, knobs: readKnobs(table) };
+      // From here on it follows the `default` of the code again.
+      for (const k of this.knobs) if (this.#values.has(k.id) && this.value(k) === k.initial) this.#values.delete(k.id);
     }
     const built = this.#built;
     this.problem = unplayable(built.table);

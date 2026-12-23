@@ -2,6 +2,7 @@
 import type { FlowName } from '../compiler/protocol.ts';
 import type { Target } from '../project/layout.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
+import type { KnobHands } from './flow-knob.ts';
 import type { CodePane } from './code-pane.ts';
 import type { GuiFace } from './gui-face.ts';
 import { guiFace } from './gui-face.ts';
@@ -27,6 +28,7 @@ export interface Around {
   /** The choice of what the flow is written out as. */
   export?: HTMLElement;
   close(): void;
+  knobs: KnobHands;
   /** The sound began or ended, or the face changed. */
   changed(): void;
 }
@@ -51,7 +53,7 @@ export function fileView(path: string, code: CodePane, around: Around): WindowVi
 }
 
 export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, code: CodePane, around: Around): WindowView {
-  const gui = guiFace(model);
+  const gui = guiFace(model, around.knobs);
   const face = (which: 'code' | 'gui', label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
   const tabs = { code: face('code', 'コード'), gui: face('gui', 'GUI') };
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });

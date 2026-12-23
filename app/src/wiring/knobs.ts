@@ -102,6 +102,26 @@ export function attributeOf(flow: FlowShape, input: number, files: Tree): Record
   return 'default' in keys ? keys : undefined;
 }
 
+/** The code with another `default` for an input, and the number that is written. `undefined`: there is no number to change. */
+export function withDefault(flow: FlowShape, knob: Knob, files: Tree, value: number): { text: string; value: number } | undefined {
+  const source = files[flow.file] ?? '';
+  const at = ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });
+  const input = flow.inputs.findIndex((i) => i.name === knob.input);
+  if (input < 0) return undefined;
+  const from = input === 0 ? at(flow.name_span).to : at(flow.inputs[input - 1]!.span).to;
+  // Comments and strings may have the same words: they keep their length and lose their letters.
+  const words = source.slice(from, at(flow.inputs[input]!.span).from).replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
+  const found = /@param\([^]*?\bdefault\s*:\s*(-?\d[\d_]*(?:\.[\d_]+)?|true|false)\s*(?=[,)])/.exec(words);
+  if (!found) return undefined;
+  const rough = numberOf(value, knob.ty);
+  // The few figures may be over the end of the range (E0809).
+  const text = knob.kind === 'float' && (Number(rough) < knob.min || Number(rough) > knob.max) ? exact(value) : rough;
+  const start = from + found.index + found[0].lastIndexOf(found[1]!);
+  return { text: source.slice(0, start) + text + source.slice(start + found[1]!.length), value: knob.kind === 'bool' ? value : Number(text) };
+}
+
+const exact = (value: number): string => Number(value.toPrecision(7)).toFixed(10).replace(/(\.\d+?)0+$/, '$1');
+
 /** A value as the code writes it: four figures say all that an ear can tell. */
 export function numberOf(value: number, ty: string): string {
   if (ty === 'Bool') return value ? 'true' : 'false';

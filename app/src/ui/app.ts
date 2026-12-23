@@ -9,19 +9,22 @@ import type { Form } from '../compiler/export.ts';
 import { exportQuery, formsOf } from '../compiler/export.ts';
 import { flowAt } from '../compiler/protocol.ts';
 import type { Folder, Host } from '../host/host.ts';
-import { LAYOUT, MANIFEST } from '../host/paths.ts';
+import { KNOBS, LAYOUT, MANIFEST, isOwnFile } from '../host/paths.ts';
 import { applyFix } from '../project/fixes.ts';
 import type { Mended } from '../project/fixes.ts';
 import type { Placed, Target } from '../project/layout.ts';
 import { LayoutFile, keyOf } from '../project/layout.ts';
+import { KnobFile } from '../project/knob-file.ts';
+import type { KnobHands } from './flow-knob.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Project } from '../project/project.ts';
+import type { Knob } from '../audio/table.ts';
 import type { Source } from '../window/flow-window.ts';
 import { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
 import { BOX, diagramOf, follow, idsOf, sizeOf } from '../wiring/diagram.ts';
 import type { Box, Face, Places } from '../wiring/diagram.ts';
-import { partId, withKnobs } from '../wiring/knobs.ts';
+import { partId, withDefault, withKnobs } from '../wiring/knobs.ts';
 import type { Delay, Step } from '../wiring/edit.ts';
 import { Trouble, edit } from '../wiring/edit.ts';
 import { CodePane, format } from './code-pane.ts';
@@ -82,6 +85,7 @@ export class App {
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
+  #knobs: KnobFile | undefined;
   /** The diagram on the surface, and the boxes that are open in it. */
   #diagram: Drawing | undefined;
   #boxPanes = new Map<object, CodePane>();
@@ -166,14 +170,19 @@ export class App {
     this.#left.clear();
     this.#project = project;
     this.#layout = new LayoutFile(project, () => { if (this.#project === project) this.#arrange(); });
+    this.#knobs = new KnobFile(project, () => {
+      if (this.#project !== project) return;
+      for (const [flow, model] of this.#models) model.recall(this.#knobs!.of(flow));
+      this.#say();
+    });
     const sources = () => Object.keys(project.tree()).join('\n');
     let had = sources();
     project.listen((e) => {
       if (this.#project !== project) return;
       if (e.type === 'files') this.#filesChanged();
       else if (this.#mended) this.#say();
-      // Nothing to the compiler: the places of the windows, and which files are unsaved.
-      if (e.type === 'text' ? e.path === LAYOUT : had === (had = sources())) return;
+      // Nothing to the compiler: the places of the windows, the knobs, and which files are unsaved.
+      if (e.type === 'text' ? isOwnFile(e.path) : had === (had = sources())) return;
       this.#round++;
       this.#changed = performance.now();
       clearTimeout(this.#swap);
@@ -188,7 +197,7 @@ export class App {
     if (this.#views.size > 0 || this.#diagram) return;
     // Straight to something that sounds.
     const flow = this.#check.flows.find((f) => f.exported) ?? this.#check.flows[0];
-    const file = this.#check.diagnostics[0]?.span.file ?? project.paths.find((p) => p !== LAYOUT);
+    const file = this.#check.diagnostics[0]?.span.file ?? project.paths.find((p) => !isOwnFile(p));
     if (flow) this.#open({ flow: flow.path });
     else if (file !== undefined) this.#open({ file });
     void this.#rebuild(false);
@@ -252,6 +261,7 @@ export class App {
         this.#left.set(keyOf(w), w);
         this.#open(target, { ...target, ...rest });
       }
+      this.#knobs!.move((flow) => (flowAt(flow).file === path ? moved(flow, to) : flow));
       for (const flow of this.#layout!.drawn) if (flowAt(flow).file === path) this.#layout!.moveBoxes(flow, moved(flow, to));
       // The path of its diagram too.
       const drawn = this.#diagram?.flow;
@@ -379,6 +389,7 @@ export class App {
         this.#close(key);
         this.#keepPlaces();
       },
+      knobs: this.#knobHands,
       changed: () => this.#drawSound(),
       ...(target.flow !== undefined && { diagram: () => this.#toggleDiagram(target.flow), export: this.#exportChoice(() => target.flow) }),
     };
@@ -401,6 +412,7 @@ export class App {
     if (!model) {
       const made: FlowWindow = new FlowWindow(flow, this.#compiler, this.#host.audio, () => this.#sourceOf(made.flow));
       this.#models.set(flow, model = made);
+      made.recall(this.#knobs?.of(flow) ?? {});
     }
     return model;
   }
@@ -541,6 +553,7 @@ export class App {
     const tabs = { gui: tab('gui', 'GUI'), code: tab('code', 'コード') };
     const id = () => drawing.view.idOf(inside);
     const gui = boxFace(this.#model(drawing.flow), () => this.#portsOf(drawing.flow, id() ?? box.id), {
+      ...this.#knobHands,
       write: (port, text) => void this.#step({ do: 'write', to: { box: id()!, port }, text }),
       expose: (port) => void this.#step({ do: 'expose', to: { box: id()!, port }, called: this.#check.shapes.find((s) => s.path === box.flow)! }),
     });
@@ -667,6 +680,32 @@ export class App {
         ...(read?.whole && !read.fields && shape.inputs.some((i) => i.name === read.name) && { input: read.name }),
       }];
     });
+  }
+
+  #knobHands: KnobHands = {
+    kept: (model) => this.#keepKnobs(model),
+    asDefault: (model, knob) => void this.#asDefault(model, knob),
+  };
+
+  /** Into the file of the knobs, which is written with the others at a save. */
+  #keepKnobs(model: FlowWindow): void {
+    this.#knobs?.write(model.flow, model.turned, (flow) => this.#hasFlow(flow));
+    this.#drawFrame();
+  }
+
+  async #asDefault(model: FlowWindow, knob: Knob): Promise<void> {
+    const { file } = flowAt(model.flow);
+    if (this.#project?.file(file)?.text !== this.#check.files[file]) await this.#checker.now();
+    const shape = this.#check.shapes.find((s) => s.path === model.flow);
+    if (!shape || this.#project?.file(file)?.text !== this.#check.files[file]) return;
+    const made = withDefault(shape, knob, this.#check.files, model.value(knob));
+    if (!made) return this.#say(`${knob.input} の default は数で書かれていないので、コードで直してください`);
+    model.turn(knob, made.value);
+    const pane = this.#inOrder().find((v) => v.code.path === file)?.code ?? this.#historyOf(file);
+    pane.replace(made.text);
+    await this.#hear();
+    await model.rebuild();
+    this.#keepKnobs(model);
   }
 
   #exportChoice(flow: () => string): HTMLSelectElement {
@@ -910,7 +949,7 @@ export class App {
       p !== MANIFEST && h('button', { class: 'act', title: '消す', 'aria-label': `${p} を消す`, onclick: () => void this.#removeFile(p) }, '×'));
     const flows = (exported: boolean) => h('ul', {}, ...this.#check.flows.filter((f) => f.exported === exported)
       .map((f) => item(f.name, { flow: f.path }, f.path, () => this.openFlow(f))));
-    const files = project.paths.filter((p) => p !== LAYOUT).sort((a, b) => Number(a === MANIFEST) - Number(b === MANIFEST));
+    const files = project.paths.filter((p) => !isOwnFile(p)).sort((a, b) => Number(a === MANIFEST) - Number(b === MANIFEST));
     put(this.#sidebar,
       h('h2', {}, 'flow'),
       flows(true),
@@ -930,6 +969,7 @@ export class App {
         h('button', { onclick: () => { for (const [path, { before }] of mended) project!.edit(path, before); this.#say(); } }, '全て元に戻す')),
       trouble && h('p', { class: 'bad' }, trouble),
       news && h('p', {}, news, h('button', { onclick: () => this.#say() }, '閉じる')),
+      this.#knobs?.trouble !== undefined && h('p', { class: 'bad' }, `${KNOBS} を読めないので、つまみの位置は保存しません（${this.#knobs.trouble}）。このファイルを直すか消すと、また保存します。`),
       this.#layout?.trouble !== undefined && h('p', { class: 'bad' }, `${LAYOUT} を読めないので、ウィンドウの場所は保存しません（${this.#layout.trouble}）。このファイルを直すか消すと、また保存します。`),
       ...(project?.conflicts ?? []).map((path) => {
         const gone = project!.file(path)!.theirs === null;

@@ -19,6 +19,7 @@ main ──> 全部と host/browser
 | `src/host/browser.ts` | 口の、ページの側。フォルダ、AudioContext、Web MIDI に触るのはここだけ |
 | `src/project/` | ソースの字の正本。画面、コンパイラ、フォルダは皆ここを読み書きする |
 | `src/project/layout.ts` | ウィンドウの場所と、そのファイル（KD-18）。ほかと同じプロジェクトのファイルなので、保存と、両方で変わった時の扱いは同じ仕組み。コンパイラには渡さない |
+| `src/project/knob-file.ts` | flow のつまみの位置と、そのファイル（KD-6）。扱いは配置のファイルと同じ |
 | `src/compiler/` | Worker の中のコンパイラと、検査の時機 |
 | `src/audio/table.ts` | `.wasm` の表。つまみは入力ごとでなく、平らな並びで返す |
 | `src/audio/runner.ts` | flow の実体一つを C の約束（onsalang の仕様 §14.2・§14.4）で呼ぶ。ブラウザの物を使わない |

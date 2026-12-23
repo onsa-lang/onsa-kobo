@@ -5,6 +5,8 @@ import type { FlowWindow } from '../window/flow-window.ts';
 import { numberOf } from '../wiring/knobs.ts';
 import type { KnobView } from './knob.ts';
 import { knobView } from './knob.ts';
+import type { KnobHands } from './flow-knob.ts';
+import { flowKnob } from './flow-knob.ts';
 import { h, put } from './dom.ts';
 
 /** An input `at param` of the part. */
@@ -25,7 +27,7 @@ export interface BoxFace {
   update(): void;
 }
 
-export function boxFace(model: FlowWindow, ports: () => Port[], hands: { write(index: number, text: string): void; expose(index: number): void }): BoxFace {
+export function boxFace(model: FlowWindow, ports: () => Port[], hands: KnobHands & { write(index: number, text: string): void; expose(index: number): void }): BoxFace {
   const element = h('div', { class: 'gui-face' });
   let shown: string | undefined;
   let views: KnobView[] = [];
@@ -44,9 +46,13 @@ export function boxFace(model: FlowWindow, ports: () => Port[], hands: { write(i
     for (const v of views) v.refresh();
   };
   const view = (index: number, knob: Knob, own: boolean): KnobView => {
-    const made = knobView(knob, () => model.value(knob), (v) => model.turn(knob, v), own ? () => hands.write(index, numberOf(model.value(knob), knob.ty)) : undefined);
-    if (own) made.element.append(h('button', { class: 'plain out', title: 'この flow のつまみにする', onclick: () => hands.expose(index) }, '外へ出す'));
-    else made.element.append(h('span', { class: 'note' }, `= ${knob.input}`));
+    if (!own) {
+      const made = flowKnob(model, knob, hands);
+      made.element.append(h('span', { class: 'note' }, `= ${knob.input}`));
+      return made;
+    }
+    const made = knobView(knob, () => model.value(knob), (v) => model.turn(knob, v), () => hands.write(index, numberOf(model.value(knob), knob.ty)));
+    made.element.append(h('button', { class: 'plain out', title: 'この flow のつまみにする', onclick: () => hands.expose(index) }, '外へ出す'));
     return made;
   };
   return { element, update };

@@ -6,7 +6,9 @@ import { SIGNALS } from '../audio/signals.ts';
 import type { SignalKind } from '../audio/signals.ts';
 import type { KeyboardView } from './keyboard.ts';
 import { keyboardView } from './keyboard.ts';
-import { knobView } from './knob.ts';
+import type { KnobView } from './knob.ts';
+import type { KnobHands } from './flow-knob.ts';
+import { flowKnob } from './flow-knob.ts';
 import { h, put } from './dom.ts';
 
 const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
@@ -20,10 +22,11 @@ export interface GuiFace {
   release(): void;
 }
 
-export function guiFace(window: FlowWindow): GuiFace {
+export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
   const element = h('div', { class: 'gui-face' });
   let shown: FlowTable | undefined;
   let keyboards: KeyboardView[] = [];
+  let knobs: KnobView[] = [];
 
   const release = () => { for (const k of keyboards) k.release(); };
 
@@ -57,11 +60,11 @@ export function guiFace(window: FlowWindow): GuiFace {
     release();
     keyboards = [];
     if (!table) return put(element, h('p', { class: 'note' }, 'つまみを読み込んでいます'));
-    const knobs = window.knobs.map((k) => knobView(k, () => window.value(k), (v) => window.turn(k, v)).element);
+    knobs = window.knobs.map((k) => flowKnob(window, k, hands));
     const sounds = (table.input?.signals ?? []).map(signalInput);
     const events = (table.events?.inputs ?? []).map(eventInput);
     put(element,
-      knobs.length > 0 && h('section', { class: 'knobs' }, ...knobs),
+      knobs.length > 0 && h('section', { class: 'knobs' }, ...knobs.map((k) => k.element)),
       sounds.length > 0 && h('section', {}, h('h3', {}, '入れる音'), ...sounds),
       events.length > 0 && h('section', {}, h('h3', {}, 'イベント'), ...events),
       knobs.length + sounds.length + events.length === 0 && h('p', { class: 'note' }, 'この flow には、つまみも入力もありません'));
@@ -72,6 +75,7 @@ export function guiFace(window: FlowWindow): GuiFace {
     element,
     update() {
       if (window.table !== shown) build(shown = window.table);
+      else for (const k of knobs) k.refresh();
       element.classList.toggle('silent', !window.sounding);
     },
     key: (e) => keyboards[0]?.key(e) ?? false,
