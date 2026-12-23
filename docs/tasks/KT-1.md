@@ -13,4 +13,5 @@ depends = ["KD-3"]
 - 結果: 2026-12-23。作りは [`design/app.md`](../design/app.md)、手順はルートの `README.md`。
   - 使うコミットは `compiler/onsalang.json` の一か所。`compiler/build.mjs` は手元の onsalang を読むだけで、そこの作業中の物には触らない（要るコミットを `compiler/onsalang/` に写して作る）。クラウドの Linux で一からのビルドは 3 分 31 秒。
   - 本体のテストは、偽の入れ物（`test/page.ts`、`test/node-audio.ts`）で、画面を開く所から音の値まで通る。
+  - 新しく clone した所から、`README.md` の手順（GitHub から onsalang を取る形）でコンパイラを作り、テストまで通した（クラウドの Linux）。
   - 残り: 本物の Chrome でページが開くことは、まだ見ていない。

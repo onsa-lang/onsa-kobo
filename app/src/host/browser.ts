@@ -5,8 +5,9 @@ import type { Audio, Files, Folder, Host, LastFolder, Midi, Output, Playing, Sou
 import { isProjectFile, skipsDirectory } from './paths.ts';
 import { recall, remember } from './remember.ts';
 
-export function browserHost(): Host {
-  return { files: new PageFiles(), audio: new PageAudio(), midi: new PageMidi() };
+/** `through` makes what the sound goes into, in place of the speaker: the check of the page listens there. */
+export function browserHost(through?: (context: AudioContext) => AudioNode): Host {
+  return { files: new PageFiles(), audio: new PageAudio(through), midi: new PageMidi() };
 }
 
 // ---- files: the folder on the disk itself, which only Chrome and Edge give (KD-5) ----
@@ -44,7 +45,7 @@ class PageFiles implements Files {
   }
 }
 
-class PageFolder implements Folder {
+export class PageFolder implements Folder {
   readonly name: string;
   #root: FileSystemDirectoryHandle;
 
@@ -103,6 +104,11 @@ const stamp = (file: File): Stamp => `${file.lastModified}:${file.size}`;
 
 class PageAudio implements Audio {
   #context: Promise<AudioContext> | undefined;
+  #through: (context: AudioContext) => AudioNode;
+
+  constructor(through: (context: AudioContext) => AudioNode = (context) => context.destination) {
+    this.#through = through;
+  }
 
   async start(): Promise<Output> {
     const context = await this.#ready();
@@ -116,7 +122,7 @@ class PageAudio implements Audio {
       const node = new AudioWorkletNode(context, 'onsa-voice', {
         numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2], processorOptions,
       });
-      node.connect(context.destination);
+      node.connect(this.#through(context));
       const port: VoicePort = { postMessage: (m) => node.port.postMessage(m), onmessage: null };
       node.port.onmessage = (e: MessageEvent<FromVoice>) => port.onmessage?.(e);
       node.onprocessorerror = () => {

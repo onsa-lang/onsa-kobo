@@ -7,8 +7,13 @@ import { codeEditor } from './ui/code-editor.ts';
 
 const compiler = new CompilerClient(() =>
   new Worker(new URL('./compiler/worker.ts', import.meta.url), { type: 'module' }) as Port);
-const app = new App(document.getElementById('app')!, browserHost(), compiler, codeEditor,
-  async () => (await fetch('/examples.json')).json());
+const root = document.getElementById('app')!;
+const examples = async () => (await fetch('/examples.json')).json();
+
+// `?check` runs the page by itself, once, and writes down what it saw (KT-7).
+const checking = new URLSearchParams(location.search).has('check') ? await import('./check.ts') : undefined;
+const app = new App(root, checking?.host ?? browserHost(), compiler, codeEditor, examples);
+checking?.offer(app, root);
 
 addEventListener('keydown', (e) => app.key(e));
 addEventListener('keyup', (e) => app.key(e));

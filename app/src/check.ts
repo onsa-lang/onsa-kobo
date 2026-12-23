@@ -1,0 +1,176 @@
+// The way through stage 1 in a real browser, in one press: `http://localhost:5170/?check` (KT-7). The tests
+// in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
+import { PageFolder, browserHost } from './host/browser.ts';
+import type { App } from './ui/app.ts';
+import { h, put } from './ui/dom.ts';
+import { Project } from './project/project.ts';
+
+let context: AudioContext | undefined;
+let ear: AnalyserNode | undefined;
+
+/** The page's own host, with an ear between the voices and the speaker. */
+export const host = browserHost((made) => {
+  if (!ear) {
+    context = made;
+    ear = new AnalyserNode(made, { fftSize: 256 });
+    ear.connect(made.destination);
+  }
+  return ear;
+});
+
+function loudness(): number {
+  if (!ear) return 0;
+  const samples = new Float32Array(ear.fftSize);
+  ear.getFloatTimeDomainData(samples);
+  return samples.reduce((p, v) => Math.max(p, Math.abs(v)), 0);
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Milliseconds until it holds. Looks at every turn of the loop and not at every frame of the screen. */
+async function until(trouble: string, holds: () => boolean, limit = 10_000): Promise<number> {
+  const from = performance.now();
+  const { port1, port2 } = new MessageChannel();
+  try {
+    while (!holds()) {
+      if (performance.now() - from > limit) throw new Error(`${limit / 1000} 秒待っても、${trouble}`);
+      await new Promise((resolve) => {
+        port1.onmessage = resolve;
+        port2.postMessage(0);
+      });
+    }
+  } finally {
+    port1.close();
+  }
+  return performance.now() - from;
+}
+
+export function offer(app: App, root: HTMLElement): void {
+  const lines: string[] = [];
+  const list = h('pre', { style: 'user-select: text; margin: 0; white-space: pre-wrap' });
+  const copy = h('button', { hidden: true, onclick: () => void navigator.clipboard.writeText(list.textContent ?? '') }, '結果をコピー');
+  const start = h('button', {
+    class: 'play',
+    onclick: async () => {
+      start.disabled = true;
+      let failed = 0;
+      for (const [name, step] of steps(app, root)) {
+        try {
+          lines.push(`○ ${name}: ${await step()}`);
+        } catch (e) {
+          failed++;
+          lines.push(`× ${name}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        put(list, lines.join('\n'));
+      }
+      lines.push(failed ? `${failed} 個が通りませんでした` : '全て通りました', navigator.userAgent);
+      put(list, lines.join('\n'));
+      copy.hidden = false;
+    },
+  }, '確かめを始める');
+  document.body.append(h('dialog', { open: true, style: 'position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
+    h('p', {}, '段 1 の通しの確かめ。声のような音が 5 秒ほど鳴ります。'), start, copy, list));
+}
+
+function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
+  const find = (selector: string, words = '') => {
+    const found = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => (e.textContent ?? '').includes(words));
+    if (!found) throw new Error(`画面に ${selector}「${words}」がありません`);
+    return found;
+  };
+  const ms = (n: number) => `${n.toFixed(0)} ms`;
+  return [
+    ['コンパイラが Worker で動く', async () => {
+      await until('版の字が出ません', () => /^onsa \d/.test(find('.version').textContent ?? ''), 30_000);
+      return find('.version').textContent!;
+    }],
+    ['見本を開き、voice を選ぶ', async () => {
+      find('header button', '見本').click();
+      const time = await until('flow が並びません', () => root.querySelector('.window') !== null);
+      find('.sidebar button', 'voice').click();
+      await until('コードが出ません', () => root.querySelector('.cm-line .cm-keyword') !== null);
+      return `一覧まで ${ms(time)}`;
+    }],
+    ['鳴らす', async () => {
+      find('.play').click();
+      const time = await until('音が出ません', () => loudness() > 0.01);
+      const { sampleRate, baseLatency, outputLatency } = context!;
+      await pause(1000);
+      return `押してから音の計算まで ${ms(time)}。${sampleRate} Hz、ブラウザの遅れ ${ms(1000 * baseLatency)}、出口の遅れ ${ms(1000 * outputLatency)}`;
+    }],
+    ['つまみを回す', async () => {
+      find('[role=tab]', 'GUI').click();
+      await until('つまみが出ません', () => root.querySelector('.knob') !== null);
+      const gain = find('.knob[data-id=gain] .dial');
+      gain.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+      // The flow smooths the gain itself, so this is the way down and not only the delay.
+      const down = await until('音が下がりません', () => loudness() < 0.001);
+      gain.dispatchEvent(new MouseEvent('dblclick'));
+      const up = await until('音が戻りません', () => loudness() > 0.01);
+      return `音が変わり始めるまで ${ms(up)}（消えるまでは flow の中の平滑を含めて ${ms(down)}）`;
+    }],
+    ['面を行き来しても鳴り続ける', async () => {
+      let quiet = 0;
+      for (let i = 0; i < 10; i++) {
+        find('[role=tab]', i % 2 ? 'GUI' : 'コード').click();
+        await pause(50);
+        if (loudness() < 0.001) quiet++;
+      }
+      if (quiet) throw new Error(`${quiet} 回、音がありませんでした`);
+      return '10 回';
+    }],
+    ['書き間違いが見え、前の音が続く', async () => {
+      const editor = find('.window .cm-content');
+      find('[role=tab]', 'コード').click();
+      editor.focus();
+      getSelection()!.selectAllChildren(find('.window .cm-line'));
+      getSelection()!.collapseToStart();
+      await pause(50);
+      document.execCommand('insertText', false, 'x ');
+      const time = await until('誤りが出ません', () => /誤り \d/.test(find('.errors h2').textContent ?? ''));
+      if (loudness() < 0.001) throw new Error('音が止まりました');
+      if (!root.querySelector('.window .cm-error')) throw new Error('下線がありません');
+      return `打ってから ${ms(time)}（待ち時間を含む）`;
+    }],
+    ['直すと誤りが消える', async () => {
+      for (let i = 0; i < 2; i++) {
+        document.execCommand('delete');
+        await pause(50);
+      }
+      const time = await until('誤りが消えません', () => find('.errors h2').textContent === '誤りはありません');
+      return `打ってから ${ms(time)}（待ち時間を含む）`;
+    }],
+    ['止める', async () => {
+      find('.play').click();
+      return `無音まで ${ms(await until('音が止まりません', () => loudness() === 0))}`;
+    }],
+    ['フォルダに書き、ほかのエディタの変更を読む', async () => {
+      // The browser's own store has folders of the same kind as those of the disk, and asks nothing.
+      const store = await navigator.storage.getDirectory();
+      const name = 'onsa-kobo-check';
+      await store.removeEntry(name, { recursive: true }).catch(() => {});
+      const folder = new PageFolder(await store.getDirectoryHandle(name, { create: true }));
+      try {
+        await folder.write('onsa.toml', '[package]\n');
+        await folder.write('sub/a.onsa', '// 音\n');
+        await folder.write('target/x.onsa', '');
+        const project = await Project.open(folder);
+        if (project.paths.join() !== 'onsa.toml,sub/a.onsa') throw new Error(`読めた物: ${project.paths.join()}`);
+        project.edit('sub/a.onsa', '// 音 1\n');
+        await project.save();
+        if ((await folder.read('sub/a.onsa')).text !== '// 音 1\n') throw new Error('書いた物と読んだ物が違います');
+        await pause(20);
+        await folder.write('sub/a.onsa', '// ほか\n');
+        project.edit('sub/a.onsa', '// 画面\n');
+        if ((await project.save()).join() !== 'sub/a.onsa') throw new Error('両方の変更に気付きませんでした');
+      } finally {
+        await store.removeEntry(name, { recursive: true });
+      }
+      return 'ブラウザの中のフォルダで';
+    }],
+    ['保存していない変更が残っていない', async () => {
+      if (app.unsaved) throw new Error('残っています');
+      return 'はい';
+    }],
+  ];
+}

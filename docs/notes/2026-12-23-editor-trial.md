@@ -44,3 +44,7 @@
 - 比べる相手の大きさ: `state`、`view`、`commands` の 3 つで、配られている JavaScript が約 18,000 行。全部が要るわけではないが、見える所だけを描く仕組み、カーソルと選択、取り消し、コピーと貼り付け、変換はどれも要る。
 - 変換の受け口になる EditContext は Chrome と Edge の 121 から使え、Firefox と Safari には無い（<https://web-platform-dx.github.io/web-features-explorer/features/edit-context>）。文字、カーソル、選択を描くことと、変換の窓の位置を知らせることは、使う側の仕事になる（<https://developer.mozilla.org/en-US/docs/Web/API/EditContext_API/Guide>）。
 - 試した独自の表示は、CodeMirror の上で約 130 行に収まった。自前にすると、独自の所に入る前に、普通の編集を作る手間が先に来る。
+
+## 追記（2026-12-23）
+
+利用者が試作のページで日本語の変換を試し、問題は無かった（「試してみた限り問題ないようです。自動の確かめもすべてマルです。」）。頼んだのは Mac の Chrome で、つまみのすぐ隣と、変換の途中に別の所が書き換わる場合。
