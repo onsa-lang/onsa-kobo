@@ -3,19 +3,27 @@
 import { setImmediate } from 'node:timers/promises';
 import { GlobalWindow } from 'happy-dom';
 import type { Folder, Host } from '../src/host/host.ts';
-import type { App } from '../src/ui/app.ts';
-import type { MakeEditor } from '../src/ui/editor.ts';
+import type { App as TheApp } from '../src/ui/app.ts';
 import { example, request } from './compiler.ts';
 import { NodeAudio } from './node-audio.ts';
 
 const window = new GlobalWindow({ url: 'http://localhost/' });
-for (const name of ['document', 'getComputedStyle', 'localStorage', 'Node', 'Event', 'KeyboardEvent', 'PointerEvent', 'MouseEvent'] as const) {
-  Object.defineProperty(globalThis, name, { value: window[name as keyof typeof window], configurable: true, writable: true });
+Object.defineProperty(globalThis, 'window', { value: window });
+for (const name of [
+  'document', 'getComputedStyle', 'localStorage', 'Node', 'Event', 'KeyboardEvent', 'PointerEvent', 'MouseEvent',
+  'MutationObserver', 'requestAnimationFrame', 'cancelAnimationFrame',
+]) {
+  Object.defineProperty(globalThis, name, { value: window[name as never], configurable: true, writable: true });
 }
 Object.assign(window.Element.prototype, { setPointerCapture() {} });
 
+// After the globals above: CodeMirror looks for them as it loads.
+const { EditorView } = await import('@codemirror/view');
+const { codeEditor } = await import('../src/ui/code-editor.ts');
+const { App } = await import('../src/ui/app.ts');
+
 export interface Page {
-  app: App;
+  app: TheApp;
   root: HTMLElement;
   audio: NodeAudio;
   /** What the folder question answers. */
@@ -27,9 +35,21 @@ export interface Page {
   until(holds: () => boolean, what?: string): Promise<void>;
 }
 
-export async function openPage(makeEditor?: MakeEditor): Promise<Page> {
-  const { App } = await import('../src/ui/app.ts');
-  const make = makeEditor ?? (await import('../src/ui/plain-editor.ts')).plainEditor;
+/** The editor in this part of the page: its text, and typing in it. */
+export function editorIn(element: Element) {
+  const view = EditorView.findFromDOM(element.querySelector<HTMLElement>('.cm-editor')!)!;
+  return {
+    get text() { return view.state.sliceDoc(); },
+    get selected() { return view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to); },
+    replace(words: string, by: string) {
+      const from = view.state.sliceDoc().indexOf(words);
+      if (from < 0) throw new Error(`no "${words}"`);
+      view.dispatch({ changes: { from, to: from + words.length, insert: by }, userEvent: 'input.type' });
+    },
+  };
+}
+
+export async function openPage(): Promise<Page> {
   const audio = new NodeAudio();
   const picks: (Folder | undefined)[] = [];
   const host: Host = {
@@ -40,7 +60,7 @@ export async function openPage(makeEditor?: MakeEditor): Promise<Page> {
   const root = document.createElement('div');
   document.body.replaceChildren(root);
   localStorage.clear();
-  const app = new App(root, host, { request: async (q) => request(q) }, make, async () => ({ first: example('first') }));
+  const app = new App(root, host, { request: async (q) => request(q) }, codeEditor, async () => ({ first: example('first') }));
   const page: Page = {
     app, root, audio, picks,
     find(selector, words = '') {

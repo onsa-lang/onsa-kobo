@@ -17,13 +17,25 @@ test('every module of the page comes as JavaScript, and its imports are found', 
   const src = new URL('../src/', import.meta.url);
   const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((p) => p.endsWith('.ts'));
   assert.ok(files.length > 10);
+  const html = await (await fetch(`${base}/`)).text();
+  const { imports } = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(html)![1]!) as { imports: Record<string, string> };
+  for (const [name, entry] of Object.entries(imports)) {
+    const response = await fetch(base + entry);
+    assert.equal(response.status, 200, name);
+    for (const [, to] of (await response.text()).matchAll(/^import .* from ['"](.*?)['"]/gm)) assert.ok(imports[to!], `${name} imports ${to}`);
+  }
+  // The worklet and the Worker have no import map.
+  for (const file of ['audio/worklet.ts', 'audio/runner.ts', 'audio/signals.ts', 'compiler/worker.ts']) {
+    for (const [, to] of (await (await fetch(`${base}/src/${file}`)).text()).matchAll(/^import .* from '(.*)';/gm)) assert.match(to!, /^\./);
+  }
   for (const file of files) {
     const at = `${base}/src/${file}`;
     const response = await fetch(at);
     assert.match(response.headers.get('content-type')!, /^text\/javascript/, file);
     const body = await response.text();
-    for (const [, to] of body.matchAll(/^import .* from '(\..*)';/gm)) {
-      assert.equal((await fetch(new URL(to!, at))).status, 200, `${file} imports ${to}`);
+    for (const [, to] of body.matchAll(/^import .* from '(.*)';/gm)) {
+      const found = to!.startsWith('.') ? new URL(to!, at) : new URL(imports[to!] ?? 'none', base);
+      assert.equal((await fetch(found)).status, 200, `${file} imports ${to}`);
     }
   }
 });
@@ -34,7 +46,7 @@ test('the page, the examples and the compiler are served, and nothing else', asy
   assert.match(examples['first']!['onsa.toml']!, /\[package\]/);
   // As the Worker does. It refuses a type that is not `application/wasm` to the letter.
   assert.ok(await WebAssembly.compileStreaming(fetch(`${base}/compiler/onsa_web.wasm`)) instanceof WebAssembly.Module);
-  for (const path of ['/package.json', '/src/..%2fpackage.json', '/src/%2e%2e/%2e%2e/README.md', '/src/', '/none']) {
+  for (const path of ['/package.json', '/src/..%2fpackage.json', '/src/%2e%2e/%2e%2e/README.md', '/src/', '/none', '/packages/typescript/package.json', '/packages/@codemirror/state/package.json']) {
     assert.equal((await fetch(base + path)).status, 404, path);
   }
 });

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { extname, join, relative, sep } from 'node:path';
+import { extname, join, posix, relative, sep } from 'node:path';
 
 const app = join(import.meta.dirname, '..');
 const root = join(app, '..');
@@ -21,7 +21,31 @@ const PLACES: [string, string][] = [
   ['/src/', join(app, 'src')],
   ['/compiler/', join(root, 'compiler/out')],
 ];
-const FILES: Record<string, string> = { '/': join(app, 'index.html'), '/style.css': join(app, 'style.css') };
+const FILES: Record<string, string> = { '/style.css': join(app, 'style.css') };
+
+/**
+ * Where the browser finds the packages that the page uses, by their names in the sources: those under
+ * `dependencies` and what they need themselves. The tools under `devDependencies` are not among them.
+ */
+function packages(): Map<string, string> {
+  const found = new Map<string, string>();
+  const add = (names: object | undefined) => {
+    for (const name of Object.keys(names ?? {})) {
+      if (found.has(name)) continue;
+      const { exports, module, dependencies } = JSON.parse(readFileSync(join(app, 'node_modules', name, 'package.json'), 'utf8'));
+      const entry = exports?.['.'] ?? exports;
+      found.set(name, posix.join('/packages/', name, entry?.import ?? module));
+      add(dependencies);
+    }
+  };
+  add(JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).dependencies);
+  return found;
+}
+
+function page(): string {
+  const imports = JSON.stringify({ imports: Object.fromEntries(packages()) });
+  return readFileSync(join(app, 'index.html'), 'utf8').replace('<!-- imports -->', () => `<script type="importmap">${imports}</script>`);
+}
 
 /** `{ first: { 'onsa.toml': '…', 'voice.onsa': '…' } }` */
 function examples(): Record<string, Record<string, string>> {
@@ -46,6 +70,11 @@ function find(path: string): string | undefined {
 }
 
 function answer(path: string): { type: string; body: string | Buffer } | undefined {
+  if (path === '/') return { type: TYPES['.html']!, body: page() };
+  if (path.startsWith('/packages/')) {
+    return [...packages().values()].includes(path)
+      ? { type: JS, body: readFileSync(join(app, 'node_modules', path.slice('/packages/'.length))) } : undefined;
+  }
   if (path === '/examples.json') return { type: JSON_TYPE, body: JSON.stringify(examples()) };
   const file = find(path);
   if (!file) return undefined;

@@ -4,7 +4,7 @@ import { MemoryFolder } from '../src/project/memory.ts';
 import { example } from './compiler.ts';
 import { peak } from './node-audio.ts';
 import type { Page } from './page.ts';
-import { openPage } from './page.ts';
+import { editorIn, openPage } from './page.ts';
 
 let page: Page;
 const pages: Page[] = [];
@@ -14,12 +14,8 @@ beforeEach(async () => {
 });
 after(() => Promise.all(pages.map((p) => p.audio.close())));
 
-const editor = () => page.find('.window:not(.part) textarea') as HTMLTextAreaElement;
-function type(area: HTMLTextAreaElement, from: string, to: string) {
-  assert.ok(area.value.includes(from), `no "${from}"`);
-  area.value = area.value.replace(from, to);
-  area.dispatchEvent(new Event('input'));
-}
+const editor = () => editorIn(page.find('.window:not(.part)'));
+const part = () => editorIn(page.find('.part'));
 const latest = async (blocks = 16) => [...(await page.audio.render(blocks)).values()].at(-1)![0];
 async function openFirst() {
   await page.click('button', '見本を開く');
@@ -31,7 +27,7 @@ test('from the example to a sound, and a knob that changes it', async () => {
   await openFirst();
   assert.deepEqual([...page.root.querySelectorAll('.sidebar ul:first-of-type button')].map((b) => b.textContent), ['echo', 'keys', 'voice']);
   await page.click('.sidebar button', 'voice');
-  assert.match(editor().value, /pub flow voice/);
+  assert.match(editor().text, /pub flow voice/);
   await page.click('.play');
   await page.until(() => page.find('.play').classList.contains('on'));
   assert.equal(page.find('.play').textContent, '■ 止める');
@@ -117,7 +113,7 @@ test('an edit is heard after a save; an error is shown and the old sound goes on
   await page.click('.play');
   await page.until(() => page.find('.play').classList.contains('on'));
 
-  type(editor(), 'gain, 0.01', 'gain, "あ"');
+  editor().replace('gain, 0.01', 'gain, "あ"');
   assert.ok(page.find('.sidebar button', 'voice.onsa').querySelector('.unsaved'));
   await page.app.save();
   assert.match(folder.files.get('voice.onsa')!, /"あ"/);
@@ -126,10 +122,11 @@ test('an edit is heard after a save; an error is shown and the old sound goes on
   await latest(20);
   assert.ok(peak(await latest()) > 0.05);
   assert.equal(page.audio.sounds.length, 1);
+  assert.equal(page.find('.window .cm-error').textContent, '"あ"');
   await page.click('.errors li button');
-  assert.equal(editor().value.slice(editor().selectionStart, editor().selectionEnd), '"あ"');
+  assert.equal(editor().selected, '"あ"');
 
-  type(editor(), 'gain, "あ"', '0.0 * gain, 0.01');
+  editor().replace('gain, "あ"', '0.0 * gain, 0.01');
   await page.app.save();
   await page.until(() => page.audio.sounds.length === 2);
   assert.equal(page.find('.errors h2').textContent, '誤りはありません');
@@ -141,9 +138,8 @@ test('an edit of a part shows in the flow that uses it, and a part has only its 
   await openFirst();
   await page.click('.sidebar button', 'voice');
   await page.click('.sidebar button', 'parts.onsa');
-  const part = page.find('.part');
-  assert.equal(part.querySelector('[role=tab]'), null);
-  type(part.querySelector('textarea')!, 'flow saw(f0: F32', 'flow saw(f0: F64');
+  assert.equal(page.find('.part').querySelector('[role=tab]'), null);
+  part().replace('flow saw(f0: F32', 'flow saw(f0: F64');
   await page.app.save();
   const places = [...page.root.querySelectorAll('.errors .place')].map((p) => p.textContent!.split(':')[0]);
   assert.ok(places.includes('voice.onsa') && places.includes('parts.onsa'), places.join());
@@ -152,25 +148,23 @@ test('an edit of a part shows in the flow that uses it, and a part has only its 
 });
 
 test('one file in two places is one text', async () => {
-  const files = { ...example('first') };
   await openFirst();
   await page.click('.sidebar button', 'voice');
   await page.click('.sidebar button', 'keys.onsa');
-  type(page.find('.part textarea') as HTMLTextAreaElement, 'default: 1200.0', 'default: 1500.0');
+  part().replace('default: 1200.0', 'default: 1500.0');
   await page.click('.sidebar button', 'keys');
-  assert.match(editor().value, /default: 1500/);
-  type(editor(), 'default: 1500.0', 'default: 1600.0');
-  assert.match((page.find('.part textarea') as HTMLTextAreaElement).value, /default: 1600/);
-  assert.ok(files['keys.onsa']);
+  assert.match(editor().text, /default: 1500/);
+  editor().replace('default: 1500.0', 'default: 1600.0');
+  assert.match(part().text, /default: 1600/);
 });
 
 test('format changes only what is not in form', async () => {
   await openFirst();
   await page.click('.sidebar button', 'voice');
-  const before = editor().value;
-  type(editor(), 'let src = saw~(f0)', 'let   src=saw~( f0 )');
+  const before = editor().text;
+  editor().replace('let src = saw~(f0)', 'let   src=saw~( f0 )');
   await page.click('.window .bar button', '整形');
-  await page.until(() => editor().value === before);
+  await page.until(() => editor().text === before);
 });
 
 test('a file changed on both sides asks', async () => {
@@ -179,13 +173,13 @@ test('a file changed on both sides asks', async () => {
   await page.click('button', 'フォルダを開く');
   await page.until(() => page.root.querySelector('.window') !== null, 'a window');
   await page.click('.sidebar button', 'voice');
-  type(editor(), 'default: 110.0', 'default: 220.0');
+  editor().replace('default: 110.0', 'default: 220.0');
   folder.files.set('voice.onsa', example('first')['voice.onsa']!.replace('default: 110.0', 'default: 330.0'));
   await page.app.refresh();
   assert.match(page.find('.notice').textContent!, /ほかのエディタでも変わりました/);
-  assert.match(editor().value, /220/);
+  assert.match(editor().text, /220/);
   await page.click('.notice button', 'フォルダの内容にする');
-  assert.match(editor().value, /330/);
+  assert.match(editor().text, /330/);
   assert.equal(page.find('.notice').textContent, '');
 });
 
@@ -206,4 +200,13 @@ test('a panic says where and stops', async () => {
   assert.equal(page.find('.play').textContent, '▶ 鳴らす');
   await page.click('.state button');
   assert.equal(page.find('[role=tab]', 'コード').getAttribute('aria-selected'), 'true');
+});
+
+test('an error of onsa.toml is shown in its place', async () => {
+  await openFirst();
+  await page.click('.sidebar button', 'onsa.toml');
+  part().replace('edition = "2026"', 'edition = 26');
+  await page.app.save();
+  assert.match(page.find('.errors .place').textContent!, /^onsa\.toml:3:/);
+  assert.equal(page.find('.part .cm-error').textContent, '26');
 });

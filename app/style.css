@@ -62,10 +62,26 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .state > * { display: block; margin: 8px 12px 0; }
 .state button { background: none; border: 0; padding: 0; text-align: left; }
 .face { flex: 1; min-height: 0; display: flex; }
-.plain-editor {
-  flex: 1; border: 0; border-radius: 0; resize: none; padding: 12px; outline: none;
-  background: none; color: inherit; font: 13px/20px var(--mono); tab-size: 2;
+.code-editor { flex: 1; min-width: 0; }
+.code-editor .cm-editor { height: 100%; background: none; }
+.code-editor .cm-editor.cm-focused { outline: none; }
+.code-editor .cm-editor .cm-scroller { font: 13px/20px var(--mono); }
+.code-editor .cm-editor .cm-gutters { background: none; border: 0; color: var(--soft); opacity: .7; }
+.code-editor .cm-editor .cm-activeLine { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.code-editor .cm-editor .cm-cursor { border-left: 2px solid var(--accent); }
+.code-editor .cm-editor .cm-selectionLayer .cm-selectionBackground,
+.code-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
+.cm-comment { color: var(--soft); }
+.cm-string { color: light-dark(#4a6b1f, #b5cf85); }
+.cm-number { color: light-dark(#8a4b00, #e8b676); }
+.cm-keyword { color: light-dark(#8a2f6d, #dd9bc9); }
+.cm-type { color: light-dark(#1f5f86, #8cc4e6); }
+.cm-attribute { color: light-dark(#6b5a00, #d5c36a); }
+.cm-instance { color: var(--accent); font-weight: 600; }
+.cm-error { text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
+.cm-error-line { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 
 .gui-face { flex: 1; overflow: auto; padding: 20px; }
 .gui-face section { margin-bottom: 24px; }

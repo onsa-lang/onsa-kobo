@@ -1,6 +1,6 @@
 +++
 status = "DECIDED"
-decided = "2026-12-23"
+decided = 2026-12-23
 +++
 # KD-4 編集の部品
 
