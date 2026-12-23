@@ -103,6 +103,17 @@ export class Project {
     });
   }
 
+  get passing(): boolean {
+    return this.#folder.passing ?? false;
+  }
+
+  /** Files that are made from the sources and are none of the project (`skipsDirectory`). */
+  writeMade(directory: string, files: Readonly<Record<string, Uint8Array<ArrayBuffer>>>): Promise<void> {
+    return this.#onDisk(async () => {
+      for (const [name, bytes] of Object.entries(files)) await this.#folder.write(`${directory}/${name}`, bytes);
+    });
+  }
+
   /** Reads what others changed on the disk. Unsaved text is never replaced. */
   refresh(): Promise<void> {
     return this.#onDisk(async () => {

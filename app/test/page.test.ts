@@ -78,7 +78,7 @@ test('echo and keys can be tried on the screen alone', async () => {
   await openFirst();
   await page.click('[role=tab]', 'GUI');
   await page.until(() => page.root.querySelector('.knob') !== null, 'knobs');
-  const choice = page.find('select') as HTMLSelectElement;
+  const choice = page.find('.input select') as HTMLSelectElement;
   choice.value = 'noise';
   choice.dispatchEvent(new Event('change'));
   await page.click('.play');
@@ -225,7 +225,7 @@ test('a part without @export is played from the list', async () => {
     field.value = value!;
     field.dispatchEvent(new Event('input'));
   }
-  const choice = page.find('select') as HTMLSelectElement;
+  const choice = page.find('.input select') as HTMLSelectElement;
   choice.value = 'noise';
   choice.dispatchEvent(new Event('change'));
   await page.click('.play');

@@ -24,6 +24,8 @@ export interface Around {
   fill(): void;
   /** The diagram of the flow, on the surface. */
   diagram?(): void;
+  /** The choice of what the flow is written out as. */
+  export?: HTMLElement;
   close(): void;
   /** The sound began or ended, or the face changed. */
   changed(): void;
@@ -82,7 +84,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     code,
     flow: { name, model, gui },
     element: h('section', { class: 'window', 'aria-label': name.path },
-      h('div', { class: 'bar' }, h('h2', { title: name.path }, name.name), play, h('div', { role: 'tablist' }, tabs.code, tabs.gui), tidy, wiring, ...buttons(around)),
+      h('div', { class: 'bar' }, h('h2', { title: name.path }, name.name), play, h('div', { role: 'tablist' }, tabs.code, tabs.gui), tidy, wiring, around.export, ...buttons(around)),
       state, faces.code, faces.gui),
     close(on = false) {
       stop();

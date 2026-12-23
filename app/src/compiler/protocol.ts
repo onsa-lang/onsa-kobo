@@ -9,6 +9,7 @@ export type Query =
   | { cmd: 'fmt'; files: Tree; path: string }
   | { cmd: 'interface'; files: Tree }
   | { cmd: 'audition'; files: Tree; flow: string }
+  | { cmd: 'build'; files: Tree; target: string; html?: boolean }
   | { cmd: 'bug' };
 
 export interface Answer {
@@ -57,6 +58,8 @@ export interface FlowShape {
   file: string;
   name: string;
   export: boolean;
+  /** From its first attribute. */
+  span: At;
   name_span: At;
   /** With its braces. */
   body_span: At;

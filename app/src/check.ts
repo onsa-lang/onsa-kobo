@@ -1,9 +1,11 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-13). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
 import { LAYOUT } from './host/paths.ts';
 import { h, put } from './ui/dom.ts';
+import { formsOf } from './compiler/export.ts';
+import { MemoryFolder } from './project/memory.ts';
 import { Project } from './project/project.ts';
 
 let context: AudioContext | undefined;
@@ -75,6 +77,17 @@ export function offer(app: App, root: HTMLElement): void {
   }, '確かめを始める');
   document.body.append(h('dialog', { open: true, style: 'position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
     h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、最後にもう一度 3 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
+}
+
+/** A flow in which every box reads the one before it and one farther up. */
+export function manyBoxes(count: number): Record<string, string> {
+  const lines = Array.from({ length: count }, (_, i) =>
+    `  let b${i + 1} = part~(${i === 0 ? 'x' : `b${i}`}${i > 6 ? ` + 0.1 * b${i - (i * 7) % 6}` : ''}, ${100 + i}.0)`);
+  return {
+    'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n',
+    'parts.onsa': 'pub flow part(\n  x: F32 at sample,\n  @param(min: 20.0, max: 9000.0, default: 500.0)\n  f: F32 at param,\n) -> F32 at sample {\n  let y = prev~(^y) + (f / sample_rate()) * (x - prev~(^y))\n  y\n}\n',
+    'main.onsa': `use parts.part\n\npub flow many(x: F32 at sample) -> F32 at sample {\n${lines.join('\n')}\n  b${count}\n}\n`,
+  };
 }
 
 function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
@@ -310,6 +323,49 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       } finally {
         await store.removeEntry(name, { recursive: true });
       }
+    }],
+    ['flow を C と WASM に書き出す', async () => {
+      const store = await navigator.storage.getDirectory();
+      const name = 'onsa-kobo-check-export';
+      await store.removeEntry(name, { recursive: true }).catch(() => {});
+      const folder = new PageFolder(await store.getDirectoryHandle(name, { create: true }));
+      try {
+        await folder.write('onsa.toml', '[package]\nname = "p"\nedition = "2026"\n');
+        await folder.write('a.onsa', 'pub flow a(x: F32 at sample) -> F32 at sample {\n  x\n}\n');
+        await app.open(folder);
+        const from = performance.now();
+        for (const form of formsOf('')) await app.export('a.a', form);
+        const time = performance.now() - from;
+        const { text } = await folder.read('target/kobo/a-a-c/p_p.h');
+        if (!text.includes('p_a_process')) throw new Error('ヘッダに p_a_process がありません');
+        const page = await folder.read('target/kobo/a-a-wasm/p_p.html');
+        if ((await folder.list()).size !== 2) throw new Error('書き出した物が、プロジェクトのファイルに混ざりました');
+        return `二つで ${ms(time)}。HTML は ${(page.text.length / 1000).toFixed(0)} KB`;
+      } finally {
+        await store.removeEntry(name, { recursive: true });
+      }
+    }],
+    ['箱が 100 個ある図を描き、鳴らす', async () => {
+      await app.open(new MemoryFolder('p', manyBoxes(100)));
+      await until('flow が並びません', () => root.querySelector('.window') !== null);
+      const from = performance.now();
+      find('.window.front .bar button', '図').click();
+      if (root.querySelectorAll('.box').length < 100) throw new Error(`箱が ${root.querySelectorAll('.box').length} 個です`);
+      const made = performance.now() - from;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const shown = performance.now() - from;
+      const head = find('.box[data-id=b50] .head');
+      const start = performance.now();
+      for (let i = 0; i < 30; i++) drag(head, i % 2 ? 9 : -9, 0);
+      const moved = (performance.now() - start) / 60;
+      const play = find('.under-bar .play');
+      play.click();
+      const built = await until('音が出ません', () => play.classList.contains('on'), 30_000);
+      play.click();
+      find('[aria-label="図を閉じる"]').click();
+      if (shown > 3000) throw new Error(`描くのに ${ms(shown)} かかりました`);
+      return `作るのに ${ms(made)}、画面に出るまで ${ms(shown)}、箱を動かす一回 ${moved.toFixed(1)} ms、押してから鳴るまで ${ms(built)}`;
     }],
     ['flow のつながりを図にする', async () => {
       find('header button', '見本').click();

@@ -27,11 +27,13 @@ export type Stamp = string;
 
 export interface Folder {
   readonly name: string;
+  /** Nothing of it stays: what is written is gone with the page. */
+  readonly passing?: boolean;
   /** The files of the project (`isProjectFile`), as slash paths from the folder. */
   list(): Promise<Map<string, Stamp>>;
   read(path: string): Promise<{ text: string; stamp: Stamp }>;
   /** Makes the file when there is none. */
-  write(path: string, text: string): Promise<Stamp>;
+  write(path: string, content: string | Uint8Array<ArrayBuffer>): Promise<Stamp>;
   /** For good: no store of removed files is behind it. */
   remove(path: string): Promise<void>;
 }

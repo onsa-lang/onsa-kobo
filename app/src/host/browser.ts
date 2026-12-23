@@ -75,12 +75,12 @@ export class PageFolder implements Folder {
     return { text: await file.text(), stamp: stamp(file) };
   }
 
-  async write(path: string, text: string): Promise<Stamp> {
+  async write(path: string, content: string | Uint8Array<ArrayBuffer>): Promise<Stamp> {
     const handle = await this.#file(path, true);
     // Chrome writes beside the file and puts it in place at `close`, so a failure leaves the old text.
     const out = await handle.createWritable();
     try {
-      await out.write(text);
+      await out.write(content);
     } catch (e) {
       await out.abort();
       throw e;

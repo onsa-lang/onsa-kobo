@@ -5,6 +5,8 @@ import { Checker, DEFAULT_WAIT } from '../compiler/checker.ts';
 import { Completer } from '../compiler/complete.ts';
 import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
 import { toRange } from '../compiler/places.ts';
+import type { Form } from '../compiler/export.ts';
+import { exportQuery, formsOf } from '../compiler/export.ts';
 import { flowAt } from '../compiler/protocol.ts';
 import type { Folder, Host } from '../host/host.ts';
 import { LAYOUT, MANIFEST } from '../host/paths.ts';
@@ -150,7 +152,7 @@ export class App {
   async #openExample(): Promise<void> {
     await this.#attempt('見本を開けません', async () => {
       const [first] = Object.entries(await this.#shelf.examples());
-      if (first) await this.open(new MemoryFolder(`見本（${first[0]}）`, first[1]));
+      if (first) await this.open(new MemoryFolder(`見本（${first[0]}）`, first[1], true));
     });
   }
 
@@ -378,7 +380,7 @@ export class App {
         this.#keepPlaces();
       },
       changed: () => this.#drawSound(),
-      ...(target.flow !== undefined && { diagram: () => this.#toggleDiagram(target.flow) }),
+      ...(target.flow !== undefined && { diagram: () => this.#toggleDiagram(target.flow), export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
       const model = this.#model(flow.path);
@@ -482,7 +484,7 @@ export class App {
       void this.#step({ do: 'add', what: flowOf ?? what as Delay | 'expr' });
     } });
     const bar = h('div', { class: 'bar' }, h('strong', { title: flow }, `図: ${flowAt(flow).name}`), play, choice, actions,
-      h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.#drawDiagram({}); this.#keepPlaces(); } }, '並べ直す'), note,
+      h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.#drawDiagram({}); this.#keepPlaces(); } }, '並べ直す'), this.#exportChoice(() => flow), note,
       h('button', { class: 'plain close', 'aria-label': '図を閉じる', title: '図を閉じる', onclick: () => this.#toggleDiagram(flow) }, '×'));
     this.#diagram = { flow, view, note, actions, choice, seen: {}, deaf: model.listen(shown) };
     shown();
@@ -665,6 +667,43 @@ export class App {
         ...(read?.whole && !read.fields && shape.inputs.some((i) => i.name === read.name) && { input: read.name }),
       }];
     });
+  }
+
+  #exportChoice(flow: () => string): HTMLSelectElement {
+    const choice = h('select', { 'aria-label': '書き出す', title: 'この flow を、つながりの全体ごと一つにして、ファイルに書き出す', onchange: () => {
+      const form = forms[Number(choice.value)];
+      choice.value = '';
+      if (form) void this.#attempt('書き出せません', () => this.export(flow(), form));
+    } });
+    let forms: Form[] = [];
+    // The manifest may have got another target.
+    const fill = () => {
+      const now = formsOf(this.#project?.file(MANIFEST)?.text ?? '');
+      if (JSON.stringify(now) === JSON.stringify(forms)) return;
+      forms = now;
+      put(choice, h('option', { value: '' }, '書き出す'), ...forms.map((f, i) => h('option', { value: i }, f.label)));
+      choice.value = '';
+    };
+    choice.addEventListener('pointerdown', fill);
+    choice.addEventListener('focus', fill);
+    fill();
+    return choice;
+  }
+
+  /** The files of one flow, beside the project: `target/kobo/voice-c/`. The knobs start where their `default` is. */
+  async export(flow: string, form: Form): Promise<void> {
+    const project = this.#project!;
+    if (project.passing) throw new Error('見本はフォルダに保存されていません。手元のフォルダを開くと書き出せます');
+    await this.#checker.now();
+    const { files, shapes, diagnostics, failure } = this.#check;
+    const shape = shapes.find((s) => s.path === flow);
+    if (!shape || diagnostics.length > 0 || failure !== undefined) throw new Error('先に、コードの誤りを直してください');
+    this.#say(undefined, `${shape.name} を書き出しています`);
+    const answer = await this.#compiler.request(exportQuery(shape, files, form));
+    if (!answer.files) throw new Error(answer.diagnostics?.map((d) => d.message).join('。') ?? answer.error ?? `終了コード ${answer.exit}`);
+    const directory = `target/kobo/${flow.replaceAll('.', '-')}-${form.name}`;
+    await project.writeMade(directory, answer.files);
+    if (this.#project === project) this.#say(undefined, `${shape.name} を ${directory}/ に書き出しました: ${Object.keys(answer.files).join('、')}`);
   }
 
   #revealBox(flow: string, id: string): void {
@@ -882,7 +921,7 @@ export class App {
   }
 
   /** One line under the header: a trouble, or the files that wait for a choice. */
-  #say(trouble?: string): void {
+  #say(trouble?: string, news?: string): void {
     const project = this.#project;
     if (this.#mended && ![...this.#mended].every(([path, { after }]) => project?.file(path)?.text === after)) this.#mended = undefined;
     const mended = this.#mended;
@@ -890,6 +929,7 @@ export class App {
       mended && h('p', {}, `${mended.size} 個のファイルを直しました: ${[...mended.keys()].join('、')}`,
         h('button', { onclick: () => { for (const [path, { before }] of mended) project!.edit(path, before); this.#say(); } }, '全て元に戻す')),
       trouble && h('p', { class: 'bad' }, trouble),
+      news && h('p', {}, news, h('button', { onclick: () => this.#say() }, '閉じる')),
       this.#layout?.trouble !== undefined && h('p', { class: 'bad' }, `${LAYOUT} を読めないので、ウィンドウの場所は保存しません（${this.#layout.trouble}）。このファイルを直すか消すと、また保存します。`),
       ...(project?.conflicts ?? []).map((path) => {
         const gone = project!.file(path)!.theirs === null;

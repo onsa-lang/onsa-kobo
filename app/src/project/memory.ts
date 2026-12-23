@@ -3,12 +3,16 @@ import type { Folder, Stamp } from '../host/host.ts';
 
 export class MemoryFolder implements Folder {
   readonly name: string;
+  readonly passing: boolean;
   readonly files: Map<string, string>;
+  /** What is no text of the project. */
+  readonly made = new Map<string, Uint8Array>();
   writes = 0;
   beforeWrite: (() => void) | undefined;
 
-  constructor(name: string, files: Readonly<Record<string, string>>) {
+  constructor(name: string, files: Readonly<Record<string, string>>, passing = false) {
     this.name = name;
+    this.passing = passing;
     this.files = new Map(Object.entries(files));
   }
 
@@ -26,7 +30,11 @@ export class MemoryFolder implements Folder {
     if (!this.files.delete(path)) throw new Error(`${path} がありません`);
   }
 
-  async write(path: string, text: string): Promise<Stamp> {
+  async write(path: string, text: string | Uint8Array): Promise<Stamp> {
+    if (typeof text !== 'string') {
+      this.made.set(path, text);
+      return `=${text.length}`;
+    }
     this.beforeWrite?.();
     this.files.set(path, text);
     this.writes++;

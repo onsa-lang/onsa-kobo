@@ -52,9 +52,9 @@ test('three flows sound at once, each with its own knobs', async () => {
     await page.click('.sidebar button', name);
     assert.equal(page.find('.window.front h2').textContent, name);
     await page.click('[role=tab]', 'GUI');
-    await page.until(() => page.root.querySelector(`.window.front ${name === 'voice' ? '.knob' : 'select'}`) !== null, 'the GUI');
+    await page.until(() => page.root.querySelector(`.window.front ${name === 'voice' ? '.knob' : '.input select'}`) !== null, 'the GUI');
     if (name !== 'voice') {
-      const [choice, level] = [page.find('select') as HTMLSelectElement, page.find('.input input') as HTMLInputElement];
+      const [choice, level] = [page.find('.input select') as HTMLSelectElement, page.find('.input input') as HTMLInputElement];
       level.value = '200';
       choice.value = name === 'saw' ? 'constant' : 'noise';
       choice.dispatchEvent(new Event('change'));
@@ -262,4 +262,33 @@ test('the file of the layout: a line for each window, and what is not known goes
   assert.equal(project.unsaved(LAYOUT), false);
   assert.equal(told, 0);
   assert.deepEqual(project.tree(), {});
+});
+
+test('a flow is written out beside the project, from its window and from its diagram', async () => {
+  const choose = async (at: string, value: string) => {
+    const choice = page.find(`${at} select[aria-label="書き出す"]`) as HTMLSelectElement;
+    choice.value = value;
+    choice.dispatchEvent(new Event('change'));
+    assert.equal(choice.value, '');
+  };
+  const notice = () => page.find('.notice').textContent!;
+  await page.click('header button', '見本');
+  await page.until(() => page.root.querySelector('.window') !== null);
+  await choose('.window', '0');
+  await page.until(() => /フォルダを開く/.test(notice()));
+
+  const folder = new MemoryFolder('p', example('first'));
+  await page.app.open(folder);
+  await page.click('.sidebar button', 'voice');
+  await choose('.window.front', '0');
+  await page.until(() => /voice を target\/kobo\/voice-voice-c\/ に書き出しました/.test(notice()));
+  assert.deepEqual([...folder.made.keys()].sort(), ['first_first.c', 'first_first.h', 'onsa.h', 'onsa__runtime.h'].map((n) => `target/kobo/voice-voice-c/${n}`));
+  assert.equal(page.app.unsaved, false);
+  assert.deepEqual(Object.fromEntries(folder.files), example('first'), 'the project stays');
+
+  await page.click('.window.front button', '図');
+  await choose('.under-bar', '1');
+  await page.until(() => folder.made.has('target/kobo/voice-voice-wasm/first_first.html'));
+  await page.click('.notice button', '閉じる');
+  assert.equal(notice(), '');
 });

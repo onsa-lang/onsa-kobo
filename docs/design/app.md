@@ -1,6 +1,6 @@
 # app の作り
 
-段 1 と、段 2 の初め（KT-10〜KT-13）の作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
+段 1 と、段 2 の初め（KT-10〜KT-15）の作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
 
 ## 分け方
 
@@ -34,6 +34,7 @@ main ──> 全部と host/browser
 | `src/ui/surface.ts` | 広い面。どこに何があり、どれが手前か、動かす手。ウィンドウの中身を知らない |
 | `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（二つの面）と、ファイルの物 |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
+| `src/compiler/export.ts` | flow 一つを書き出すための要求。`onsa.toml` から、書き出せる形を並べる |
 | `src/project/fixes.ts` | 修正候補を当てる。検査した時の字と違えば、何もしない |
 
 ## 気を付けること
