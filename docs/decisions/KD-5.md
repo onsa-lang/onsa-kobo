@@ -4,7 +4,7 @@ before = "KT-3"
 +++
 # KD-5 最初に動かすブラウザと、プロジェクトを保存する場所
 
-- 問い: 段 1 でどのブラウザを相手にし、ファイルをどこに置くか。
+- 問い: ページ（KD-9）を段 1 でどのブラウザで動かし、ファイルをどこに置くか。
 - 事実（2026-12-23 に確かめた）: 手元のフォルダを直接開いて書き戻せるのは Chrome と Edge だけで、Safari と Firefox には無い（<https://caniuse.com/mdn-api_window_showdirectorypicker>）。MIDI の機器とつなぐ仕組みは、Safari に無い（<https://web-platform-dx.github.io/web-features-explorer/features/web-midi>）。
 - 案:
   1. Chrome で、手元のフォルダを直接開く。`onsa` のコマンド、git、ほかのエディタと同じファイルを使える。Safari と Firefox は、ブラウザの中に保存する形を公開の前に足す。

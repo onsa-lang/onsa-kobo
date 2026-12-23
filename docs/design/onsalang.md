@@ -37,4 +37,5 @@ Kobo の側が、決めたコミットの onsalang から `cargo web` で作る�
 
 ## onsalang に伝えること
 
+- VS Code の拡張（onsalang M7-04）に「この flow を鳴らす」を足す案がある（KD-10、未決）。決まれば、M7-04 と `onsa play`（M7-06）で扱ってもらう。
 - `audition` が返すのは `.wasm` だけで、AudioWorklet の包みは付かない。一方、鳴らしたまま差し替える入口は、`wasm-worklet` のビルドの包みに足す案になっている（onsalang M7-09 の U1）。`@export` の無い flow も途切れずに差し替えるには、包みを試聴でも使える形にする必要がある。段 1 は Kobo の側の小さい処理器で鳴らし、段 2 の前に M7-09 で決めてもらう。
