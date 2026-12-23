@@ -7,18 +7,27 @@ import type { CodePane } from './code-pane.ts';
 import type { GuiFace } from './gui-face.ts';
 import { guiFace } from './gui-face.ts';
 import type { WiringFace } from './wiring-face.ts';
-import { h, put, set } from './dom.ts';
+import { h, mark, put, set } from './dom.ts';
 
 export interface WindowView {
   target: Target;
   element: HTMLElement;
   code: CodePane;
   /** Only the window of a flow has it. */
-  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace };
+  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; relate(family: Family): void };
   close(): void;
 }
 
+/** Where a flow stands among the others (KD-22). */
+export interface Family {
+  hue: number | undefined;
+  parents: { path: string; name: string; hue: number | undefined }[];
+  /** What it is to the window in front. */
+  role?: 'parent' | 'child';
+}
+
 export interface Around {
+  openFlow(flow: string): void;
   format(path: string): void;
   open(file: string, line: number): void;
   /** Over the whole surface, or small again. */
@@ -60,6 +69,9 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const panel = (element: HTMLElement) => h('div', { class: 'face', role: 'tabpanel' }, element);
   const faces = { code: panel(code.element), diagram: panel(wiring.element), gui: panel(gui.element) };
   let left = model.face;
+  const parents = h('span', { class: 'parents' });
+  const own = h('span', { class: 'own' });
+  const role = h('span', { class: 'role' });
   const update = () => {
     put(play, model.wanted ? '■ 止める' : '▶ 鳴らす');
     play.classList.toggle('on', model.sounding);
@@ -80,13 +92,22 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   };
   const stop = model.listen(() => { update(); around.changed(); });
   update();
+  const element = h('section', { class: 'window', 'aria-label': name.path },
+    h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play,
+      h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.gui), tidy, around.export, ...buttons(around)),
+    state, faces.code, faces.diagram, faces.gui);
+  const relate = (family: Family) => {
+    put(parents, ...family.parents.flatMap((p, i) => [i > 0 && '、', h('button', { class: 'plain', title: `親の ${p.name} を開く`, onclick: () => around.openFlow(p.path) }, mark(p.hue), p.name)]), family.parents.length > 0 && ' ▸');
+    put(own, mark(family.hue));
+    put(role, family.role && { parent: '親', child: '子' }[family.role]);
+    set(element, { 'data-role': family.role });
+    element.style.setProperty('--hue', String(family.hue ?? 0));
+  };
   return {
     target: { flow: name.path },
     code,
-    flow: { name, model, gui, wiring },
-    element: h('section', { class: 'window', 'aria-label': name.path },
-      h('div', { class: 'bar' }, h('h2', { title: name.path }, name.name), play, h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.gui), tidy, around.export, ...buttons(around)),
-      state, faces.code, faces.diagram, faces.gui),
+    flow: { name, model, gui, wiring, relate },
+    element,
     close() {
       stop();
       gui.release();

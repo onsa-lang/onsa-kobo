@@ -19,6 +19,9 @@ export function svg(tag: string, props: Record<string, unknown> = {}, ...childre
   return element;
 }
 
+/** The mark of a flow, in its own colour: on its window, in the list, and on the boxes that call it (KD-22). */
+export const mark = (hue: number | undefined): HTMLElement | false => hue !== undefined && h('i', { class: 'mark', style: `--hue: ${hue}`, 'aria-hidden': 'true' });
+
 /** Replaces the children. */
 export function put(element: Element, ...children: Child[]): void {
   element.replaceChildren(...children.filter((c): c is Node | string => c !== undefined && c !== false));

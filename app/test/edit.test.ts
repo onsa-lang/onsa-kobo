@@ -4,7 +4,8 @@ import type { FlowShape, Tree } from '../src/compiler/protocol.ts';
 import { diagramOf } from '../src/wiring/diagram.ts';
 import type { Step } from '../src/wiring/edit.ts';
 import { Trouble, edit } from '../src/wiring/edit.ts';
-import { request } from './compiler.ts';
+import { emptyFlow } from '../src/wiring/family.ts';
+import { example, request } from './compiler.ts';
 
 const files = {
   'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n',
@@ -202,7 +203,6 @@ test('what the language does not take is said, and nothing changes', () => {
   refuses(tree(), connect('n', 2, 'osc2'), /つまみ/);
   refuses(tree(), connect('osc1', 0, 'filter1'), /もう/);
   refuses(tree(), { do: 'remove', box: 'pitch' }, /見出し/);
-  refuses(tree(), { do: 'add', what: shapeOf(tree(), 'parts.env') }, /イベント/);
   for (const [name, why] of [['Osc', /英小文字/], ['a__b', /英小文字/], ['osc2', /使われて/], ['filter', /使われて/]] as const) refuses(tree(), { do: 'rename', box: 'osc1', name }, why);
   for (const text of ['', '1.0, 2.0', '(1.0', '1.0 // x']) refuses(tree(), { do: 'write', to: at('osc2'), text }, /一つの値/);
   refuses(tree(change(BODY, ['split~(filter1)', 'split~(filter1'])), connect('osc2', 0, 'filter1'), /構文/);
@@ -220,6 +220,41 @@ test('a new box stands before the output, with its use and the defaults of its k
   assert.equal(after(bare, add(filter), connect('filter1', 0, '_out'), connect('x', 0, 'filter1'))['main.onsa'],
     '//! 一行\n\nuse parts.filter\n\npub flow patch(x: F32 at sample) -> F32 at sample {\n  let filter1 = filter~(x, 800.0)\n  x + filter1\n}\n');
   for (const what of ['prev', 'delay', 'vdelay', 'expr'] as const) after(tree(), add(what), add(what));
+});
+
+test('a part with an event input gets the events of the flow, which gets an input for them when it has none', () => {
+  const add = (t: Tree, path: string, file = 'main.onsa'): Tree => {
+    const { shapes } = check(t);
+    const next = { ...t, [file]: edit(shapes.find((s) => s.path === `${file.replace('.onsa', '')}.patch`)!, t, { do: 'add', what: shapes.find((s) => s.path === path)! }).text };
+    assert.deepEqual(check(next).codes, [], next[file]);
+    return next;
+  };
+  // The input `n` is there already.
+  assert.match(add(tree(), 'parts.env')['main.onsa']!, /use parts\.\{Note, Wide, env, filter, osc, split\}[^]*  let env1 = env~\(n\)\n/);
+  // A flow made from nothing: one keyboard for all its parts, and the words of the type as in the file of the part.
+  let empty: Tree = { ...example('first'), 'patch.onsa': emptyFlow('patch') };
+  for (const path of ['keys.keys', 'keys.keys', 'echo.echo']) empty = add(empty, path, 'patch.onsa');
+  assert.equal(empty['patch.onsa'], `use std.midi
+use keys.keys
+use echo.echo
+
+@export
+pub flow patch(m: midi.Message at event) -> F32 at sample {
+  let keys1 = keys~(m, 1200.0, 0.05, false)
+  let _ = keys1
+  let keys2 = keys~(m, 1200.0, 0.05, false)
+  let _ = keys2
+  let echo1 = echo~(0.0, 0.3, 0.5)
+  let _ = echo1
+  0.0
+}
+`);
+  // A type of the file of the part, in a head of several lines.
+  const hits = { ...files, 'main.onsa': `${HEAD.replace('  n: Note at event,\n', '')}  let osc1 = osc~(pitch)\n  osc1\n}\n` };
+  assert.match(add(hits, 'parts.env')['main.onsa']!, /  pitch: F32 at param,\n  n: Note at event,\n\) [^]*let env1 = env~\(n\)/);
+  // No other file can name this type.
+  const hidden = { ...hits, 'parts.onsa': files['parts.onsa']!.replace(/pub struct Note/, 'priv struct Note').replace('pub flow env', 'flow env') };
+  assert.throws(() => add(hidden, 'parts.env'), Trouble);
 });
 
 test('a box goes with its wires, and gets another name everywhere', () => {
@@ -257,7 +292,7 @@ test('any steps one after another leave whole code, and the other wires as they 
       const wire = all.length > 0 ? pick(all) : undefined;
       const steps: Step[] = [
         connect(from.id, random(from.outs.length), to.id, random(to.ins.length)), connect(from.id, random(from.outs.length), to.id, 0),
-        { do: 'add', what: pick([...shapes.filter((s) => ['filter', 'osc', 'split'].includes(s.name)), 'prev', 'expr'] as const) },
+        { do: 'add', what: pick([...shapes.filter((s) => ['env', 'filter', 'osc', 'split'].includes(s.name)), 'prev', 'expr'] as const) },
         ...(wire ? [cut(wire.from, wire.outlet, wire.to, wire.inlet)] : []),
         ...(boxes.length > 9 ? [{ do: 'remove', box: from.id } as const] : []),
         { do: 'rename', box: from.id, name: `name${random(9)}` },
@@ -278,7 +313,8 @@ test('any steps one after another leave whole code, and the other wires as they 
       const next = { ...t, 'main.onsa': text };
       const say = `${JSON.stringify(step)}\n${t['main.onsa']}\n${text}`;
       assert.deepEqual(check(next).codes, [], say);
-      if (step.do !== 'expose') assert.ok(text.startsWith(t['main.onsa']!.slice(0, t['main.onsa']!.indexOf('sample {'))), say);
+      const head = (code: string) => code.slice(code.indexOf('pub flow'), code.indexOf('sample {'));
+      if (step.do !== 'expose') assert.equal(head(text), head(t['main.onsa']!), say);
       const [was, is] = [wires(t), new Set(wires(next))];
       const name = (e: { box: string; port: number }, side: 'outs' | 'ins') => {
         const port = boxes.find((b) => b.id === e.box)![side][e.port]!;

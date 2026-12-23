@@ -135,6 +135,17 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .filled .window > .corner { display: none; }
 .filled .bar { cursor: default; }
 .window h2 { font-size: 14px; }
+/* Where a flow stands among the others (KD-22): its own colour, its parents before its name, and what it is to the window in front. */
+.mark { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: oklch(0.68 0.15 var(--hue)); }
+.sidebar .mark, .parents .mark { margin-right: 6px; }
+.box .head > .mark { align-self: center; }
+.own { display: flex; margin-right: -2px; }
+.parents { font-size: 12px; color: var(--soft); white-space: nowrap; }
+.parents:empty, .role:empty, .own:empty { display: none; }
+.parents button { padding: 0; }
+.role { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px; border: 1px solid oklch(0.68 0.15 var(--hue)); }
+.window[data-role] { border-color: oklch(0.68 0.15 var(--hue)); }
+.window.picked { box-shadow: 0 0 0 2px oklch(0.68 0.15 var(--hue)); }
 .window [role=tablist] { display: flex; margin-left: auto; }
 .window [role=tab] { border-radius: 0; }
 .window [role=tab]:first-child { border-radius: 6px 0 0 6px; border-right: 0; }

@@ -89,7 +89,48 @@ const ZERO: Record<string, string> = {
 };
 const numeric = (ty: string) => ty !== 'Bool' && ty in ZERO;
 const DELAYS: Record<Delay, string> = { prev: 'prev~(0.0 at sample)', delay: 'delay~(0.0 at sample, 100)', vdelay: 'vdelay~(0.0 at sample, 0.0, 100)' };
-const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+/** What the language takes as the name of a flow or of a value. */
+export const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+
+const byLetters = (a: string, b: string) => (a < b ? -1 : 1);
+/** The last name of a path, and what is before it. */
+const cut = (path: string): [string, string] => [path.slice(0, Math.max(0, path.lastIndexOf('.'))), path.slice(path.lastIndexOf('.') + 1)];
+const moduleOf = (flow: FlowShape): string => cut(flow.path)[0];
+
+/** The type of an input as it is written in the head of its flow. */
+function typeWords(flow: FlowShape, index: number, source: string): string | undefined {
+  const { span: [line, col, end_line, end_col] } = flow.inputs[index]!;
+  const { to } = toRange(source, { line, col, end_line, end_col });
+  return /^\s*:\s*([\w.]+|\(\))\s+at\s+\w/.exec(source.slice(to))?.[1];
+}
+
+interface FullType {
+  /** The same for the same type, whatever a file calls it. */
+  path: string;
+  module?: string;
+  name: string;
+  /** The module as the file names it: `midi` of `midi.Message`. */
+  by?: string;
+  /** It is not `pub`. */
+  hidden?: boolean;
+}
+
+/** Which type the words mean in the file of the flow. */
+function fullType(words: string, flow: FlowShape, files: Tree): FullType | undefined {
+  const [by, name] = cut(words);
+  const { items, uses } = namesOf(files[flow.file] ?? '');
+  if (by !== '') {
+    const used = uses.find((u) => u.names.includes(by));
+    if (!used || by.includes('.')) return undefined;
+    const module = used.module === '' ? by : `${used.module}.${by}`;
+    return { path: `${module}.${name}`, module, name, by };
+  }
+  const own = items.find((i) => i.name === name);
+  if (own) return { path: `${moduleOf(flow)}.${name}`, module: moduleOf(flow), name, hidden: own.visible === 'priv' };
+  const used = uses.find((u) => u.names.includes(name));
+  if (used) return { path: `${used.module}.${name}`, module: used.module, name };
+  return name === '()' || name in ZERO ? { path: name, name } : undefined;
+}
 
 class Draft {
   #shape: FlowShape;
@@ -101,6 +142,10 @@ class Draft {
   /** Changes of the text outside of lines that move, in any order. */
   #edits: { from: number; to: number; insert: string }[] = [];
   #before: Set<string>;
+  /** What this file has to name now, by module. */
+  #uses = new Map<string, string[]>();
+  /** The event inputs that were made, by their type. */
+  #made = new Map<string, string>();
   /** The `let _ = osc1` that were needed. */
   #keepers: Set<Line>;
 
@@ -270,9 +315,9 @@ class Draft {
       const start = text.lastIndexOf('\n', at - 1) + 1;
       const indent = `${/^\s*/.exec(text.slice(start))![0]}  `;
       if (comma) this.#edits.push({ from: last, to: last, insert: comma });
-      this.#edits.push({ from: start, to: start, insert: `${indent}${attribute}\n${indent}${words},\n` });
+      this.#edits.push({ from: start, to: start, insert: `${attribute && `${indent}${attribute}\n`}${indent}${words},\n` });
     } else {
-      this.#edits.push({ from: last, to: last, insert: `${comma}${last === open ? '' : ' '}${attribute} ${words}` });
+      this.#edits.push({ from: last, to: last, insert: `${comma}${last === open ? '' : ' '}${attribute && `${attribute} `}${words}` });
     }
   }
 
@@ -288,7 +333,8 @@ class Draft {
     } else {
       name = this.#fresh(what.name, 1);
       const args = what.inputs.map((input, i) => {
-        if (input.clock === 'event') throw new Trouble(`${what.name} の ${input.name} はイベントの入力で、空のままでは書けません。コードで足してください`);
+        // There is no empty event: it comes from the outside, as it does for the flow that is called (KD-22).
+        if (input.clock === 'event') return this.#eventInput(what, i);
         const value = this.#default(what, i) ?? ZERO[input.ty ?? ''];
         if (value === undefined) throw new Trouble(`${what.name} の ${input.name}（${input.ty ?? '型が不明'}）は、空のままでは書けません。コードで足してください`);
         return value;
@@ -608,38 +654,76 @@ class Draft {
     }
   }
 
-  /** The way a call of the flow is written in this file, which gets its `use` when it has none. */
+  /** The input of this flow with the same events as input `index` of `flow`. It is made when there is none. */
+  #eventInput(flow: FlowShape, index: number): string {
+    const input = flow.inputs[index]!;
+    const trouble = new Trouble(`${flow.name} の ${input.name} はイベントの入力で、同じ型の入力をこの flow に作れません。コードで足してください`);
+    const words = typeWords(flow, index, this.#files[flow.file] ?? '');
+    const wanted = words === undefined ? undefined : fullType(words, flow, this.#files);
+    if (words === undefined || !wanted) throw trouble;
+    const own = this.#shape.inputs.find((mine, i) => {
+      const its = mine.clock === 'event' ? typeWords(this.#shape, i, this.#source) : undefined;
+      return its !== undefined && fullType(its, this.#shape, this.#files)?.path === wanted.path;
+    });
+    if (own) return own.name;
+    const made = this.#made.get(wanted.path);
+    if (made !== undefined) return made;
+    if (wanted.hidden) throw trouble;
+    const { module, name, by } = wanted;
+    const ty = module === undefined ? words : by === undefined ? this.#named(module, name) : `${this.#named(...cut(module))}.${name}`;
+    const fresh = this.#fresh(input.name);
+    this.#made.set(wanted.path, fresh);
+    this.#input('', `${fresh}: ${ty} at event`);
+    return fresh;
+  }
+
+  /** The way a call of the flow is written in this file. */
   #import(flow: FlowShape): string {
-    if (flow.file === this.#shape.file) return flow.name;
-    const module = flow.path.slice(0, flow.path.lastIndexOf('.'));
+    return this.#named(moduleOf(flow), flow.name);
+  }
+
+  /** The way an item of a module is written in this file, which gets its `use` when it has none. */
+  #named(module: string, name: string): string {
+    if (module === moduleOf(this.#shape)) return name;
     const { items, uses } = namesOf(this.#source);
-    if (uses.some((u) => u.module === module && u.names.includes(flow.name))) return flow.name;
-    const path = module.split('.').at(-1)!;
-    if (uses.some((u) => (u.module === '' ? u.names[0] : `${u.module}.${u.names[0]}`) === module)) return `${path}.${flow.name}`;
-    if (items.some((i) => i.name === flow.name) || uses.some((u) => u.names.includes(flow.name)) || this.#lines.some((l) => l.names.includes(flow.name)) || this.#shape.inputs.some((i) => i.name === flow.name)) {
-      throw new Trouble(`このファイルには、ほかの ${flow.name} があります。コードで足してください`);
+    const news = this.#uses.get(module) ?? [];
+    if (news.includes(name) || uses.some((u) => u.module === module && u.names.includes(name))) return name;
+    const last = module.split('.').at(-1)!;
+    if (uses.some((u) => u.names.some((n) => (u.module === '' ? n : `${u.module}.${n}`) === module))) return `${last}.${name}`;
+    if (items.some((i) => i.name === name) || uses.some((u) => u.names.includes(name)) || [...this.#uses.values()].flat().includes(name) || this.#lines.some((l) => l.names.includes(name)) || this.#shape.inputs.some((i) => i.name === name)) {
+      throw new Trouble(`このファイルには、ほかの ${name} があります。コードで足してください`);
     }
-    // Into the braces that are there, in the order of the alphabet when they are in it.
-    const same = uses.find((u) => u.module === module && this.#source.slice(u.from, u.to).includes('{') && !/\n|\/\//.test(this.#source.slice(u.from, u.to)));
-    if (same) {
-      const [open, close] = [this.#source.indexOf('{', same.from) + 1, this.#source.indexOf('}', same.from)];
-      const all = [...same.names, flow.name];
-      const sorted = [...all].sort((a, b) => (a < b ? -1 : 1));
-      const inOrder = [...same.names].sort((a, b) => (a < b ? -1 : 1)).join() === same.names.join();
-      this.#edits.push({ from: open, to: close, insert: (inOrder ? sorted : all).join(', ') });
-      return flow.name;
+    this.#uses.set(module, [...news, name]);
+    return name;
+  }
+
+  #writeUses(): void {
+    const { uses } = namesOf(this.#source);
+    const lines: string[] = [];
+    for (const [module, names] of this.#uses) {
+      // Into the braces that are there, in the order of the alphabet when they are in it.
+      const same = uses.find((u) => u.module === module && this.#source.slice(u.from, u.to).includes('{') && !/\n|\/\//.test(this.#source.slice(u.from, u.to)));
+      if (same) {
+        const [open, close] = [this.#source.indexOf('{', same.from) + 1, this.#source.indexOf('}', same.from)];
+        const all = [...same.names, ...names];
+        const inOrder = [...same.names].sort(byLetters).join() === same.names.join();
+        this.#edits.push({ from: open, to: close, insert: (inOrder ? all.sort(byLetters) : all).join(', ') });
+      } else {
+        if (module === '') lines.push(...names.map((n) => `use ${n}`));
+        else lines.push(`use ${module}.${names.length === 1 ? names[0] : `{${names.sort(byLetters).join(', ')}}`}`);
+      }
     }
+    if (lines.length === 0) return;
     const last = uses.at(-1);
     if (last) {
       const end = this.#source.indexOf('\n', last.to);
       const at = end < 0 ? this.#source.length : end;
-      this.#edits.push({ from: at, to: at, insert: `\nuse ${module}.${flow.name}` });
+      this.#edits.push({ from: at, to: at, insert: lines.map((l) => `\n${l}`).join('') });
     } else {
       // After the comment on the file.
       const at = /^(?:\/\/!.*\n|\s*\n)*/.exec(this.#source)![0].length;
-      this.#edits.push({ from: at, to: at, insert: `use ${module}.${flow.name}\n\n` });
+      this.#edits.push({ from: at, to: at, insert: `${lines.join('\n')}\n\n` });
     }
-    return flow.name;
   }
 
   /** The `default` of a knob, when it is written as a number. */
@@ -668,6 +752,7 @@ class Draft {
 
   text(): string {
     this.#feedback();
+    this.#writeUses();
     const { lets, output } = this.#shape;
     const first = lets[0]?.span ?? output?.span;
     if (!first) throw new Trouble('出力の式を書いてから、もう一度してください');

@@ -1,4 +1,4 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20, KT-21). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -76,7 +76,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   document.body.append(h('dialog', { open: true, style: 'position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、最後にもう一度 3 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほどと、最後に鍵盤の音が一つ鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
 }
 
 /** A flow in which every box reads the one before it and one farther up. */
@@ -488,6 +488,50 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     ['保存していない変更が残っていない', async () => {
       if (app.unsaved) throw new Error('残っています');
       return 'はい';
+    }],
+    ['親の flow を作り、子を入れて、図だけでつないで鳴らす', async () => {
+      const folder = new MemoryFolder('p', Object.fromEntries(['onsa.toml', 'parts.onsa', 'keys.onsa', 'echo.onsa'].map((path) => [path, app.source(path)!])));
+      await app.open(folder);
+      const ask = globalThis.prompt;
+      const from = performance.now();
+      try {
+        globalThis.prompt = () => 'patch';
+        find('.sidebar [aria-label="新しい flow"]').click();
+      } finally {
+        globalThis.prompt = ask;
+      }
+      const parent = '.window[aria-label="patch.patch"]';
+      const wired = (a: string, b: string) => root.querySelector(`${parent} .wire[data-from=${a}][data-to=${b}]`) !== null;
+      await until('新しい flow の図が出ません', () => root.querySelector(`${parent} .box.output`) !== null);
+      for (const [flow, id] of [['keys.keys', 'keys1'], ['echo.echo', 'echo1']] as const) {
+        const choice = find(`${parent} .tools select`) as HTMLSelectElement;
+        choice.value = `${flow}~`;
+        choice.dispatchEvent(new Event('change'));
+        await until(`${flow} の箱が入りません`, () => root.querySelector(`${parent} .box[data-id=${id}]`) !== null);
+      }
+      if (!wired('m', 'keys1')) throw new Error('鍵盤の線が、親から子に付いていません');
+      for (const [a, b] of [['keys1', 'echo1'], ['echo1', '_out']] as const) {
+        const [out, into] = [find(`${parent} .box[data-id=${a}] .dot.out`), find(`${parent} .box[data-id=${b}] .dot.in`)];
+        const [p, q] = [out.getBoundingClientRect(), into.getBoundingClientRect()];
+        drag(out, q.left - p.left, q.top - p.top);
+        await until(`${a} から ${b} への線が入りません`, () => wired(a, b));
+      }
+      const made = performance.now() - from;
+      find('.window.front .play').click();
+      await until('音が出ません', () => find('.window.front .play').classList.contains('on'));
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      const press = (type: string) => find('.window.front .gui-face').dispatchEvent(new KeyboardEvent(type, { key: 'a', code: 'KeyA', bubbles: true, cancelable: true }));
+      // A key that is held when the sound is changed for a newer one is not heard in that one.
+      await pause(300);
+      press('keydown');
+      const heard = await until('鍵盤を押しても、親が鳴りません', () => loudness() > 0.01);
+      press('keyup');
+      find('.window.front .play').click();
+      find('.sidebar button', 'keys').click();
+      const child = find('.window[aria-label="keys.keys"]');
+      if (!child.querySelector('.parents')?.textContent?.includes('patch')) throw new Error('子のウィンドウに、親の名前がありません');
+      await app.save();
+      return `作り終わるまで ${ms(made)}、鍵盤を押してから ${ms(heard)}`;
     }],
   ];
 }

@@ -18,6 +18,7 @@ import type { Inside } from './diagram-view.ts';
 import { DiagramView } from './diagram-view.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { GAP, spotIn } from './free-place.ts';
+import { isIn } from '../wiring/family.ts';
 import { h, put, set } from './dom.ts';
 
 /** What the face needs of the page. */
@@ -37,6 +38,11 @@ export interface Site {
   /** Another place of a box. */
   keep(): void;
   openFlow(flow: string): void;
+  /** By flow: those that it calls. */
+  readonly children: Map<string, string[]>;
+  hue(flow: string): number | undefined;
+  /** Another box is chosen, or none. */
+  picked(): void;
   knobs: KnobHands;
 }
 
@@ -97,6 +103,7 @@ export class WiringFace {
     this.#code = code;
     this.#site = site;
     this.view = new DiagramView({
+      hue: (box) => (box.flow === undefined ? undefined : site.hue(box.flow)),
       opens: (box) => site.check.shapes.some((s) => s.path === box.flow),
       inside: (box, face, show) => this.#inside(box, face, show),
       step: (step) => void this.#step(step),
@@ -123,6 +130,12 @@ export class WiringFace {
   /** The places of the boxes, once there are some. */
   get places(): Places | undefined {
     return this.#begun && this.#kept === undefined ? this.view.places : undefined;
+  }
+
+  /** The flow that the chosen box calls. */
+  get picked(): string | undefined {
+    const { chosen } = this.view;
+    return chosen && 'box' in chosen ? this.view.diagram.boxes.find((b) => b.id === chosen.box)?.flow : undefined;
   }
 
   get panes(): CodePane[] {
@@ -321,6 +334,7 @@ export class WiringFace {
 
   #drawActions(): void {
     const { chosen } = this.view;
+    this.#site.picked();
     const button = (label: string, title: string, onclick: () => void) => h('button', { title, onclick }, label);
     if (!chosen) return put(this.#actions);
     if ('wire' in chosen) return put(this.#actions, button('線を外す', 'Delete', () => this.#removeChosen()));
@@ -355,12 +369,18 @@ export class WiringFace {
     const { shapes, files } = this.#site.check;
     const { file } = flowAt(this.#flow);
     const open = ({ file: of, name }: FlowShape) => of === file || new RegExp(`^pub flow ${name}\\b`, 'm').test(files[of] ?? '');
-    const flows = shapes.filter((s) => s.path !== this.#flow && open(s));
-    const words = [['', '＋ 箱'], ...flows.map((s) => [`${s.path}~`, `${s.name}~`]), ['expr', '式'], ['prev', 'prev~（1 サンプル前）'], ['delay', 'delay~（決まった長さ）'], ['vdelay', 'vdelay~（変わる長さ）']];
-    const now = words.map((w) => w.join()).join();
+    // A flow cannot be in itself, so its parents cannot be in it either.
+    const flows = shapes.filter((s) => open(s) && !isIn(this.#flow, s.path, this.#site.children));
+    const some = (exported: boolean) => flows.filter((s) => s.export === exported).map((s) => [`${s.path}~`, `${s.name}~`]);
+    const groups: [string, string[][]][] = [
+      ['flow', some(true)], ['部品', some(false)],
+      ['そのほか', [['expr', '式'], ['prev', 'prev~（1 サンプル前）'], ['delay', 'delay~（決まった長さ）'], ['vdelay', 'vdelay~（変わる長さ）']]],
+    ];
+    const now = JSON.stringify(groups);
     if (this.#choice.dataset.words === now) return;
     this.#choice.dataset.words = now;
-    put(this.#choice, ...words.map(([value, label]) => h('option', { value }, label)));
+    const option = ([value, label]: string[]) => h('option', { value }, label);
+    put(this.#choice, option(['', '＋ 箱']), ...groups.map(([label, words]) => words.length > 0 && h('optgroup', { label }, ...words.map(option))));
     this.#choice.value = '';
   }
 }

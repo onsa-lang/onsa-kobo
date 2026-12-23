@@ -121,12 +121,12 @@ export class Project {
     });
   }
 
-  /** Makes an empty file, on the disk at once. */
-  create(path: string): Promise<void> {
+  /** Makes a file, on the disk at once. */
+  create(path: string, text = ''): Promise<void> {
     return this.#onDisk(async () => {
       await this.#read();
       this.#free(path);
-      this.#files.set(path, { text: '', saved: '', stamp: await this.#folder.write(path, '') });
+      this.#files.set(path, { text, saved: text, stamp: await this.#folder.write(path, text) });
       this.#tell({ type: 'files' });
     });
   }

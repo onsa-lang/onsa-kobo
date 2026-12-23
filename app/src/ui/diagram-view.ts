@@ -4,7 +4,7 @@ import type { Box, BoxPlace, Diagram, Face, Places, Wire } from '../wiring/diagr
 import { BOX, inletAt, inletNear, outletAt, outletNear, sizeOf } from '../wiring/diagram.ts';
 import type { End, Step } from '../wiring/edit.ts';
 import { Router, pathOf } from '../wiring/route.ts';
-import { h, put, set, svg } from './dom.ts';
+import { h, mark, put, set, svg } from './dom.ts';
 import { drag } from './drag.ts';
 
 /** What stands in an open box. */
@@ -19,6 +19,8 @@ export interface Around {
   /** The code of the flow that the box calls. `undefined`: there is none to show, as `opens` says. */
   inside(box: Box, face: () => Face | undefined, show: (face: Face) => void): Inside | undefined;
   opens(box: Box): boolean;
+  /** The colour of the flow that the box calls. */
+  hue(box: Box): number | undefined;
   /** A change that is wanted in the code. */
   step(step: Step): void;
   /** Another box or wire is chosen, or none. */
@@ -209,6 +211,7 @@ export class DiagramView {
       set(body, { hidden: !open });
       set(corner, { hidden: !open });
       put(head,
+        mark(this.#around.hue(box)),
         h('strong', { title: box.title }, box.title), box.calls !== undefined && h('span', { class: 'calls', title: box.flow }, `${box.calls}~`),
         (open || this.#around.opens(box)) && h('button', {
           class: 'plain', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? '箱を閉じる' : '箱を開く', title: open ? '箱を閉じる' : '箱を開く',

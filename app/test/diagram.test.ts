@@ -520,3 +520,63 @@ test('the hand moves a box as far as it goes itself, however large the diagram i
   drag(box('osc1').querySelector('.head')!, 10, 20);
   assert.deepEqual(placeOf('osc1'), [x + 20, y + 40]);
 });
+
+test('a new flow becomes the parent of others, by the hand alone, and the windows say who is in whom', async (t) => {
+  const folder = await open(example('first'));
+  Object.assign(globalThis, { prompt: () => 'patch' });
+  t.after(() => Object.assign(globalThis, { prompt: undefined }));
+  await page.click('.sidebar [aria-label="新しい flow"]');
+  await settled(() => ids().includes('_out'), 'the diagram of the new flow');
+  const front = () => page.find('.window.front');
+  assert.equal(front().getAttribute('aria-label'), 'patch.patch');
+  const code = () => page.app.source('patch.onsa')!;
+  const add = async (what: string, id: string) => {
+    const choice = page.find('.tools select') as HTMLSelectElement;
+    choice.value = what;
+    choice.dispatchEvent(new Event('change'));
+    await settled(() => ids().includes(id), id);
+  };
+  await add('keys.keys~', 'keys1');
+  await add('echo.echo~', 'echo1');
+  // The keyboard comes from the parent.
+  assert.match(code(), /pub flow patch\(m: midi\.Message at event\)/);
+  assert.ok(page.root.querySelector('.window.front .wire[data-from=m][data-to=keys1]'));
+  wire(dot('keys1', 'out'), dot('echo1', 'in'));
+  await settled(() => /echo~\(keys1,/.test(code()), 'child to child');
+  wire(dot('echo1', 'out'), dot('_out', 'in'));
+  await settled(() => /\n  echo1\n}/.test(code()), 'to the output');
+  await page.click('.window.front .play');
+  await settled(() => page.find('.window.front .play').classList.contains('on'), 'a sound');
+  // A key on the parent sounds in the child.
+  await page.click('.window.front button', 'GUI');
+  keyIn(page.find('.window.front .gui-face'), 'a', { code: 'KeyA' });
+  await page.audio.render(4);
+  const [left] = [...(await page.audio.render(400)).values()].at(-1)!;
+  assert.ok(Math.max(...left) > 0.01, 'the key is heard');
+  await page.click('.window.front button', '図');
+
+  const windowOf = (path: string) => page.root.querySelector<HTMLElement>(`.window[aria-label="${path}"]`)!;
+  assert.equal(windowOf('patch.patch').querySelector('.parents')!.textContent, '');
+  box('keys1').querySelector<HTMLElement>('.head')!.click();
+  await page.click('.actions button', '別に開く');
+  assert.equal(windowOf('keys.keys').querySelector('.parents')!.textContent, 'patch ▸');
+  assert.equal(windowOf('patch.patch').dataset.role, 'parent');
+  await page.click('.window.front .parents button', 'patch');
+  assert.equal(front().getAttribute('aria-label'), 'patch.patch');
+  assert.equal(windowOf('keys.keys').querySelector('.role')!.textContent, '子');
+  // The box and the window have one colour.
+  const hue = (e: Element) => /--hue: ?(\d+)/.exec(e.querySelector('.mark')!.getAttribute('style')!)![1];
+  assert.equal(hue(box('keys1')), hue(windowOf('keys.keys').querySelector('.own')!));
+  assert.notEqual(hue(box('keys1')), hue(box('echo1')));
+  box('echo1').querySelector<HTMLElement>('.head')!.click();
+  assert.equal(windowOf('keys.keys').classList.contains('picked'), false);
+  box('keys1').querySelector<HTMLElement>('.head')!.click();
+  assert.equal(windowOf('keys.keys').classList.contains('picked'), true);
+  // A child cannot have its parent in it.
+  const choices = (path: string) => [...windowOf(path).querySelectorAll('.tools option')].map((o) => (o as HTMLOptionElement).value);
+  assert.ok(choices('patch.patch').includes('voice.voice~'));
+  [...windowOf('keys.keys').querySelectorAll('button')].find((b) => b.textContent === '図')!.click();
+  assert.ok(choices('keys.keys').includes('echo.echo~'));
+  assert.equal(choices('keys.keys').includes('patch.patch~'), false);
+  assert.equal(folder.files.get('patch.onsa')!.includes('keys1'), false, 'not saved yet');
+});

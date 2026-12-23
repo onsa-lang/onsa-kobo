@@ -21,13 +21,15 @@ import type { Knob } from '../audio/table.ts';
 import type { Source } from '../window/flow-window.ts';
 import { FlowWindow } from '../window/flow-window.ts';
 import type { Places } from '../wiring/diagram.ts';
+import { NAME } from '../wiring/edit.ts';
+import { childrenIn, emptyFlow } from '../wiring/family.ts';
 import { withDefault, withKnobs } from '../wiring/knobs.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
 import type { Site } from './wiring-face.ts';
 import { WiringFace } from './wiring-face.ts';
 import type { MakeEditor } from './editor.ts';
-import { h, put, set } from './dom.ts';
+import { h, mark, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
 import type { WindowView } from './window-view.ts';
 import { codeShown, fileView, flowView } from './window-view.ts';
@@ -64,6 +66,9 @@ export class App {
   #knobs: KnobFile | undefined;
   /** Where the closed windows were, for as long as the project is open. */
   #left = new Map<string, Placed>();
+  /** By flow: those that it calls. */
+  #children = new Map<string, string[]>();
+  #hues = new Map<string, number>();
   #changed = 0;
   #swap: ReturnType<typeof setTimeout> | undefined;
   /** Counts the texts and their checks: what was begun for an older one is not gone on with. */
@@ -145,6 +150,7 @@ export class App {
     for (const key of [...this.#views.keys()]) this.#close(key);
     this.#models.clear();
     this.#left.clear();
+    this.#hues.clear();
     this.#setFree(false);
     this.#project = project;
     this.#layout = new LayoutFile(project, () => { if (this.#project === project) this.#arrange(); });
@@ -217,6 +223,20 @@ export class App {
     if (path) await this.#attempt('ファイルを作れません', async () => {
       await this.#project!.create(path);
       this.openFile(path);
+    });
+  }
+
+  /** A flow with nothing in it, in a file of its own, as a diagram: it becomes the parent of what is put into it (KD-22). */
+  async #newFlow(): Promise<void> {
+    const name = prompt('新しい flow の名前', 'patch')?.trim();
+    if (!name) return;
+    if (!NAME.test(name)) return this.#say('flow の名前は、英小文字で始め、英小文字と数字と _ で書いてください');
+    await this.#attempt('flow を作れません', async () => {
+      const path = `${name}.onsa`;
+      await this.#project!.create(path, emptyFlow(name));
+      await this.#checker.now();
+      this.#show({ flow: `${name}.${name}` })?.flow?.model.setFace('diagram');
+      this.#keepPlaces();
     });
   }
 
@@ -365,6 +385,7 @@ export class App {
     const key = keyOf(target);
     const around = {
       format: (path: string) => void this.#format(path),
+      openFlow: (path: string) => void this.#show({ flow: path }),
       open: (file: string, line: number) => this.reveal({ file, line, col: 1, end_line: line, end_col: 1 }),
       fill: () => this.#surface.fill(key, !this.#surface.filled(key)),
       close: () => {
@@ -373,7 +394,7 @@ export class App {
         this.#keepPlaces();
       },
       knobs: this.#knobHands,
-      changed: () => this.#drawSound(),
+      changed: () => { this.#drawSound(); this.#drawFamily(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
@@ -447,8 +468,27 @@ export class App {
       boxes: () => this.#layout?.boxes(path) ?? {},
       keep: () => this.#keepPlaces(),
       openFlow: (flow) => void this.#show({ flow }),
+      get children() { return app.#children; },
+      hue: (flow) => this.#hues.get(flow),
+      picked: () => this.#drawFamily(),
       knobs: this.#knobHands,
     };
+  }
+
+  /** On each window of a flow: its parents, and what it is to the window in front. */
+  #drawFamily(): void {
+    const names = new Map(this.#check.flows.map((f) => [f.path, f.name]));
+    const { target, flow: before } = this.#views.get(this.#front ?? '') ?? {};
+    const front = target?.flow;
+    const picked = before && before.model.face === 'diagram' ? before.wiring.picked : undefined;
+    const has = (parent: string | undefined, child: string) => parent !== undefined && this.#children.get(parent)?.includes(child) === true;
+    for (const { target: { flow: path }, flow, element } of this.#views.values()) {
+      if (path === undefined || !flow) continue;
+      const parents = [...this.#children].filter(([parent, all]) => names.has(parent) && all.includes(path)).map(([parent]) => ({ path: parent, name: names.get(parent)!, hue: this.#hues.get(parent) }));
+      const role = has(front, path) ? 'child' : front !== undefined && has(path, front) ? 'parent' : undefined;
+      flow.relate({ hue: this.#hues.get(path), parents, ...(role && { role }) });
+      element.classList.toggle('picked', path === picked);
+    }
   }
 
   /** Checks and plays at once. */
@@ -536,6 +576,7 @@ export class App {
     this.#views.get(this.#front ?? '')?.flow?.gui.release();
     this.#front = front;
     this.#drawSidebar();
+    this.#drawFamily();
   }
 
   #pane(path: string): CodePane {
@@ -642,10 +683,14 @@ export class App {
   #checked(result: CheckResult): void {
     const flows = this.#check.flows;
     this.#check = result;
+    this.#children = childrenIn(result.shapes);
+    // Each flow keeps its colour while the project is open. The angle sets each one far from those before it.
+    for (const { path } of result.flows) if (!this.#hues.has(path)) this.#hues.set(path, Math.round(30 + 137.5 * this.#hues.size) % 360);
     for (const pane of this.#panes()) pane.mark(result.diagnostics);
     if (!result.failure) for (const { flow } of this.#views.values()) flow?.wiring.draw();
     this.#drawErrors();
     if (result.flows !== flows) this.#drawFrame();
+    this.#drawFamily();
     // Any change of the package may change any window: its flow may use the part that was edited.
     if (result.diagnostics.length > 0 || result.failure) return;
     // A number that changed is heard at once: it needs no new build.
@@ -699,7 +744,7 @@ export class App {
     const item = (label: string, target: Target, title: string, onclick: () => void, ...more: (Node | false)[]) => {
       const key = keyOf(target);
       return h('li', { class: this.#views.has(key) && 'open' },
-        h('button', { class: 'item', title, 'aria-current': this.#front === key && 'true', onclick }, label), ...more);
+        h('button', { class: 'item', title, 'aria-current': this.#front === key && 'true', onclick }, target.flow !== undefined && mark(this.#hues.get(target.flow)), label), ...more);
     };
     const file = (p: string) => item(p, { file: p }, p, () => this.openFile(p),
       project.unsaved(p) && h('span', { class: 'unsaved', title: '保存していません' }, '●'),
@@ -709,7 +754,7 @@ export class App {
       .map((f) => item(f.name, { flow: f.path }, f.path, () => this.openFlow(f))));
     const files = project.paths.filter((p) => !isOwnFile(p)).sort((a, b) => Number(a === MANIFEST) - Number(b === MANIFEST));
     put(this.#sidebar,
-      h('h2', {}, 'flow'),
+      h('h2', {}, 'flow', h('button', { 'aria-label': '新しい flow', title: '新しい flow。ほかの flow を箱で入れて、つなぐ', onclick: () => void this.#newFlow() }, '＋')),
       flows(true),
       this.#check.flows.some((f) => !f.exported) && h('h2', { title: '@export の無い flow' }, '部品'),
       flows(false),
