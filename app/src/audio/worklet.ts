@@ -27,7 +27,7 @@ class Voice extends AudioWorkletProcessor {
   constructor({ processorOptions }: { processorOptions: VoiceOptions }) {
     super();
     const { module, table, values, signals } = processorOptions;
-    this.#sources = signals.map((kind) => new SignalSource(kind, sampleRate));
+    this.#sources = signals.map((signal) => new SignalSource(signal, sampleRate));
     this.#channels = (table.input?.signals ?? []).flatMap((s, i) => Array.from({ length: s.channels ?? 1 }, () => i));
     try {
       this.#runner = new FlowRunner(module, table, sampleRate, FRAMES);
@@ -46,7 +46,7 @@ class Voice extends AudioWorkletProcessor {
       else if (data.type === 'event') this.#runner?.send(data);
       else if (data.type === 'signal') {
         const source = this.#sources[data.input];
-        if (source) source.kind = data.kind;
+        if (source) source.signal = data.signal;
       } else this.#goal = 0;
     };
   }

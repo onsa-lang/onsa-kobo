@@ -63,6 +63,8 @@ export interface Knob {
   label: string;
   unit: string;
   kind: 'float' | 'integer' | 'bool';
+  /** False for an input `at param` without `@param`: it has no range and no value to start with. */
+  ranged: boolean;
   min: number;
   max: number;
   initial: number;
@@ -82,19 +84,25 @@ export function readTable(module: WebAssembly.Module): Table {
 
 export function readKnobs(flow: FlowTable): Knob[] {
   const knobs: Knob[] = [];
-  for (const { name, ty, offset, param } of flow.params?.fields ?? []) {
-    if (!param) continue;
+  for (const { name, ty, offset, param, host } of flow.params?.fields ?? []) {
+    // What the host gives (`@host`) keeps its value of rest until there is a transport.
+    if (host !== undefined) continue;
+    if (!param) {
+      const kind = ty === 'Bool' ? 'bool' : ty.startsWith('F') ? 'float' : 'integer';
+      knobs.push({ id: name, label: name, unit: '', kind, ranged: false, min: 0, max: 1, initial: 0, scale: 'linear', ty, offset });
+      continue;
+    }
     const { id, unit, scale } = param;
     const label = param.label || name;
     const initial = Number(param.default);
     if (ty === 'Bool') {
-      knobs.push({ id, label, unit, kind: 'bool', min: 0, max: 1, initial, step: 1, scale: 'linear', ty, offset });
+      knobs.push({ id, label, unit, kind: 'bool', ranged: true, min: 0, max: 1, initial, step: 1, scale: 'linear', ty, offset });
       continue;
     }
     const kind = ty.startsWith('F') ? 'float' : 'integer';
     const step = param.step ?? (kind === 'integer' ? 1 : undefined);
     const { min = 0, max = 1 } = param;
-    knobs.push({ id, label, unit, kind, min, max, initial, ...(step === undefined ? {} : { step }), scale, ty, offset });
+    knobs.push({ id, label, unit, kind, ranged: true, min, max, initial, ...(step === undefined ? {} : { step }), scale, ty, offset });
   }
   return knobs;
 }

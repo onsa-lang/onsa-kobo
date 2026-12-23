@@ -99,3 +99,35 @@ test('a failed write keeps the text unsaved and later saves work', async () => {
   await project.save();
   assert.equal(folder.files.get('a.onsa'), 'one');
 });
+
+test('files are made, renamed and removed on the disk at once', async () => {
+  const { folder, project } = await open();
+  await project.create('new/c.onsa');
+  assert.equal(folder.files.get('new/c.onsa'), '');
+  project.edit('a.onsa', 'unsaved');
+  await project.rename('a.onsa', 'z.onsa');
+  assert.deepEqual([...folder.files.keys()].sort(), ['new/c.onsa', 'onsa.toml', 'sub/b.onsa', 'z.onsa']);
+  assert.equal(folder.files.get('z.onsa'), 'a1', 'a rename is not a save');
+  assert.equal(project.file('z.onsa')!.text, 'unsaved');
+  await project.save();
+  assert.equal(folder.files.get('z.onsa'), 'unsaved');
+  await project.remove('new/c.onsa');
+  assert.equal(folder.files.has('new/c.onsa'), false);
+  assert.deepEqual(project.paths, ['onsa.toml', 'sub/b.onsa', 'z.onsa']);
+});
+
+test('no file is written over, and none that others changed is removed', async () => {
+  const { folder, project } = await open();
+  folder.files.set('theirs.onsa', 't');
+  for (const path of ['a.onsa', 'A.onsa', 'theirs.onsa', '../x.onsa', 'x.txt', '.x.onsa', 'a//b.onsa', 'target/x.onsa', 'a\\b.onsa']) {
+    await assert.rejects(project.create(path), path);
+    await assert.rejects(project.rename('sub/b.onsa', path), path);
+  }
+  folder.files.set('a.onsa', 'a2');
+  await assert.rejects(project.remove('a.onsa'), /ほかのエディタ/);
+  assert.equal(folder.files.get('a.onsa'), 'a2');
+  assert.equal(folder.files.get('theirs.onsa'), 't');
+  assert.equal(folder.files.get('sub/b.onsa'), 'b1');
+  await project.remove('a.onsa');
+  assert.equal(folder.files.has('a.onsa'), false);
+});

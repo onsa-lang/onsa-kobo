@@ -14,7 +14,8 @@ export interface CheckResult {
   took: number;
 }
 
-export const DEFAULT_WAIT = 2000;
+// On trial, shorter than the 2 seconds of `onsa lsp` (KD-17).
+export const DEFAULT_WAIT = 500;
 
 export class Checker {
   /** Milliseconds from the last change to the check. */

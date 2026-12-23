@@ -2,6 +2,7 @@
 // here, so two views of a file share one text and no part of the screen owns it.
 import type { Folder, Stamp } from '../host/host.ts';
 import type { Tree } from '../compiler/protocol.ts';
+import { isProjectFile } from '../host/paths.ts';
 
 export interface SourceFile {
   text: string;
@@ -101,6 +102,62 @@ export class Project {
     return this.#onDisk(async () => {
       if (await this.#read()) this.#tell({ type: 'files' });
     });
+  }
+
+  /** Makes an empty file, on the disk at once. */
+  create(path: string): Promise<void> {
+    return this.#onDisk(async () => {
+      await this.#read();
+      this.#free(path);
+      this.#files.set(path, { text: '', saved: '', stamp: await this.#folder.write(path, '') });
+      this.#tell({ type: 'files' });
+    });
+  }
+
+  /** The text goes along as it is, saved or not. What other files say of the old name stays. */
+  rename(path: string, to: string): Promise<void> {
+    return this.#onDisk(async () => {
+      const file = await this.#untouched(path);
+      this.#free(to);
+      const stamp = await this.#folder.write(to, file.saved);
+      this.#files.set(to, { text: file.text, saved: file.saved, stamp });
+      this.#tell({ type: 'files' });
+      // Last, so that a failure leaves two files and not none.
+      if (file.stamp !== '') await this.#folder.remove(path);
+      this.#files.delete(path);
+      this.#tell({ type: 'files' });
+    });
+  }
+
+  /** Off the disk for good. */
+  remove(path: string): Promise<void> {
+    return this.#onDisk(async () => {
+      const file = await this.#untouched(path);
+      if (file.stamp !== '') await this.#folder.remove(path);
+      this.#files.delete(path);
+      this.#tell({ type: 'files' });
+    });
+  }
+
+  /** The file, when the disk still has what this project last saw there. */
+  async #untouched(path: string): Promise<SourceFile> {
+    const before = this.#files.get(path);
+    const { stamp } = before ?? {};
+    if (await this.#read()) this.#tell({ type: 'files' });
+    const file = this.#files.get(path);
+    if (!file || file !== before || file.stamp !== stamp || file.theirs !== undefined) {
+      throw new Error(`${path} は、ほかのエディタで変わりました。中身を見てから、もう一度してください`);
+    }
+    return file;
+  }
+
+  #free(path: string): void {
+    if (!isProjectFile(path) || path.includes('\\') || path.split('/').some((p) => p === '' || p.startsWith('.')) || path.startsWith('target/')) {
+      throw new Error(`${path} は、プロジェクトのファイルの名前にできません`);
+    }
+    // The disk of a Mac takes `A.onsa` and `a.onsa` for one file.
+    const same = this.paths.find((p) => p.toLowerCase() === path.toLowerCase());
+    if (same) throw new Error(`${same} が既にあります`);
   }
 
   /** The answer to a conflict. `mine` is written at the next save. */

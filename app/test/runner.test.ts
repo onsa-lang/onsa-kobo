@@ -109,3 +109,12 @@ test('a flow with an input at init is refused with the reason', () => {
   const module = new WebAssembly.Module(audition(single('pub flow f(n: U32 at init) -> F32 at sample {\n  F32.from(n)\n}\n'), 'f'));
   assert.match(unplayable(readTable(module).flows[0]!)!, /init/);
 });
+
+test('inputs with and without @param together: each has its value of rest', () => {
+  const text = 'flow part(@param(min: 0.0, max: 9.0, default: 2.0) a: F32 at param, b: F32 at param, @host(tempo) t: F64 at param) -> F64 at sample {\n  (a as F64) + (b as F64) + t\n}\n';
+  const { knobs, runner } = open(single(text), 'part', 2);
+  assert.deepEqual(knobs.map((k) => [k.id, k.ranged]), [['a', true], ['b', false]]);
+  assert.deepEqual(render(runner), [122, 122]);
+  runner.set(knobs[1]!.ty, knobs[1]!.offset, 0.5);
+  assert.deepEqual(render(runner), [122.5, 122.5]);
+});

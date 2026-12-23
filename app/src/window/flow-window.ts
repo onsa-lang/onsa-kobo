@@ -5,7 +5,8 @@ import type { CompilerClient } from '../compiler/client.ts';
 import type { Tree } from '../compiler/protocol.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
 import { readKnobs, readTable } from '../audio/table.ts';
-import type { SignalKind } from '../audio/signals.ts';
+import type { Signal } from '../audio/signals.ts';
+import { SILENCE } from '../audio/signals.ts';
 import { unplayable } from '../audio/runner.ts';
 import { fit } from '../audio/voice.ts';
 
@@ -23,7 +24,7 @@ export class FlowWindow {
   #audio: Audio;
   #tree: () => Tree;
   #values = new Map<string, number>();
-  #signals = new Map<string, SignalKind>();
+  #signals = new Map<string, Signal>();
   #built: Built | undefined;
   #playing: { voice: Playing; wasm: Uint8Array } | undefined;
   /** The user wants sound, also while it is being made. */
@@ -64,13 +65,13 @@ export class FlowWindow {
     this.#playing?.voice.set(knob.id, v);
   }
 
-  signal(input: string): SignalKind {
-    return this.#signals.get(input) ?? 'silence';
+  signal(input: string): Signal {
+    return this.#signals.get(input) ?? SILENCE;
   }
 
-  choose(input: string, kind: SignalKind): void {
-    this.#signals.set(input, kind);
-    this.#playing?.voice.signal(input, kind);
+  choose(input: string, signal: Signal): void {
+    this.#signals.set(input, signal);
+    this.#playing?.voice.signal(input, signal);
   }
 
   send(input: string, value: number): void {
@@ -158,7 +159,7 @@ export class FlowWindow {
     // Stopped, or turned, while it was made.
     if (!this.#wanted) return voice.stop();
     for (const knob of built.knobs) voice.set(knob.id, this.value(knob));
-    for (const [input, kind] of this.#signals) voice.signal(input, kind);
+    for (const [input, signal] of this.#signals) voice.signal(input, signal);
     old?.voice.stop();
     this.#playing = { voice, wasm: built.wasm };
     void voice.ended.then((panic) => {

@@ -22,6 +22,10 @@ export class MemoryFolder implements Folder {
     return { text, stamp: `=${text}` };
   }
 
+  async remove(path: string): Promise<void> {
+    if (!this.files.delete(path)) throw new Error(`${path} がありません`);
+  }
+
   async write(path: string, text: string): Promise<Stamp> {
     this.beforeWrite?.();
     this.files.set(path, text);

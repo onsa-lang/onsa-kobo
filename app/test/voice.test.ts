@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { fit } from '../src/audio/voice.ts';
-import type { SignalKind } from '../src/audio/signals.ts';
+import type { Signal } from '../src/audio/signals.ts';
 import type { Knob } from '../src/audio/table.ts';
 import { audition, example, single } from './compiler.ts';
 import { NodeAudio, peak } from './node-audio.ts';
@@ -13,7 +13,7 @@ const audio = () => {
   return a;
 };
 after(() => Promise.all(open.map((a) => a.close())));
-const sound = (wasm: Uint8Array, values: [string, number][] = [], signals: [string, SignalKind][] = []) =>
+const sound = (wasm: Uint8Array, values: [string, number][] = [], signals: [string, Signal][] = []) =>
   ({ wasm, values: new Map(values), signals: new Map(signals) });
 const constant = single('pub flow f(@param(min: 0.0, max: 1.0, default: 0.25) a: F32 at param) -> F32 at sample {\n  a\n}\n');
 
@@ -52,7 +52,7 @@ test('a flow that takes sound hears the signal chosen for it', async () => {
   const host = audio();
   const voice = await host.play(sound(audition(example('first'), 'echo.echo'), [['time', 0.01], ['feedback', 0.5]]));
   assert.equal(peak((await host.render(8)).get(0)![0]), 0);
-  voice.signal('x', 'saw');
+  voice.signal('x', { kind: 'saw', value: 0 });
   assert.ok(peak((await host.render(8)).get(0)![0]) > 0.2);
 });
 
@@ -85,10 +85,24 @@ test('NaN does not reach the output', async () => {
 
 test('a value is put into the range and onto the steps of its knob', () => {
   const knob = (o: Partial<Knob>): Knob =>
-    ({ id: 'k', label: '', unit: '', kind: 'float', min: 0, max: 1, initial: 0.5, scale: 'linear', ty: 'F32', offset: 0, ...o });
+    ({ id: 'k', label: '', unit: '', kind: 'float', ranged: true, min: 0, max: 1, initial: 0.5, scale: 'linear', ty: 'F32', offset: 0, ...o });
   assert.equal(fit(knob({}), 2), 1);
   assert.equal(fit(knob({}), NaN), 0.5);
+  assert.equal(fit(knob({ ranged: false }), -7.5), -7.5);
   assert.equal(fit(knob({ step: 0.1 }), 0.31), 0.3);
   assert.equal(fit(knob({ step: 0.4 }), 1), 0.8);
   assert.equal(fit(knob({ kind: 'integer', min: -5, max: 5, step: 2 }), -2), -1);
+});
+
+test('a part without @export and @param plays: its numbers are set, and a constant goes into its input', async () => {
+  const host = audio();
+  const files = single('flow part(x: F32 at sample, k: F32 at param, n: I32 at param) -> F32 at sample {\n  let m: F32 = if n == 3 { k } else { 0.0 }\n  x * m\n}\n');
+  const voice = await host.play(sound(audition(files, 'part'), [], [['x', { kind: 'constant', value: 0.5 }]]));
+  assert.deepEqual(voice.knobs.map((k) => [k.id, k.kind, k.ranged, k.initial]), [['k', 'float', false, 0], ['n', 'integer', false, 0]]);
+  voice.set('k', 1.5);
+  voice.set('n', 3);
+  await host.render(8);
+  assert.equal((await host.render(1)).get(0)![0][0], 0.75);
+  voice.signal('x', { kind: 'constant', value: -0.5 });
+  assert.equal((await host.render(1)).get(0)![0][0], -0.75);
 });

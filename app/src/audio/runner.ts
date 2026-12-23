@@ -19,6 +19,8 @@ const SIZES: Record<string, number> = {
   F32: 4, F64: 8, I8: 1, I16: 2, I32: 4, U8: 1, U16: 2, U32: 4, Bool: 1, 'std.midi.Message': 4,
 };
 const MAX_EVENTS = 256;
+/** What `@host` inputs hold without a transport (onsalang spec §11.7). The others are 0. */
+const HOST_REST: Record<string, number> = { tempo: 120, sig_num: 4, sig_den: 4 };
 
 interface Channel {
   ty: string;
@@ -126,7 +128,15 @@ export class FlowRunner {
     });
     if (call('init')(...list(table.init)) !== 0) throw new RunnerPanic(this.panic());
     if (table.params) {
-      call('params_default')(this.#params);
+      if (call('params_default')) {
+        call('params_default')(this.#params);
+      } else {
+        // A flow with an input `at param` that has no `@param` comes without the function.
+        for (const { ty, offset, param, host } of table.params.fields) {
+          const value = param ? Number(param.default) : HOST_REST[host ?? ''] ?? 0;
+          write(this.#view, ty, this.#params + offset, value);
+        }
+      }
       this.#changed = true;
     }
     this.#process = call('process');

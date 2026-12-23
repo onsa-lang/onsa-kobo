@@ -1,7 +1,7 @@
 // The one port between Onsa Kobo and what holds it (KD-9). Files, the audio output and MIDI are reached
 // only through these types, so that an app can take the place of the page. `browser.ts` is the page's side.
 import type { Knob } from '../audio/table.ts';
-import type { SignalKind } from '../audio/signals.ts';
+import type { Signal } from '../audio/signals.ts';
 
 export interface Host {
   files: Files;
@@ -30,13 +30,18 @@ export interface Folder {
   /** The files of the project: `.onsa` and `onsa.toml`, as slash paths from the folder. */
   list(): Promise<Map<string, Stamp>>;
   read(path: string): Promise<{ text: string; stamp: Stamp }>;
+  /** Makes the file when there is none. */
   write(path: string, text: string): Promise<Stamp>;
+  /** For good: no store of removed files is behind it. */
+  remove(path: string): Promise<void>;
 }
 
 export interface Audio {
   /** Makes the output ready. Call it from a click: a page may not sound before one. */
   start(): Promise<Output>;
   play(sound: Sound): Promise<Playing>;
+  /** The volume of everything that sounds: 1 is what the flows put out, 0 is silence. */
+  setVolume(gain: number): void;
 }
 
 export interface Output {
@@ -49,7 +54,7 @@ export interface Output {
 export interface Sound {
   wasm: Uint8Array;
   values: ReadonlyMap<string, number>;
-  signals: ReadonlyMap<string, SignalKind>;
+  signals: ReadonlyMap<string, Signal>;
 }
 
 /** One instance of a flow that sounds. There may be many at a time. */
@@ -60,7 +65,7 @@ export interface Playing {
   set(id: string, value: number): void;
   /** An event for the input of this name, at the next block. */
   send(input: string, value: number): void;
-  signal(input: string, kind: SignalKind): void;
+  signal(input: string, signal: Signal): void;
   /** Fades out, then ends. */
   stop(): void;
 }

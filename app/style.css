@@ -34,6 +34,8 @@ button:disabled { opacity: .45; cursor: default; }
 header, .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .project { font-weight: 600; margin-left: 8px; }
+.volume { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--soft); }
+.volume input { width: 90px; padding: 0; accent-color: var(--accent); }
 .version { margin-left: auto; color: var(--soft); font-size: 12px; }
 .version.bad { color: var(--bad); }
 .notice p { padding: 6px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
@@ -42,7 +44,13 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .sidebar { border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; }
 .sidebar h2 { color: var(--soft); font-size: 12px; padding: 0 8px; }
 .sidebar ul { margin: 4px 0 16px; }
-.sidebar button { width: 100%; text-align: left; border-color: transparent; background: none; overflow-wrap: anywhere; }
+.sidebar h2, .sidebar li { display: flex; align-items: center; }
+.sidebar button { border-color: transparent; background: none; }
+.sidebar .item { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.sidebar h2 button, .sidebar .act { padding: 0 5px; color: var(--soft); }
+.sidebar h2 button { margin-left: auto; }
+.sidebar .act { opacity: 0; }
+.sidebar li:hover .act, .sidebar .act:focus-visible { opacity: 1; }
 .sidebar [aria-current] { background: var(--panel); border-color: var(--line); font-weight: 600; }
 .unsaved { color: var(--accent); margin-left: 6px; font-size: 10px; }
 
@@ -97,6 +105,8 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .reading .value { width: 58px; padding: 1px 4px; text-align: right; font-variant-numeric: tabular-nums; border-color: transparent; background: none; }
 .reading .value:hover, .reading .value:focus { border-color: var(--line); }
 .unit { color: var(--soft); }
+.number { gap: 18px; }
+.number input { width: 90px; }
 .switch { gap: 22px; cursor: pointer; }
 .switch input { width: 20px; height: 20px; accent-color: var(--accent); }
 .input { display: flex; align-items: center; gap: 10px; margin-top: 8px; }

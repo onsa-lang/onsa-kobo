@@ -3,7 +3,8 @@
 import type { Panic, Playing, Sound } from '../host/host.ts';
 import type { RawPanic } from './runner.ts';
 import { unplayable } from './runner.ts';
-import type { SignalKind } from './signals.ts';
+import type { Signal } from './signals.ts';
+import { SILENCE } from './signals.ts';
 import type { FlowTable, Knob } from './table.ts';
 import { readKnobs, readTable } from './table.ts';
 
@@ -12,13 +13,13 @@ export interface VoiceOptions {
   table: FlowTable;
   values: { ty: string; offset: number; value: number }[];
   /** One per input of sound, in the order of the table. */
-  signals: SignalKind[];
+  signals: Signal[];
 }
 
 export type ToVoice =
   | { type: 'set'; ty: string; offset: number; value: number }
   | { type: 'event'; input: number; value: number }
-  | { type: 'signal'; input: number; kind: SignalKind }
+  | { type: 'signal'; input: number; signal: Signal }
   | { type: 'stop' };
 
 export type FromVoice = { type: 'ended'; panic?: RawPanic };
@@ -47,7 +48,7 @@ export async function openVoice(
     module,
     table,
     values: knobs.filter((k) => sound.values.has(k.id)).map((k) => at(k, sound.values.get(k.id)!)),
-    signals: inputs.map((s) => sound.signals.get(s.name) ?? 'silence'),
+    signals: inputs.map((s) => sound.signals.get(s.name) ?? SILENCE),
   });
   const ended = new Promise<Panic | undefined>((resolve) => {
     port.onmessage = ({ data }) => {
@@ -66,9 +67,9 @@ export async function openVoice(
       const input = table.events?.inputs.findIndex((e) => e.name === name) ?? -1;
       if (input >= 0) port.postMessage({ type: 'event', input, value });
     },
-    signal(name, kind) {
+    signal(name, signal) {
       const input = inputs.findIndex((s) => s.name === name);
-      if (input >= 0) port.postMessage({ type: 'signal', input, kind });
+      if (input >= 0) port.postMessage({ type: 'signal', input, signal });
     },
     stop() {
       port.postMessage({ type: 'stop' });
@@ -80,6 +81,7 @@ export async function openVoice(
 export function fit(knob: Knob, value: number): number {
   const { min, max, step } = knob;
   if (!Number.isFinite(value)) return knob.initial;
+  if (!knob.ranged) return knob.kind === 'integer' ? Math.round(value) : value;
   const inside = Math.min(max, Math.max(min, value));
   if (step === undefined) return inside;
   const steps = Math.min(Math.floor((max - min) / step + 1e-9), Math.floor((inside - min) / step + 0.5));

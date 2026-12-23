@@ -5,9 +5,9 @@ import type { Audio, Files, Folder, Host, LastFolder, Midi, Output, Playing, Sou
 import { isProjectFile, skipsDirectory } from './paths.ts';
 import { recall, remember } from './remember.ts';
 
-/** `through` makes what the sound goes into, in place of the speaker: the check of the page listens there. */
-export function browserHost(through?: (context: AudioContext) => AudioNode): Host {
-  return { files: new PageFiles(), audio: new PageAudio(through), midi: new PageMidi() };
+/** `ear` makes a node that hears the voices before the volume: the check of the page listens there. */
+export function browserHost(ear?: (context: AudioContext) => AudioNode): Host {
+  return { files: new PageFiles(), audio: new PageAudio(ear), midi: new PageMidi() };
 }
 
 // ---- files: the folder on the disk itself, which only Chrome and Edge give (KD-5) ----
@@ -89,12 +89,22 @@ export class PageFolder implements Folder {
     return stamp(await handle.getFile());
   }
 
+  async remove(path: string): Promise<void> {
+    const { directory, name } = await this.#place(path);
+    await directory.removeEntry(name);
+  }
+
   async #file(path: string, create = false): Promise<FileSystemFileHandle> {
+    const { directory, name } = await this.#place(path, create);
+    return directory.getFileHandle(name, { create });
+  }
+
+  async #place(path: string, create = false): Promise<{ directory: FileSystemDirectoryHandle; name: string }> {
     const names = path.split('/');
-    const last = names.pop()!;
+    const name = names.pop()!;
     let directory = this.#root;
-    for (const name of names) directory = await directory.getDirectoryHandle(name, { create });
-    return directory.getFileHandle(last, { create });
+    for (const next of names) directory = await directory.getDirectoryHandle(next, { create });
+    return { directory, name };
   }
 }
 
@@ -104,10 +114,19 @@ const stamp = (file: File): Stamp => `${file.lastModified}:${file.size}`;
 
 class PageAudio implements Audio {
   #context: Promise<AudioContext> | undefined;
-  #through: (context: AudioContext) => AudioNode;
+  #ear: ((context: AudioContext) => AudioNode) | undefined;
+  /** Where every voice goes in. The volume is behind it. */
+  #voices: GainNode | undefined;
+  #volume = 1;
 
-  constructor(through: (context: AudioContext) => AudioNode = (context) => context.destination) {
-    this.#through = through;
+  constructor(ear?: (context: AudioContext) => AudioNode) {
+    this.#ear = ear;
+  }
+
+  setVolume(gain: number): void {
+    this.#volume = gain;
+    // Along a short curve: a step would click.
+    if (this.#voices) this.#voices.gain.setTargetAtTime(gain, this.#voices.context.currentTime, 0.01);
   }
 
   async start(): Promise<Output> {
@@ -122,7 +141,8 @@ class PageAudio implements Audio {
       const node = new AudioWorkletNode(context, 'onsa-voice', {
         numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2], processorOptions,
       });
-      node.connect(this.#through(context));
+      node.connect(this.#voices!);
+      if (this.#ear) node.connect(this.#ear(context));
       const port: VoicePort = { postMessage: (m) => node.port.postMessage(m), onmessage: null };
       node.port.onmessage = (e: MessageEvent<FromVoice>) => port.onmessage?.(e);
       node.onprocessorerror = () => {
@@ -144,6 +164,8 @@ class PageAudio implements Audio {
         await context.close();
         throw e;
       }
+      this.#voices = new GainNode(context, { gain: this.#volume });
+      this.#voices.connect(context.destination);
       return context;
     })();
   }

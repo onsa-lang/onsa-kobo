@@ -26,6 +26,9 @@ interface OpenWindow {
 }
 
 const WAIT_KEY = 'onsa-kobo.wait';
+const VOLUME_KEY = 'onsa-kobo.volume';
+/** Milliseconds from the last change to the change of the sound. Longer than the wait for the errors, so that a half-written flow is not heard (KD-17). */
+const SOUND_WAIT = 2000;
 
 export class App {
   #host: Host;
@@ -39,6 +42,8 @@ export class App {
   /** By flow: the values of the knobs stay when another flow is opened and this one again. */
   #models = new Map<string, FlowWindow>();
   #window: OpenWindow | undefined;
+  #changed = 0;
+  #swap: ReturnType<typeof setTimeout> | undefined;
   #part: { pane: CodePane; element: HTMLElement } | undefined;
 
   #title = h('span', { class: 'project' });
@@ -66,7 +71,7 @@ export class App {
       h('header', {}, h('h1', {}, 'Onsa Kobo'),
         h('button', { onclick: () => void this.#pick() }, 'フォルダを開く'), this.#reopen,
         h('button', { onclick: () => void this.#openExample() }, '見本を開く'),
-        this.#title, this.#save, version),
+        this.#title, this.#save, volumeView(host), version),
       this.#notice, h('div', { class: 'middle' }, this.#sidebar, this.#stage), this.#errors);
     this.#drawAll();
     void this.#offerLast();
@@ -108,18 +113,17 @@ export class App {
     this.#project = project;
     project.listen((e) => {
       if (this.#project !== project) return;
-      if (e.type === 'text') this.#checker.changed();
-      else {
-        this.#drawFrame();
-        this.#checker.changed();
-      }
+      if (e.type === 'files') this.#filesChanged();
+      this.#changed = performance.now();
+      clearTimeout(this.#swap);
+      this.#checker.changed();
     });
     put(this.#reopen);
     this.#say();
     this.#checker.reset();
     await this.#checker.now();
     // Straight to something that sounds.
-    const flow = this.#check.flows.find((f) => f.exported);
+    const flow = this.#check.flows.find((f) => f.exported) ?? this.#check.flows[0];
     if (flow) this.openFlow(flow);
     else if (project.paths[0]) this.openFile(this.#check.diagnostics[0]?.span.file ?? project.paths[0]);
   }
@@ -138,6 +142,8 @@ export class App {
     const project = this.#project;
     if (!project) return;
     await this.#attempt('保存できません', async () => { await project.save(); });
+    // A save says that this is the text to hear.
+    this.#changed = -Infinity;
     await this.#checker.now();
   }
 
@@ -145,6 +151,37 @@ export class App {
   async refresh(): Promise<void> {
     const project = this.#project;
     if (project) await this.#attempt('フォルダを読めません', () => project.refresh());
+  }
+
+  async #newFile(): Promise<void> {
+    const path = askPath('新しいファイルの名前', '');
+    if (path) await this.#attempt('ファイルを作れません', async () => {
+      await this.#project!.create(path);
+      this.openFile(path);
+    });
+  }
+
+  async #renameFile(path: string): Promise<void> {
+    const to = askPath(`${path} の新しい名前`, path);
+    if (to && to !== path) await this.#attempt('名前を変えられません', async () => {
+      await this.#project!.rename(path, to);
+      this.openFile(to);
+    });
+  }
+
+  async #removeFile(path: string): Promise<void> {
+    if (!confirm(`${path} を消しますか？ ゴミ箱には入らず、元に戻せません。`)) return;
+    await this.#attempt('ファイルを消せません', () => this.#project!.remove(path));
+  }
+
+  /** The files on the screen may be gone. */
+  #filesChanged(): void {
+    const gone = (path: string | undefined) => path !== undefined && !this.#project?.file(path);
+    const [window, part] = [gone(this.#window?.flow.file), gone(this.#part?.pane.path)];
+    if (window) this.#closeWindow();
+    if (part) this.#closePart();
+    if (window || part) this.#drawAll();
+    else this.#drawFrame();
   }
 
   // ---- the window, and the part beside it ----
@@ -247,7 +284,11 @@ export class App {
     this.#drawErrors();
     if (result.flows !== flows) this.#drawFrame();
     // Any change of the package may change the flow of the window: it may use the part that was edited.
-    if (result.diagnostics.length === 0 && !result.failure) void this.#window?.model.rebuild();
+    if (result.diagnostics.length > 0 || result.failure) return;
+    clearTimeout(this.#swap);
+    const rest = this.#window?.model.wanted ? this.#changed + SOUND_WAIT - performance.now() : 0;
+    if (rest > 0) this.#swap = setTimeout(() => void this.#window?.model.rebuild(), rest);
+    else void this.#window?.model.rebuild();
   }
 
   #drawAll(): void {
@@ -265,15 +306,22 @@ export class App {
     put(this.#title, project?.name ?? '');
     set(this.#save, { disabled: !this.unsaved });
     if (!project) return put(this.#sidebar);
-    const item = (label: string, current: boolean, title: string, onclick: () => void, mark = false) =>
-      h('li', {}, h('button', { title, 'aria-current': current && 'true', onclick }, label, mark && h('span', { class: 'unsaved', title: '保存していません' }, '●')));
+    const item = (label: string, current: boolean, title: string, onclick: () => void, ...more: (Node | false)[]) =>
+      h('li', {}, h('button', { class: 'item', title, 'aria-current': current && 'true', onclick }, label), ...more);
+    const file = (p: string) => item(p, this.#part?.pane.path === p, p, () => this.openFile(p),
+      project.unsaved(p) && h('span', { class: 'unsaved', title: '保存していません' }, '●'),
+      p !== MANIFEST && h('button', { class: 'act', title: '名前を変える', 'aria-label': `${p} の名前を変える`, onclick: () => void this.#renameFile(p) }, '✎'),
+      p !== MANIFEST && h('button', { class: 'act', title: '消す', 'aria-label': `${p} を消す`, onclick: () => void this.#removeFile(p) }, '×'));
+    const flows = (exported: boolean) => h('ul', {}, ...this.#check.flows.filter((f) => f.exported === exported)
+      .map((f) => item(f.name, this.#window?.flow.path === f.path, f.path, () => this.openFlow(f))));
     const files = [...project.paths].sort((a, b) => Number(a === MANIFEST) - Number(b === MANIFEST));
     put(this.#sidebar,
       h('h2', {}, 'flow'),
-      h('ul', {}, ...this.#check.flows.filter((f) => f.exported)
-        .map((f) => item(f.name, this.#window?.flow.path === f.path, f.path, () => this.openFlow(f)))),
-      h('h2', {}, 'ファイル'),
-      h('ul', {}, ...files.map((p) => item(p, this.#part?.pane.path === p, p, () => this.openFile(p), project.unsaved(p)))));
+      flows(true),
+      this.#check.flows.some((f) => !f.exported) && h('h2', { title: '@export の無い flow' }, '部品'),
+      flows(false),
+      h('h2', {}, 'ファイル', h('button', { 'aria-label': '新しいファイル', title: '新しいファイル', onclick: () => void this.#newFile() }, '＋')),
+      h('ul', {}, ...files.map(file)));
     this.#say();
   }
 
@@ -360,10 +408,32 @@ function openWindow(flow: FlowName, model: FlowWindow, code: CodePane, page: { f
   };
 }
 
+/** `.onsa` may be left out. */
+function askPath(question: string, now: string): string | undefined {
+  const path = prompt(`${question}（フォルダは / で区切る）`, now)?.trim();
+  return path && (path.endsWith('.onsa') ? path : `${path}.onsa`);
+}
+
+function volumeView(host: Host): HTMLElement {
+  const set = (place: number) => host.audio.setVolume((place / 100) ** 2);
+  const slider = h('input', { type: 'range', min: 0, max: 100, value: kept(VOLUME_KEY) ?? 100, oninput: () => {
+    set(slider.valueAsNumber);
+    globalThis.localStorage?.setItem(VOLUME_KEY, slider.value);
+  } });
+  set(slider.valueAsNumber);
+  return h('label', { class: 'volume' }, '音量', slider);
+}
+
+/** A number that this browser keeps. */
+function kept(key: string): number | undefined {
+  const text = globalThis.localStorage?.getItem(key);
+  const value = text ? Number(text) : NaN;
+  return value >= 0 ? value : undefined;
+}
+
 // The wait is of this person at this machine, so it is kept in the browser and not in the project.
 function storedWait(): number {
-  const kept = Number(globalThis.localStorage?.getItem(WAIT_KEY) ?? NaN);
-  return kept >= 0 ? kept : DEFAULT_WAIT;
+  return kept(WAIT_KEY) ?? DEFAULT_WAIT;
 }
 
 function storeWait(seconds: number): number {

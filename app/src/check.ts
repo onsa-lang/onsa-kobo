@@ -8,12 +8,11 @@ import { Project } from './project/project.ts';
 let context: AudioContext | undefined;
 let ear: AnalyserNode | undefined;
 
-/** The page's own host, with an ear between the voices and the speaker. */
+/** The page's own host, with an ear on the voices. The volume is behind it and changes nothing here. */
 export const host = browserHost((made) => {
   if (!ear) {
     context = made;
     ear = new AnalyserNode(made, { fftSize: 256 });
-    ear.connect(made.destination);
   }
   return ear;
 });
@@ -169,6 +168,11 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
         await folder.write('sub/a.onsa', '// ほか\n');
         project.edit('sub/a.onsa', '// 画面\n');
         if ((await project.save()).join() !== 'sub/a.onsa') throw new Error('両方の変更に気付きませんでした');
+        await project.create('new/b.onsa');
+        await project.rename('new/b.onsa', 'c.onsa');
+        await project.remove('c.onsa');
+        const left = [...(await folder.list()).keys()].sort().join();
+        if (left !== 'onsa.toml,sub/a.onsa') throw new Error(`作って消した後に残った物: ${left}`);
       } finally {
         await store.removeEntry(name, { recursive: true });
       }

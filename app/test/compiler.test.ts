@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Checker } from '../src/compiler/checker.ts';
+import { Checker, DEFAULT_WAIT } from '../src/compiler/checker.ts';
 import type { CheckResult } from '../src/compiler/checker.ts';
 import { CompilerClient } from '../src/compiler/client.ts';
 import type { Port } from '../src/compiler/client.ts';
@@ -27,9 +27,9 @@ test('only the text of the last change is told', async (t) => {
   const compiler = held();
   const checker = new Checker(compiler, () => tree, (r) => told.push(r));
   checker.changed();
-  t.mock.timers.tick(1999);
+  t.mock.timers.tick(DEFAULT_WAIT - 1);
   checker.changed();
-  t.mock.timers.tick(1999);
+  t.mock.timers.tick(DEFAULT_WAIT - 1);
   assert.equal(compiler.queries.length, 0, 'not while the typing goes on');
   t.mock.timers.tick(1);
   assert.equal(compiler.queries.length, 1);
@@ -38,7 +38,7 @@ test('only the text of the last change is told', async (t) => {
   for (const name of ['x2', 'x3']) {
     tree = single(`fn a() { ${name} }\n`);
     checker.changed();
-    t.mock.timers.tick(2000);
+    t.mock.timers.tick(DEFAULT_WAIT);
   }
   assert.equal(compiler.queries.length, 1, 'one request at a time');
   compiler.queries[0]!.answer();

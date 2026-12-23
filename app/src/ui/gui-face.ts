@@ -9,7 +9,7 @@ import { keyboardView } from './keyboard.ts';
 import { knobView } from './knob.ts';
 import { h, put } from './dom.ts';
 
-const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
+const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
 
 export interface GuiFace {
   element: HTMLElement;
@@ -41,9 +41,16 @@ export function guiFace(window: FlowWindow): GuiFace {
   };
 
   const signalInput = ({ name }: { name: string }) => {
-    const choice = h('select', { 'aria-label': `${name} に入れる音`, onchange: () => window.choose(name, choice.value as SignalKind) },
-      ...SIGNALS.map((kind) => h('option', { value: kind, selected: kind === window.signal(name) }, SIGNAL_NAMES[kind])));
-    return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice);
+    const now = window.signal(name);
+    const choose = () => {
+      const kind = choice.value as SignalKind;
+      level.hidden = kind !== 'constant';
+      window.choose(name, { kind, value: level.valueAsNumber || 0 });
+    };
+    const choice = h('select', { 'aria-label': `${name} に入れる音`, onchange: choose },
+      ...SIGNALS.map((kind) => h('option', { value: kind, selected: kind === now.kind }, SIGNAL_NAMES[kind])));
+    const level = h('input', { type: 'number', step: 'any', value: now.value, 'aria-label': `${name} の値`, hidden: now.kind !== 'constant', oninput: choose });
+    return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice, level);
   };
 
   const build = (table: FlowTable | undefined) => {

@@ -8,6 +8,7 @@ import type { Audio, Output, Playing, Sound } from '../src/host/host.ts';
 
 export class NodeAudio implements Audio {
   starts = 0;
+  volume = NaN;
   /** All that was asked to sound, in order. */
   readonly sounds: Sound[] = [];
   #worker: Worker;
@@ -20,6 +21,10 @@ export class NodeAudio implements Audio {
   async start(): Promise<Output> {
     this.starts++;
     return { sampleRate: 48000, latency: 0 };
+  }
+
+  setVolume(gain: number): void {
+    this.volume = gain;
   }
 
   play(sound: Sound): Promise<Playing> {

@@ -114,7 +114,7 @@ test('an edit is heard after a save; an error is shown and the old sound goes on
   await page.until(() => page.find('.play').classList.contains('on'));
 
   editor().replace('gain, 0.01', 'gain, "あ"');
-  assert.ok(page.find('.sidebar button', 'voice.onsa').querySelector('.unsaved'));
+  assert.ok(page.find('.sidebar li', 'voice.onsa').querySelector('.unsaved'));
   await page.app.save();
   assert.match(folder.files.get('voice.onsa')!, /"あ"/);
   assert.match(page.find('.errors h2').textContent!, /誤り 1/);
@@ -209,4 +209,91 @@ test('an error of onsa.toml is shown in its place', async () => {
   await page.app.save();
   assert.match(page.find('.errors .place').textContent!, /^onsa\.toml:3:/);
   assert.equal(page.find('.part .cm-error').textContent, '26');
+});
+
+test('a part without @export is played from the list', async () => {
+  await openFirst();
+  await page.click('.sidebar button', 'resonator');
+  await page.click('[role=tab]', 'GUI');
+  await page.until(() => page.root.querySelectorAll('.knob.number').length === 2, 'numbers');
+  for (const [id, value] of [['fc', '500'], ['bw', '80']]) {
+    const field = page.find(`.knob[data-id=${id}] input`) as HTMLInputElement;
+    field.value = value!;
+    field.dispatchEvent(new Event('input'));
+  }
+  const choice = page.find('select') as HTMLSelectElement;
+  choice.value = 'noise';
+  choice.dispatchEvent(new Event('change'));
+  await page.click('.play');
+  await page.until(() => page.find('.play').classList.contains('on'));
+  await latest(50);
+  assert.ok(peak(await latest(50)) > 0.001);
+});
+
+test('a file is made, renamed and removed from the list', async (t) => {
+  const folder = new MemoryFolder('p', example('first'));
+  page.picks.push(folder);
+  await page.click('button', 'フォルダを開く');
+  await page.until(() => page.root.querySelector('.window') !== null, 'a window');
+  const answers = ['wires', 'patch.onsa', null];
+  Object.assign(globalThis, { prompt: () => answers.shift(), confirm: () => true });
+  t.after(() => Object.assign(globalThis, { prompt: undefined, confirm: undefined }));
+  await page.click('[aria-label=新しいファイル]');
+  await page.until(() => page.root.querySelector('.part') !== null, 'the new file');
+  assert.equal(page.find('.part h2').textContent, 'wires.onsa');
+  part().replace('', '// 音\n');
+  await page.click('[aria-label="wires.onsa の名前を変える"]');
+  await page.until(() => page.root.querySelector('.part h2')?.textContent === 'patch.onsa');
+  assert.equal(part().text, '// 音\n');
+  assert.equal(folder.files.has('wires.onsa'), false);
+  await page.click('[aria-label="patch.onsa の名前を変える"]');
+  assert.ok(folder.files.has('patch.onsa'), 'no answer changes nothing');
+  await page.click('[aria-label="patch.onsa を消す"]');
+  await page.until(() => page.root.querySelector('.part') === null);
+  assert.equal(folder.files.has('patch.onsa'), false);
+  assert.equal(page.root.querySelector('[aria-label^="onsa.toml"]'), null, 'the manifest stays');
+});
+
+test('the volume is of the whole page and is kept', async () => {
+  assert.equal(page.audio.volume, 1);
+  const slider = page.find('.volume input') as HTMLInputElement;
+  slider.value = '50';
+  slider.dispatchEvent(new Event('input'));
+  assert.equal(page.audio.volume, 0.25);
+  assert.equal(localStorage.getItem('onsa-kobo.volume'), '50');
+});
+
+test('typing shows the error soon and changes the sound later; a save changes it at once', async (t) => {
+  await openFirst();
+  await page.click('.sidebar button', 'voice');
+  await page.click('.play');
+  await page.until(() => page.find('.play').classList.contains('on'));
+  let now = performance.now();
+  const real = setTimeout;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pass = async (ms: number) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+    // The compiler and the thread of the voices take real time.
+    await new Promise((resolve) => real(resolve, 60));
+  };
+  editor().replace('gain, 0.01', 'gain, 0.02');
+  await pass(500);
+  assert.equal(page.find('.errors h2').textContent, '誤りはありません');
+  assert.equal(page.audio.sounds.length, 1, 'still the old sound');
+  editor().replace('gain, 0.02', 'gain, "a"');
+  await pass(500);
+  assert.match(page.find('.errors h2').textContent!, /誤り 1/);
+  await pass(5000);
+  assert.equal(page.audio.sounds.length, 1, 'an error never changes the sound');
+  editor().replace('gain, "a"', 'gain, 0.03');
+  await pass(500);
+  assert.equal(page.audio.sounds.length, 1);
+  await pass(1500);
+  assert.equal(page.audio.sounds.length, 2);
+  editor().replace('gain, 0.03', 'gain, 0.04');
+  await page.app.save();
+  await pass(0);
+  assert.equal(page.audio.sounds.length, 3);
 });

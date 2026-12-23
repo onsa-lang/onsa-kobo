@@ -31,7 +31,18 @@ export interface KnobView {
 }
 
 export function knobView(k: Knob, get: () => number, turn: (value: number) => void): KnobView {
-  return k.kind === 'bool' ? switchView(k, get, turn) : dialView(k, get, turn);
+  if (k.kind === 'bool') return switchView(k, get, turn);
+  return k.ranged ? dialView(k, get, turn) : numberView(k, get, turn);
+}
+
+/** An input without a range has no ends to turn between: only a number. */
+function numberView(k: Knob, get: () => number, turn: (value: number) => void): KnobView {
+  const field = h('input', { type: 'number', step: k.kind === 'integer' ? 1 : 'any', oninput: () => {
+    if (Number.isFinite(field.valueAsNumber)) turn(field.valueAsNumber);
+  } });
+  const refresh = () => { field.value = String(get()); };
+  refresh();
+  return { element: h('label', { class: 'knob number', 'data-id': k.id }, h('span', { class: 'name', title: k.id }, k.label), field), refresh };
 }
 
 function switchView(k: Knob, get: () => number, turn: (value: number) => void): KnobView {
