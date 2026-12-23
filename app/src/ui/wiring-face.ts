@@ -345,7 +345,7 @@ export class WiringFace {
       own && button('名前', '名前を変える（Enter か、名前を二度押す）', () => this.view.rename(chosen.box)),
       button('行を見る', 'コードのその行を見る', () => this.#reveal(chosen.box)),
       called && button('別に開く', `${called.name} のウィンドウを開く`, () => this.#site.openFlow(called.path)),
-      own && button('消す', 'Delete', () => this.#removeChosen()));
+      box?.kind !== 'output' && button('消す', 'Delete', () => this.#removeChosen()));
   }
 
   #removeChosen(): void {

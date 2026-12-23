@@ -202,7 +202,7 @@ test('what the language does not take is said, and nothing changes', () => {
   refuses(tree(), connect('split1', 0, '_out'), /欄の口（l、r）/);
   refuses(tree(), connect('n', 2, 'osc2'), /つまみ/);
   refuses(tree(), connect('osc1', 0, 'filter1'), /もう/);
-  refuses(tree(), { do: 'remove', box: 'pitch' }, /見出し/);
+  refuses(tree(), { do: 'remove', box: 'pitch' }, /まだ使われています/);
   for (const [name, why] of [['Osc', /英小文字/], ['a__b', /英小文字/], ['osc2', /使われて/], ['filter', /使われて/]] as const) refuses(tree(), { do: 'rename', box: 'osc1', name }, why);
   for (const text of ['', '1.0, 2.0', '(1.0', '1.0 // x']) refuses(tree(), { do: 'write', to: at('osc2'), text }, /一つの値/);
   refuses(tree(change(BODY, ['split~(filter1)', 'split~(filter1'])), connect('osc2', 0, 'filter1'), /構文/);
@@ -255,6 +255,27 @@ pub flow patch(m: midi.Message at event) -> F32 at sample {
   // No other file can name this type.
   const hidden = { ...hits, 'parts.onsa': files['parts.onsa']!.replace(/pub struct Note/, 'priv struct Note').replace('pub flow env', 'flow env') };
   assert.throws(() => add(hidden, 'parts.env'), Trouble);
+});
+
+test('an input that nothing reads goes out of the head, with its knob', () => {
+  const heads: [string, string, string][] = [
+    ['(m: () at event)', 'm', '()'],
+    ['(m: () at event, k: F32 at event)', 'm', '(k: F32 at event)'],
+    ['(m: () at event, k: F32 at event)', 'k', '(m: () at event)'],
+    ['(@param(min: 0.0, max: 1.0, default: 0.5, label: "a, (b") a: F32 at param, k: F32 at event)', 'a', '(k: F32 at event)'],
+    ['(\n  m: () at event,\n)', 'm', '()'],
+    ['(\n  m: () at event,\n  @param(min: 0.0, max: 1.0, default: 0.5)\n  a: F32 at param,\n  k: F32 at event,\n)', 'a', '(\n  m: () at event,\n  k: F32 at event,\n)'],
+    ['(\n  m: () at event,\n  k: F32 at event\n)', 'k', '(\n  m: () at event\n)'],
+    ['(\n  m: () at event,\n  k: F32 at event,\n)', 'm', '(\n  k: F32 at event,\n)'],
+  ];
+  for (const [head, box, left] of heads) {
+    const t = { 'onsa.toml': files['onsa.toml'], 'main.onsa': `pub flow patch${head} -> F32 at sample {\n  0.0\n}\n` };
+    const next = { ...t, 'main.onsa': edit(shapeOf(t), t, { do: 'remove', box }).text };
+    assert.equal(next['main.onsa'], `pub flow patch${left} -> F32 at sample {\n  0.0\n}\n`);
+    assert.deepEqual(check(next).codes, []);
+  }
+  const said = { 'onsa.toml': files['onsa.toml'], 'main.onsa': 'pub flow patch(\n  m: () at event, // 鍵\n  k: F32 at event,\n) -> F32 at sample {\n  0.0\n}\n' };
+  refuses(said, { do: 'remove', box: 'k' }, /コメント/);
 });
 
 test('a box goes with its wires, and gets another name everywhere', () => {
@@ -314,7 +335,8 @@ test('any steps one after another leave whole code, and the other wires as they 
       const say = `${JSON.stringify(step)}\n${t['main.onsa']}\n${text}`;
       assert.deepEqual(check(next).codes, [], say);
       const head = (code: string) => code.slice(code.indexOf('pub flow'), code.indexOf('sample {'));
-      if (step.do !== 'expose') assert.equal(head(text), head(t['main.onsa']!), say);
+      const inHead = step.do === 'expose' || step.do === 'remove' && shape.inputs.some((i) => i.name === step.box) || step.do === 'add' && !shape.inputs.some((i) => i.name === 'n');
+      if (!inHead) assert.equal(head(text), head(t['main.onsa']!), say);
       const [was, is] = [wires(t), new Set(wires(next))];
       const name = (e: { box: string; port: number }, side: 'outs' | 'ins') => {
         const port = boxes.find((b) => b.id === e.box)![side][e.port]!;

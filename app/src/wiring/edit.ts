@@ -290,6 +290,40 @@ class Draft {
   }
 
   /** A new last input of the flow. */
+  /** Out of the head of the flow, with its attributes, once nothing reads it. */
+  #removeInput(name: string): undefined {
+    if ([...this.#lines.flatMap((l) => l.slots), ...this.#out].some((s) => s.reads.some((r) => r.name === name))) throw new Trouble(`${name} は、まだ使われています。つながっている線を外すか、つなぎ先の箱を消してください`);
+    const text = this.#source;
+    const trouble = new Trouble('flow の見出しを読めないので、コードで消してください');
+    const open = headOf(text, this.#range(this.#shape.name_span).to);
+    if (open === undefined) throw trouble;
+    const at = this.#range(this.#shape.inputs.find((i) => i.name === name)!.span).from;
+    // The commas and the end of the inputs, outside of all brackets and strings.
+    let [from, depth] = [open, 0];
+    for (let i = open; i < text.length; i++) {
+      const c = text[i]!;
+      if (text.startsWith('//', i)) throw new Trouble('見出しにコメントがあるので、コードで消してください');
+      if (c === '"') while (++i < text.length && text[i] !== '"') { if (text[i] === '\\') i++; }
+      else if ('([{'.includes(c)) depth++;
+      else if (depth > 0 && ')]}'.includes(c)) depth--;
+      else if (depth === 0 && (c === ',' || c === ')')) {
+        if (i > at) {
+          // The last one takes the comma before it along, when there is none after it.
+          const first = from === open;
+          if (c === ',') {
+            const rest = first ? /^(?:\s*(?=\))|[ \t]*(?!\n))/.exec(text.slice(i + 1))?.[0].length ?? 0 : 0;
+            this.#edits.push({ from, to: i + 1 + rest, insert: '' });
+          } else {
+            this.#edits.push({ from: first ? from : from - 1, to: first ? i : text.slice(0, i).trimEnd().length, insert: '' });
+          }
+          return;
+        }
+        from = i + 1;
+      }
+    }
+    throw trouble;
+  }
+
   #input(attribute: string, words: string): void {
     const text = this.#source;
     const open = headOf(text, this.#range(this.#shape.name_span).to);
@@ -347,7 +381,7 @@ class Draft {
 
   #remove(id: string): undefined {
     const box = this.#boxes.get(id);
-    if (box?.kind === 'input') throw new Trouble('入力は flow の見出しにあるので、コードで消してください');
+    if (box?.kind === 'input') return this.#removeInput(id);
     if (box?.kind === 'output') throw new Trouble('出力の箱は消せません');
     const line = this.#lineOf(id);
     if (!line) throw new Trouble('この箱はもうありません');
