@@ -204,15 +204,14 @@ function drag(handle: Element, x: number, y: number) {
   hand('pointerup', 10 + x, 10 + y);
 }
 
-test('the diagram of a flow comes beside its window, follows the code and is kept', async () => {
+test('the diagram of a flow is a face of its window, follows the code and is kept', async () => {
   const folder = await open();
   await page.click('.window.front button', '図');
   assert.equal(ids().length, 10);
   assert.equal(page.root.querySelectorAll('.wire').length, 11);
   assert.equal(page.root.querySelectorAll('.wire.back').length, 1);
-  const window = page.find('.window');
-  const right = parseFloat(window.style.left) + parseFloat(window.style.width);
-  for (const id of ids()) assert.ok(placeOf(id!)[0]! > right, 'not under the window');
+  assert.deepEqual(['コード', '図', 'GUI'].map((t) => page.find('.window.front > .bar [role=tab]', t).getAttribute('aria-selected')), ['false', 'true', 'false']);
+  assert.ok(page.find('.window.front').contains(page.find('.diagram')));
 
   const [x, y] = placeOf('osc1') as [number, number];
   const wire = () => page.find('.wire[data-from=osc1]').getAttribute('d');
@@ -221,7 +220,7 @@ test('the diagram of a flow comes beside its window, follows the code and is kep
   assert.deepEqual(placeOf('osc1'), [x + 15, y + 40]);
   assert.notEqual(wire(), before);
   await page.app.save();
-  assert.equal(kept(folder).diagram, 'main.main_patch');
+  assert.equal(kept(folder).windows[0]!.face, 'diagram');
   assert.deepEqual(kept(folder).boxes['main.main_patch']!.osc1, { x: x + 15, y: y + 40 });
 
   main().replace('let osc1 =', 'let source =');
@@ -240,20 +239,19 @@ test('the diagram of a flow comes beside its window, follows the code and is kep
   main().replace('split~(filter2)', 'split~(filter2');
   await page.app.save();
   assert.equal(ids().length, 10);
-  assert.match(page.find('.under-bar').textContent!, /前の図/);
+  assert.match(page.find('.tools').textContent!, /前の図/);
   main().replace('split~(filter2', 'split~(filter2)');
   await page.app.save();
-  assert.doesNotMatch(page.find('.under-bar').textContent!, /前の図/);
+  assert.doesNotMatch(page.find('.tools').textContent!, /前の図/);
 
   const places = ids().map((id) => [id, placeOf(id!)]);
   page = await openPage();
   pages.push(page);
   await openAgain(folder);
   assert.deepEqual(ids().map((id) => [id, placeOf(id!)]), places);
-  await page.click('[aria-label=図を閉じる]');
+  await page.click('.window.front .close');
   assert.deepEqual(ids(), []);
   await page.app.save();
-  assert.equal(kept(folder).diagram, undefined);
   assert.equal(Object.keys(kept(folder).boxes['main.main_patch']!).length, 10, 'for the next time');
 });
 
@@ -291,10 +289,9 @@ test('an open box has the code of its part, and the wires stay on it', async () 
 test('a box that is chosen shows its line', async () => {
   await open();
   await page.click('.window.front button', '図');
-  await page.click('.window.front [role=tab]', 'GUI');
   box('split1').querySelector<HTMLElement>('.head')!.click();
   assert.equal(box('split1').classList.contains('chosen'), true);
-  await page.click('.actions button', 'コード');
+  await page.click('.actions button', '行を見る');
   assert.equal(main().selected, 'let split1 = split~(filter2)');
   assert.equal(page.find('.window.front [aria-selected=true]').textContent, 'コード');
 });
@@ -389,17 +386,15 @@ test('a wire and a box are taken away, and a box that comes back stands where it
   assert.deepEqual(placeOf('filter1'), place);
 });
 
-test('a new box, its name and a number, without a window of the flow', async () => {
+test('a new box, its name and a number', async () => {
   const folder = await open();
   await page.click('.window.front button', '図');
-  await page.click('.window.front .close');
-  const choice = page.find('.under-bar select') as HTMLSelectElement;
+  const choice = page.find('.tools select') as HTMLSelectElement;
   assert.deepEqual([...choice.options].map((o) => o.value), ['', 'parts.osc~', 'parts.filter~', 'parts.split~', 'expr', 'prev', 'delay', 'vdelay']);
   choice.value = 'parts.filter~';
   choice.dispatchEvent(new Event('change'));
   await settled(() => ids().includes('filter3'), 'the box');
   assert.equal(box('filter3').classList.contains('chosen'), true);
-  assert.equal(page.root.querySelector('.window'), null);
 
   const place = placeOf('filter3');
   keyIn(diagram(), 'Enter');
@@ -419,7 +414,6 @@ test('a new box, its name and a number, without a window of the flow', async () 
   await page.app.save();
   await page.app.save();
   assert.match(folder.files.get('main.onsa')!, /let bright = filter~\(0\.0, 1200\.0\)\n  let _ = bright\n/);
-  // Without a window the history is there all the same.
   keyIn(diagram(), 'z', { code: 'KeyZ', metaKey: true });
   await settled(() => box('bright').textContent!.includes('800.0'), 'the undo');
 });
@@ -441,9 +435,8 @@ test('the knob of a part is heard at once, is written when it is let go, and mak
   const parts = files['parts.onsa'].replace('let q = p + f0 / sample_rate()', 'let r = p + f0 / sample_rate()\n  let q = if r >= 1.0 { r - 1.0 } else { r }');
   const folder = await open({ ...files, 'parts.onsa': parts, 'main.onsa': files['main.onsa'].replace('osc~(pitch)', 'osc~(900.0)') });
   await page.click('.window.front button', '図');
-  await page.click('.window.front .close');
-  await page.click('.under-bar .play');
-  await settled(() => page.find('.under-bar .play').classList.contains('on'), 'a sound');
+  await page.click('.window.front .play');
+  await settled(() => page.find('.window.front .play').classList.contains('on'), 'a sound');
   const level = async () => {
     await page.audio.render(400);
     const [left] = [...(await page.audio.render(400)).values()].at(-1)!;
@@ -477,8 +470,8 @@ test('the knob of a part is heard at once, is written when it is let go, and mak
   // A knob of the flow itself is the same here and there.
   box('filter1').querySelector('button')!.click();
   assert.match(box('filter1').querySelector('.knobs')!.textContent!, /= cutoff/);
-  await page.click('.under-bar .play');
-  assert.equal(page.find('.under-bar .play').textContent, '▶ 鳴らす');
+  await page.click('.window.front .play');
+  assert.equal(page.find('.window.front .play').textContent, '▶ 鳴らす');
 });
 
 test('a knob of a part becomes one of the flow', async () => {
@@ -490,4 +483,40 @@ test('a knob of a part becomes one of the flow', async () => {
   assert.match(text(), /  cutoff: F32 at param,\n  @param\(min: 20\.0, max: 8000\.0, default: 500\.0, id: "filter2\.cutoff"\)\n  filter2_cutoff: F32 at param,\n\) ->/);
   await settled(() => ids().includes('filter2_cutoff'), 'the input');
   await settled(() => /= filter2_cutoff/.test(box('filter2').textContent!), 'the knob of the flow');
+});
+
+test('each window has its own diagram, and a part is opened from one', async () => {
+  const folder = await open();
+  await page.click('.window.front button', '図');
+  box('filter1').querySelector<HTMLElement>('.head')!.click();
+  await page.click('.actions button', '別に開く');
+  assert.equal(page.find('.window.front').getAttribute('aria-label'), 'parts.filter');
+  await page.click('.window.front button', '図');
+  const inside = (label: string) => [...page.root.querySelectorAll(`.window[aria-label="${label}"] .box`)].map((b) => b.getAttribute('data-id'));
+  assert.equal(inside('main.main_patch').length, 10);
+  assert.ok(inside('parts.filter').includes('cutoff'));
+  // The keys go to the diagram that they are pressed in.
+  const first = page.find('.window[aria-label="main.main_patch"]');
+  const before = text();
+  first.querySelector<HTMLElement>('.box[data-id=spare] .head')!.click();
+  keyIn(first.querySelector('.diagram')!, 'Delete');
+  await settled(() => !inside('main.main_patch').includes('spare'), 'the box is gone');
+  assert.notEqual(text(), before);
+  drag(page.find('.window[aria-label="parts.filter"] .box[data-id=cutoff] .head'), 5, 5);
+  await page.app.save();
+  assert.deepEqual(Object.keys(kept(folder).boxes).sort(), ['main.main_patch', 'parts.filter']);
+});
+
+test('the hand moves a box as far as it goes itself, however large the diagram is seen', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  const scroll = page.find('.wiring');
+  const wheel = Object.assign(new Event('wheel', { bubbles: true, cancelable: true }), { ctrlKey: true, deltaY: 200 * Math.LN2, clientX: 0, clientY: 0 });
+  scroll.dispatchEvent(wheel);
+  assert.equal(wheel.defaultPrevented, true);
+  assert.equal(page.find('[aria-label=図の大きさ]').textContent, '50%');
+  assert.match(page.find('.diagram').style.transform, /scale\(0\.5/);
+  const [x, y] = placeOf('osc1') as [number, number];
+  drag(box('osc1').querySelector('.head')!, 10, 20);
+  assert.deepEqual(placeOf('osc1'), [x + 20, y + 40]);
 });

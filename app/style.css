@@ -60,10 +60,22 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .stage { position: relative; overflow: auto; min-width: 0; min-height: 0; }
 .stage > .note { padding: 12px; }
 .surface { position: relative; isolation: isolate; }
-.under-bar { position: sticky; top: 0; left: 0; width: max-content; z-index: 1; }
-.under-bar .bar { padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); border-top: 0; border-left: 0; border-radius: 0 0 8px 0; }
-.filled .under-bar, .filled .diagram { display: none; }
-.diagram { position: absolute; inset: 0; z-index: 0; }
+/* Windows in the grid: they fill the stage, with a line between them that a hand can take. */
+.stage.grid { overflow: hidden; }
+.grid > .surface { position: absolute; inset: 0; }
+.line { position: absolute; z-index: 1000; touch-action: none; }
+.line.upright { cursor: col-resize; }
+.line.level { cursor: row-resize; }
+.line:hover, .line:active { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.drop { position: absolute; z-index: 1001; border: 2px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
+.grid .window > .corner, .filled .line { display: none; }
+[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+/* The diagram of a flow, in its window. */
+.wiring-face { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.tools button, .tools select { padding: 1px 8px; }
+.wiring { flex: 1; min-height: 0; position: relative; overflow: auto; overscroll-behavior: contain; background: var(--back); }
+.diagram { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .diagram.old { opacity: .55; }
 .wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .wire { fill: none; stroke: var(--text); stroke-width: 1.6; opacity: .65; }
@@ -120,7 +132,7 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .filled .surface { width: 100% !important; height: 100% !important; }
 .filled .window:not(.full) { display: none; }
 .filled .window.full { inset: 0; width: auto !important; height: auto !important; left: 0 !important; top: 0 !important; border-radius: 0; }
-.filled .corner { display: none; }
+.filled .window > .corner { display: none; }
 .filled .bar { cursor: default; }
 .window h2 { font-size: 14px; }
 .window [role=tablist] { display: flex; margin-left: auto; }

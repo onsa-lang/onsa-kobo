@@ -20,10 +20,12 @@ interface Built {
 /** What a window builds: the sources, with the knobs of the parts in them (src/wiring/knobs.ts). */
 export type Source = Heard;
 
+export type WindowFace = 'code' | 'diagram' | 'gui';
+
 export class FlowWindow {
   /** `dsp.voice`. It changes with the name of its file. */
   flow: string;
-  face: 'code' | 'gui' = 'code';
+  face: WindowFace = 'code';
   #compiler: Pick<CompilerClient, 'request'>;
   #audio: Audio;
   #source: () => Promise<Source>;
@@ -116,7 +118,7 @@ export class FlowWindow {
     this.#playing?.voice.send(input, value);
   }
 
-  setFace(face: 'code' | 'gui'): void {
+  setFace(face: WindowFace): void {
     this.face = face;
     this.#tell();
   }

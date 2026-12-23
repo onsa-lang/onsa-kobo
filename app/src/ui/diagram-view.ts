@@ -1,4 +1,4 @@
-// The boxes and the wires on the surface, under the windows (KD-19). It draws a diagram at its places, and tells
+// The boxes and the wires of a diagram. It draws a diagram at its places, and tells
 // what a hand does in it: it changes no code itself.
 import type { Box, BoxPlace, Diagram, Face, Places, Wire } from '../wiring/diagram.ts';
 import { BOX, inletAt, inletNear, outletAt, outletNear, sizeOf } from '../wiring/diagram.ts';
@@ -47,6 +47,8 @@ export class DiagramView {
   /** Takes the keys while something in it is chosen. */
   readonly element = h('div', { class: 'diagram', tabindex: '-1' });
   places: Places = {};
+  /** How large it is seen. The hand moves in the pixels of the screen, and the places are those of a scale of 1. */
+  scale = 1;
   #around: Around;
   #wires = svg('svg', { class: 'wires', 'aria-hidden': 'true' });
   #diagram: Diagram = { boxes: [], wires: [] };
@@ -77,7 +79,7 @@ export class DiagramView {
     return [...this.#drawn.values()].find((d) => d.inside === inside)?.box.id;
   }
 
-  /** The places that boxes take on the surface. */
+  /** The places that the boxes take. */
   get taken(): { x: number; y: number; width: number; height: number }[] {
     return this.#diagram.boxes.map((box) => ({ ...this.places[box.id]!, ...sizeOf(box, this.places[box.id]) }));
   }
@@ -170,7 +172,7 @@ export class DiagramView {
       this.#around.grown(true);
       return {
         // The code may have changed under the hand.
-        move: (x: number, y: number) => { if (this.places[id]) this.#move(id, to(from, x, y)); },
+        move: (x: number, y: number) => { if (this.places[id]) this.#move(id, to(from, x / this.scale, y / this.scale)); },
         end: () => {
           this.#around.grown(false);
           const now = this.places[id];
@@ -237,7 +239,7 @@ export class DiagramView {
       this.#around.grown(true);
       return {
         move: (x, y) => {
-          const end = { x: start.x + x, y: start.y + y };
+          const end = { x: start.x + x / this.scale, y: start.y + y / this.scale };
           other = side === 'out' ? inletNear(this.#diagram, this.places, end) : outletNear(this.#diagram, this.places, end);
           this.#aim(other, side === 'out' ? 'in' : 'out');
           const [a, b] = side === 'out' ? [start, end] : [end, start];

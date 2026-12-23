@@ -7,6 +7,8 @@ import { MemoryFolder } from '../src/project/memory.ts';
 import { Project } from '../src/project/project.ts';
 import { example } from './compiler.ts';
 import { peak } from './node-audio.ts';
+import type { Grid } from '../src/ui/grid.ts';
+import { columnsFor, movedTo, shares, under, withCell } from '../src/ui/grid.ts';
 import type { Page } from './page.ts';
 import { editorIn, openPage } from './page.ts';
 
@@ -36,7 +38,8 @@ const placeOf = (label: string) => {
   return [left, top, width, height].map(parseFloat);
 };
 const kept = (folder: MemoryFolder): Placed[] => readLayout(folder.files.get(LAYOUT)!).windows;
-const placed = (...windows: object[]) => writeLayout({ windows: windows as Placed[], boxes: {}, rest: {} });
+const placed = (...windows: object[]) => writeLayout({ windows: windows as Placed[], free: true, boxes: {}, rest: {} });
+const free = () => page.click('header button', '格子に並べる');
 function drag(handle: Element, x: number, y: number) {
   const hand = (type: string, clientX: number, clientY: number) => handle.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true }));
   hand('pointerdown', 100, 100);
@@ -105,6 +108,7 @@ test('the windows come back to where they were', async () => {
   assert.equal(folder.files.has(LAYOUT), false, 'what nobody placed is not written');
   await page.click('.sidebar button', 'voice');
   await page.click('.sidebar button', 'parts.onsa');
+  await free();
   const [x, y, width, height] = placeOf('voice.voice') as [number, number, number, number];
   drag(at('voice.voice').querySelector('.bar')!, 50, 30);
   assert.deepEqual(placeOf('voice.voice'), [x + 50, y + 30, width, height]);
@@ -163,6 +167,7 @@ test('a file that cannot be read is not written over', async () => {
   const folder = await open({ ...example('first'), [LAYOUT]: broken });
   assert.match(page.find('.notice').textContent!, /onsa-kobo\.json を読めない/);
   await page.click('.sidebar button', 'voice');
+  await free();
   drag(at('voice.voice').querySelector('.bar')!, 5, 5);
   await page.app.save();
   assert.equal(folder.files.get(LAYOUT), broken);
@@ -199,6 +204,7 @@ test('a file with another name takes its windows along', async (t) => {
   await page.click('[role=tab]', 'GUI');
   await page.until(() => page.root.querySelector('.window.front .knob') !== null, 'knobs');
   page.find('.knob[data-id=gain] .dial').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+  await free();
   drag(at('voice.voice').querySelector('.bar')!, 11, 12);
   const place = placeOf('voice.voice');
   Object.assign(globalThis, { prompt: () => 'sub/song' });
@@ -287,8 +293,67 @@ test('a flow is written out beside the project, from its window and from its dia
   assert.deepEqual(Object.fromEntries(folder.files), example('first'), 'the project stays');
 
   await page.click('.window.front button', '図');
-  await choose('.under-bar', '1');
+  await choose('.window.front', '1');
   await page.until(() => folder.made.has('target/kobo/voice-voice-wasm/first_first.html'));
   await page.click('.notice button', '閉じる');
   assert.equal(notice(), '');
+});
+
+const share = (label: string) => {
+  const { left, top, width, height } = at(label).style;
+  return [left, top, width, height].map((v) => parseFloat(v.replace('calc(', '')));
+};
+
+test('the windows fill the page as a grid, and are moved and sized in it', async () => {
+  const folder = await open();
+  assert.deepEqual(share('echo.echo'), [0, 0, 100, 100]);
+  await page.click('.sidebar button', 'voice');
+  assert.deepEqual([share('echo.echo'), share('voice.voice')], [[0, 0, 50, 100], [50, 0, 50, 100]]);
+  await page.click('.sidebar button', 'keys');
+  assert.deepEqual([share('echo.echo'), share('voice.voice'), share('keys.keys')], [[0, 0, 50, 100], [50, 0, 50, 50], [50, 50, 50, 50]]);
+
+  // The line between the columns, on a page of 1200 by 700.
+  drag(page.find('.line.upright'), 120, 0);
+  assert.deepEqual([share('echo.echo'), share('voice.voice')], [[0, 0, 60, 100], [60, 0, 40, 50]]);
+  drag(page.find('.line.level'), 0, 9999);
+  assert.ok(share('keys.keys')[3]! > 10, 'never too small to take hold of');
+  // Let go in the middle of another one: they change places.
+  drag(at('echo.echo').querySelector('.bar')!, 800, 100);
+  assert.deepEqual([share('echo.echo')[0], share('voice.voice')], [60, [0, 0, 60, 100]]);
+  // At the left side of one: a column of its own.
+  drag(at('keys.keys').querySelector('.bar')!, -80, 300);
+  assert.deepEqual([share('keys.keys'), share('voice.voice')], [[0, 0, 30, 100], [30, 0, 30, 100]]);
+  await page.app.save();
+  const before = labels().map((l) => share(l!));
+  page = await openPage();
+  pages.push(page);
+  await openAgain(folder);
+  assert.deepEqual(labels().map((l) => share(l!)), before);
+  page.find('.line.upright').dispatchEvent(new MouseEvent('dblclick'));
+  assert.deepEqual(share('keys.keys').map(Math.round), [0, 0, 33, 100]);
+
+  await free();
+  assert.equal(page.root.querySelector('.line'), null);
+  assert.match(at('voice.voice').style.left, /^\d+px$/);
+  await free();
+  assert.deepEqual(share('keys.keys').map(Math.round), [0, 0, 33, 100]);
+  // One that goes leaves its room to the others.
+  await page.click('.window[aria-label="keys.keys"] .close');
+  assert.deepEqual([share('voice.voice'), share('echo.echo')], [[0, 0, 50, 100], [50, 0, 50, 100]]);
+});
+
+test('the numbers of the grid', () => {
+  const view = { width: 1260, height: 760 };
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => columnsFor(n, view)), [1, 2, 2, 2, 3, 3]);
+  assert.equal(columnsFor(3, { width: 500, height: 1200 }), 1);
+  let grid: Grid = [];
+  for (const id of 'abcdef') grid = withCell(grid, id, view);
+  assert.deepEqual(grid.map((c) => c.cells.map((e) => e.id).join('')), ['ad', 'bc', 'ef']);
+  for (const side of ['left', 'right', 'top', 'bottom', 'middle'] as const) {
+    const next = movedTo(grid, 'a', 'd', side);
+    const all = [...shares(next).values()];
+    assert.equal(all.length, 6);
+    assert.ok(Math.abs(all.reduce((sum, s) => sum + s.width * s.height, 0) - 1) < 1e-9, `${side}: nothing is left free`);
+  }
+  assert.deepEqual(under(grid, 0.001, 0.2), { id: 'a', side: 'left' });
 });

@@ -281,11 +281,29 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       const time = await until('音が止まりません', () => loudness() === 0);
       return `全て止めて無音まで ${ms(time)}`;
     }],
-    ['ウィンドウを動かし、大きさを変える', async () => {
+    ['ウィンドウが、格子に並んで一画面に収まる', async () => {
+      const stage = find('.stage').getBoundingClientRect();
+      const all = () => [...root.querySelectorAll<HTMLElement>('.window')].map((w) => w.getBoundingClientRect());
+      const rects = all();
+      for (const [i, a] of rects.entries()) {
+        if (a.left < stage.left || a.top < stage.top || a.right > stage.right || a.bottom > stage.bottom) throw new Error(`${i + 1} 枚目がはみ出しています`);
+        if (rects.some((b, k) => k < i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)) throw new Error(`${i + 1} 枚目が重なっています`);
+      }
+      const line = find('.line.upright');
+      const { left, width } = line.getBoundingClientRect();
+      if (document.elementsFromPoint(left + width / 2, stage.top + 20).find((e) => !e.closest('dialog')) !== line) throw new Error('間の線に手が届きません');
+      drag(line, 40, 0);
+      const moved = line.getBoundingClientRect().left - left;
+      if (Math.abs(moved - 40) > 1) throw new Error(`線が 40 px でなく ${moved.toFixed(1)} px 動きました`);
+      const wide = Math.max(...all().map((r) => r.width));
+      return `${rects.length} 枚。一番広い物は ${wide.toFixed(0)} px`;
+    }],
+    ['好きな場所に置いたウィンドウを動かし、大きさを変える', async () => {
+      find('header .tiled').click();
       const window = at('echo.echo');
       const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = window;
       drag(find('.window.front .bar'), 30, 20);
-      drag(find('.window.front .corner'), -40, -50);
+      drag(find('.window.front > .corner'), -40, -50);
       const now = [window.offsetLeft, window.offsetTop, window.offsetWidth, window.offsetHeight].join();
       if (now !== [x + 30, y + 20, width - 40, height - 50].join()) throw new Error(`${[x, y, width, height].join()} が ${now} になりました`);
       const { left, top } = window.getBoundingClientRect();
@@ -307,7 +325,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       try {
         await folder.write('onsa.toml', '[package]\nname = "p"\nedition = "2026"\n');
         await folder.write('a.onsa', '@export\npub flow a(x: F32 at sample) -> F32 at sample {\n  x\n}\n\npub flow b(x: F32 at sample) -> F32 at sample {\n  x\n}\n');
-        await folder.write(LAYOUT, '{ "version": 1, "windows": [{ "flow": "a.a", "x": 20, "y": 30, "width": 400, "height": 300, "face": "gui" }] }');
+        await folder.write(LAYOUT, '{ "version": 1, "free": true, "windows": [{ "flow": "a.a", "x": 20, "y": 30, "width": 400, "height": 300, "face": "gui" }] }');
         await app.open(folder);
         if (places() !== 'a.a,20,30,400,300') throw new Error(`書いた場所と違います: ${places()}`);
         find('.sidebar button', 'b').click();
@@ -349,7 +367,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       await app.open(new MemoryFolder('p', manyBoxes(100)));
       await until('flow が並びません', () => root.querySelector('.window') !== null);
       const from = performance.now();
-      find('.window.front .bar button', '図').click();
+      find('.window.front > .bar [role=tab]', '図').click();
       if (root.querySelectorAll('.box').length < 100) throw new Error(`箱が ${root.querySelectorAll('.box').length} 個です`);
       const made = performance.now() - from;
       await new Promise(requestAnimationFrame);
@@ -359,11 +377,11 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       const start = performance.now();
       for (let i = 0; i < 30; i++) drag(head, i % 2 ? 9 : -9, 0);
       const moved = (performance.now() - start) / 60;
-      const play = find('.under-bar .play');
+      const play = find('.window.front .play');
       play.click();
       const built = await until('音が出ません', () => play.classList.contains('on'), 30_000);
       play.click();
-      find('[aria-label="図を閉じる"]').click();
+      find('.window.front > .bar [role=tab]', 'コード').click();
       if (shown > 3000) throw new Error(`描くのに ${ms(shown)} かかりました`);
       return `作るのに ${ms(made)}、画面に出るまで ${ms(shown)}、箱を動かす一回 ${moved.toFixed(1)} ms、押してから鳴るまで ${ms(built)}`;
     }],
@@ -371,7 +389,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       find('header button', '見本').click();
       await until('見本が開きません', () => root.querySelector('.window[aria-label="echo.echo"]') !== null);
       find('.sidebar button', 'voice').click();
-      find('.window.front .bar button', '図').click();
+      find('.window.front > .bar [role=tab]', '図').click();
       await until('箱が出ません', () => root.querySelector('.box') !== null);
       const box = (id: string) => find(`.box[data-id="${id}"]`);
       const boxes = [...root.querySelectorAll<HTMLElement>('.box')];
@@ -381,10 +399,13 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       }
       // The ends of the wires are computed and not measured: they have to meet the boxes and rows of the style sheet.
       const off = () => {
-        const origin = find('.wires').getBoundingClientRect();
+        const wires = find('.wires');
+        const origin = wires.getBoundingClientRect();
+        // The diagram may be seen smaller than it is.
+        const scale = origin.width / Number(wires.getAttribute('width'));
         const far = (id: string, side: 'left' | 'right', x: number, y: number) => {
-          const heights = [...box(id).querySelectorAll('.head, .row')].map((e) => e.getBoundingClientRect()).map((r) => Math.abs((r.top + r.bottom) / 2 - origin.top - y));
-          return Math.max(Math.abs(box(id).getBoundingClientRect()[side] - origin.left - x), Math.min(...heights));
+          const heights = [...box(id).querySelectorAll('.head, .row')].map((e) => e.getBoundingClientRect()).map((r) => Math.abs((r.top + r.bottom) / 2 - origin.top - scale * y));
+          return Math.max(Math.abs(box(id).getBoundingClientRect()[side] - origin.left - scale * x), Math.min(...heights));
         };
         return Math.max(...[...root.querySelectorAll<SVGElement>('.wire')].map((w) => {
           const at = w.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number);
@@ -394,22 +415,22 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       const wires = root.querySelectorAll('.wire').length;
       if (boxes.length !== 8 || wires !== 8) throw new Error(`箱が ${boxes.length} 個、線が ${wires} 本です`);
       const { offsetLeft: x, offsetTop: y } = box('src');
-      drag(find('.box[data-id=src] .head'), 25, 40);
+      const scale = box('src').getBoundingClientRect().width / box('src').offsetWidth;
+      drag(find('.box[data-id=src] .head'), 25 * scale, 40 * scale);
       if (box('src').offsetLeft !== x + 25 || box('src').offsetTop !== y + 40) throw new Error('箱が動きません');
       find('.box[data-id=src] button').click();
       await until('箱の中にコードが出ません', () => root.querySelector('.box[data-id=src] .cm-line .cm-keyword') !== null);
       if (box('src').offsetHeight < 200) throw new Error('箱が開いていません');
       const worst = off();
       if (worst > 2) throw new Error(`線の端が、箱から ${worst.toFixed(1)} px ずれています`);
-      find('[aria-label="図を閉じる"]').click();
-      if (root.querySelector('.box')) throw new Error('図が閉じません');
-      return `箱 ${boxes.length} 個、線 ${wires} 本、線の端のずれ ${worst.toFixed(1)} px`;
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `箱 ${boxes.length} 個、線 ${wires} 本、見える大きさ ${(100 * scale).toFixed(0)}%、線の端のずれ ${worst.toFixed(1)} px`;
     }],
     ['図から線を引くとコードが変わり、取り消すと戻る', async () => {
       find('.sidebar button', 'voice').click();
       const code = () => app.source('voice.onsa');
       const before = code();
-      find('.window.front .bar button', '図').click();
+      find('.window.front > .bar [role=tab]', '図').click();
       await until('箱が出ません', () => root.querySelector('.box') !== null);
       const dot = (id: string, side: string, port: number) => root.querySelectorAll<HTMLElement>(`.box[data-id="${id}"] .dot.${side}`)[port]!;
       const [from, to] = [dot('vowel_f1', 'out', 0), dot('f2', 'in', 2)];
@@ -423,16 +444,16 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       if (!code()?.includes('vowel_f2, vowel_f1)')) throw new Error('コードが違います');
       find('.diagram').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
       await until('取り消しで戻りません', () => code() === before && root.querySelector('.wire[data-from=vowel_f1][data-to=f2]') === null);
-      find('[aria-label="図を閉じる"]').click();
+      find('.window.front > .bar [role=tab]', 'コード').click();
       return `放してから線が出るまで ${ms(time)}`;
     }],
     ['箱の中のつまみを回すと、切れずにすぐ聞こえる', async () => {
       find('.sidebar button', 'voice').click();
       const code = () => app.source('voice.onsa');
       const before = code();
-      find('.window.front .bar button', '図').click();
+      find('.window.front > .bar [role=tab]', '図').click();
       await until('箱が出ません', () => root.querySelector('.box[data-id=f1]') !== null);
-      const play = find('.under-bar .play');
+      const play = find('.window.front .play');
       play.click();
       await until('音が出ません', () => loudness() > 0.3);
       await pause(300);
@@ -461,7 +482,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       await until('取り消しで戻りません', () => code() === before && field.value === '80');
       play.click();
       await until('音が止まりません', () => loudness() === 0);
-      find('[aria-label="図を閉じる"]').click();
+      find('.window.front > .bar [role=tab]', 'コード').click();
       return `回してから音が変わるまで ${ms(time)}`;
     }],
     ['保存していない変更が残っていない', async () => {
