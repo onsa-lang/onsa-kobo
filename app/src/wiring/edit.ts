@@ -23,8 +23,15 @@ export type Step =
   /** The number of a part becomes a knob of the flow itself. `called` is the flow of the part. */
   | { do: 'expose'; to: End; called: FlowShape }
   | { do: 'add'; what: FlowShape | Delay | 'expr' }
+  /** A new input of the flow itself. */
+  | { do: 'input'; kind: InputKind }
+  /** What the `@param` of an input says, by its keys. */
+  | { do: 'knob'; input: string; keys: Partial<Record<KnobKey, string>> }
   | { do: 'remove'; box: string }
   | { do: 'rename'; box: string; name: string };
+
+export type InputKind = 'knob' | 'switch' | 'sound' | 'keys' | 'trigger';
+export type KnobKey = 'min' | 'max' | 'default' | 'unit';
 
 export type Delay = 'prev' | 'delay' | 'vdelay';
 
@@ -32,16 +39,39 @@ export interface Done {
   text: string;
   /** The box that is new or has another name now. */
   box?: string;
+  /** The other files, where the calls of the flow got what its new inputs ask for. */
+  others?: Tree;
+  /** The flows that call it and have to be mended in the code: nothing here knows which events they should give. */
+  open?: string[];
 }
+
+/** One more at the end, `undefined` when it cannot be known what it is, or one less. */
+type NewArgs = { add: string | undefined } | { remove: number };
 
 /** Why a step cannot be written into the code, for the user to read. */
 export class Trouble extends Error {}
 
-/** The text of the file of `shape` after the step. `files` are those that the shapes were made from. */
-export function edit(shape: FlowShape, files: Tree, step: Step): Done {
+/**
+ * The text of the file of `shape` after the step. `files` are those that the shapes were made from. In `shapes` are
+ * the flows that may call this one.
+ */
+export function edit(shape: FlowShape, files: Tree, step: Step, shapes: readonly FlowShape[] = []): Done {
   const draft = new Draft(shape, files);
   const box = draft.take(step);
-  return { text: draft.text(), ...(box === undefined ? {} : { box }) };
+  const { args } = draft;
+  const changes = new Map([[shape.file, draft.changes()]]);
+  const callers = args ? shapes.filter((s) => s.path !== shape.path && [...s.lets.map((l) => l.value), s.output].some((v) => v?.kind === 'flow' && v.flow === shape.path)) : [];
+  const open = args && 'add' in args && args.add === undefined ? callers.map((s) => s.name) : [];
+  if (args && open.length === 0) {
+    for (const caller of callers) {
+      const other = new Draft(caller, files);
+      other.pass(shape.path, args);
+      changes.set(caller.file, [...(changes.get(caller.file) ?? []), ...other.changes()]);
+    }
+  }
+  const texts = Object.fromEntries([...changes].map(([file, edits]) => [file, apply(files[file]!, edits, 0, files[file]!.length)]));
+  const { [shape.file]: text, ...others } = texts;
+  return { text: text!, ...(box === undefined ? {} : { box }), ...(Object.keys(others).length > 0 && { others }), ...(open.length > 0 && { open }) };
 }
 
 type Kind = Omit<PortShape, 'name'>;
@@ -92,6 +122,14 @@ const DELAYS: Record<Delay, string> = { prev: 'prev~(0.0 at sample)', delay: 'de
 /** What the language takes as the name of a flow or of a value. */
 export const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
+/** The names are no words of C, for an exported flow gets a field with each of them. */
+const INPUTS: Record<InputKind, { name: string; ty: string; clock: string; keys?: Record<string, string> }> = {
+  knob: { name: 'knob', ty: 'F32', clock: 'param', keys: { min: '0.0', max: '1.0', default: '0.5' } },
+  switch: { name: 'enabled', ty: 'Bool', clock: 'param', keys: { default: 'false' } },
+  sound: { name: 'sound', ty: 'F32', clock: 'sample' },
+  keys: { name: 'm', ty: '', clock: 'event' },
+  trigger: { name: 'trigger', ty: '()', clock: 'event' },
+};
 const byLetters = (a: string, b: string) => (a < b ? -1 : 1);
 /** The last name of a path, and what is before it. */
 const cut = (path: string): [string, string] => [path.slice(0, Math.max(0, path.lastIndexOf('.'))), path.slice(path.lastIndexOf('.') + 1)];
@@ -133,6 +171,7 @@ function fullType(words: string, flow: FlowShape, files: Tree): FullType | undef
 }
 
 class Draft {
+  args: NewArgs | undefined;
   #shape: FlowShape;
   #files: Tree;
   #source: string;
@@ -140,7 +179,7 @@ class Draft {
   #lines: Line[];
   #out: Slot[];
   /** Changes of the text outside of lines that move, in any order. */
-  #edits: { from: number; to: number; insert: string }[] = [];
+  #edits: Edit[] = [];
   #before: Set<string>;
   /** What this file has to name now, by module. */
   #uses = new Map<string, string[]>();
@@ -168,6 +207,27 @@ class Draft {
     return box;
   }
 
+  /** The calls of a flow that has another input now, or one less. */
+  pass(called: string, change: NewArgs): void {
+    const values = [...this.#lines.map((l) => ({ value: this.#shape.lets[l.index!]!.value, slots: l.slots })), ...(this.#shape.output ? [{ value: this.#shape.output, slots: this.#out }] : [])];
+    for (const { value, slots } of values) {
+      if (value.kind !== 'flow' || value.flow !== called) continue;
+      const args = slots.slice(0, value.args.length);
+      if ('remove' in change) {
+        const gone = args[change.remove];
+        if (!gone) continue;
+        const [before, after] = [args[change.remove - 1], args[change.remove + 1]];
+        this.#edits.push({ from: before ? before.to : gone.from, to: before || !after ? gone.to : after.from, insert: '' });
+        gone.reads = [];
+      } else {
+        const last = args.at(-1);
+        const at = last ? last.to : this.#source.indexOf('(', this.#range(value.span).from) + 1;
+        this.#edits.push({ from: at, to: at, insert: `${last ? ', ' : ''}${change.add}` });
+      }
+    }
+    this.#keep();
+  }
+
   #take(step: Step): string | undefined {
     switch (step.do) {
       case 'connect': return this.#connect(step.from, step.to);
@@ -175,6 +235,8 @@ class Draft {
       case 'write': return this.#write(step.to, step.text);
       case 'expose': return this.#expose(step.to, step.called);
       case 'add': return this.#add(step.what);
+      case 'input': return this.#newInput(step.kind);
+      case 'knob': return this.#setKnob(step.input, step.keys);
       case 'remove': return this.#remove(step.box);
       case 'rename': return this.#rename(step.box, step.name);
     }
@@ -286,42 +348,97 @@ class Draft {
     }
     const order = ['min', 'max', 'default', 'step', 'unit', 'scale', 'label', 'id'];
     this.#input(written(Object.fromEntries(order.flatMap((k) => (keys[k] === undefined ? [] : [[k, keys[k]]])))), `${name}: ${ty} at param`);
+    this.args = { add: slot.text };
     this.#put(slot, name, []);
   }
 
   /** A new last input of the flow. */
-  /** Out of the head of the flow, with its attributes, once nothing reads it. */
+  /** Out of the head of the flow, with its attributes. What it gave to a knob or a sound is then a number: that of its `default`. */
   #removeInput(name: string): undefined {
-    if ([...this.#lines.flatMap((l) => l.slots), ...this.#out].some((s) => s.reads.some((r) => r.name === name))) throw new Trouble(`${name} は、まだ使われています。つながっている線を外すか、つなぎ先の箱を消してください`);
+    const index = this.#shape.inputs.findIndex((i) => i.name === name);
+    const zero = this.#default(this.#shape, index);
+    const { from, to, first, comma } = this.#segment(name);
+    for (const line of [...this.#lines]) {
+      const gone = (slot: Slot) => slot.reads.filter((r) => r.name === name);
+      if (line.id === undefined && gone(line.slots[0]!).length > 0) this.#drop(line);
+      else for (const slot of line.slots) this.#unread(slot, gone(slot), line, zero);
+    }
+    for (const slot of this.#out) this.#unread(slot, slot.reads.filter((r) => r.name === name), undefined, zero);
     const text = this.#source;
-    const trouble = new Trouble('flow の見出しを読めないので、コードで消してください');
+    if (comma) {
+      const rest = first ? /^(?:\s*(?=\))|[ \t]*(?!\n))/.exec(text.slice(to + 1))?.[0].length ?? 0 : 0;
+      this.#edits.push({ from, to: to + 1 + rest, insert: '' });
+    } else {
+      // The last one takes the comma before it along.
+      this.#edits.push({ from: first ? from : from - 1, to: first ? to : text.slice(0, to).trimEnd().length, insert: '' });
+    }
+    this.args = { remove: index };
+  }
+
+  /** Where an input stands in the head: after the comma or the bracket before it, up to the one after it. */
+  #segment(name: string): { from: number; to: number; first: boolean; comma: boolean } {
+    const text = this.#source;
+    const trouble = new Trouble('flow の見出しを読めないので、コードで直してください');
     const open = headOf(text, this.#range(this.#shape.name_span).to);
-    if (open === undefined) throw trouble;
-    const at = this.#range(this.#shape.inputs.find((i) => i.name === name)!.span).from;
-    // The commas and the end of the inputs, outside of all brackets and strings.
+    const input = this.#shape.inputs.find((i) => i.name === name);
+    if (open === undefined || !input) throw trouble;
+    const at = this.#range(input.span).from;
     let [from, depth] = [open, 0];
     for (let i = open; i < text.length; i++) {
       const c = text[i]!;
-      if (text.startsWith('//', i)) throw new Trouble('見出しにコメントがあるので、コードで消してください');
+      if (text.startsWith('//', i)) throw new Trouble('見出しにコメントがあるので、コードで直してください');
       if (c === '"') while (++i < text.length && text[i] !== '"') { if (text[i] === '\\') i++; }
       else if ('([{'.includes(c)) depth++;
       else if (depth > 0 && ')]}'.includes(c)) depth--;
       else if (depth === 0 && (c === ',' || c === ')')) {
-        if (i > at) {
-          // The last one takes the comma before it along, when there is none after it.
-          const first = from === open;
-          if (c === ',') {
-            const rest = first ? /^(?:\s*(?=\))|[ \t]*(?!\n))/.exec(text.slice(i + 1))?.[0].length ?? 0 : 0;
-            this.#edits.push({ from, to: i + 1 + rest, insert: '' });
-          } else {
-            this.#edits.push({ from: first ? from : from - 1, to: first ? i : text.slice(0, i).trimEnd().length, insert: '' });
-          }
-          return;
-        }
+        if (i > at) return { from, to: i, first: from === open, comma: c === ',' };
         from = i + 1;
       }
     }
     throw trouble;
+  }
+
+  #newInput(kind: InputKind): string {
+    const { name, ty, clock, keys } = INPUTS[kind];
+    const fresh = this.#fresh(name);
+    this.#input(keys ? written(keys) : '', `${fresh}: ${kind === 'keys' ? `${this.#named('std', 'midi')}.Message` : ty} at ${clock}`);
+    if (keys?.default !== undefined) this.args = { add: keys.default };
+    else this.args = { add: clock === 'sample' ? '0.0' : undefined };
+    return fresh;
+  }
+
+  /** Other words in the `@param` of an input. An empty one takes the key away. */
+  #setKnob(name: string, words: Partial<Record<KnobKey, string>>): undefined {
+    const index = this.#shape.inputs.findIndex((i) => i.name === name);
+    const { ty = '', clock } = this.#shape.inputs[index] ?? {};
+    const { from, to } = this.#segment(name);
+    const old = /@param\((?:"(?:[^"\\]|\\.)*"|[^"()])*\)/.exec(this.#source.slice(from, to));
+    const known = attributeOf(this.#shape, index, this.#files);
+    if (clock !== 'param' || !numeric(ty) || old && !known) throw new Trouble('このつまみは、コードで直してください');
+    const keys: Record<string, string> = { min: numberOf(0, ty), max: numberOf(1, ty), default: numberOf(0, ty), ...known };
+    for (const [key, value] of Object.entries(words)) {
+      const text = value.trim();
+      if (key === 'unit') {
+        if (text === '') delete keys.unit;
+        else keys.unit = JSON.stringify(text);
+      } else {
+        const number = Number(text.replaceAll('_', ''));
+        if (text === '' || !Number.isFinite(number) || !ty.startsWith('F') && !Number.isInteger(number)) throw new Trouble(`${ty.startsWith('F') ? '数' : '整数'}を書いてください`);
+        keys[key] = numberOf(number, ty);
+      }
+    }
+    const [min, max, start] = [keys.min, keys.max, keys.default].map((n) => Number(n!.replaceAll('_', ''))) as [number, number, number];
+    if (min >= max) throw new Trouble('最小は、最大より小さくしてください');
+    // The other number follows the one that was written.
+    if (start < min || start > max) {
+      if (words.default !== undefined) throw new Trouble('初めの値は、最小から最大の間にしてください');
+      keys.default = start < min ? keys.min! : keys.max!;
+    }
+    if (keys.scale === '"log"' && min <= 0) throw new Trouble('対数のつまみ（scale: "log"）の最小は、0 より大きくしてください');
+    const order = ['min', 'max', 'default', 'step', 'unit', 'scale', 'label', 'id'];
+    const made = written(Object.fromEntries([...order, ...Object.keys(keys).filter((k) => !order.includes(k))].flatMap((k) => (keys[k] === undefined ? [] : [[k, keys[k]]]))));
+    if (old) this.#edits.push({ from: from + old.index, to: from + old.index + old[0].length, insert: made });
+    else this.#edits.push({ from: this.#range(this.#shape.inputs[index]!.span).from, to: this.#range(this.#shape.inputs[index]!.span).from, insert: `${made} ` });
   }
 
   #input(attribute: string, words: string): void {
@@ -397,13 +514,14 @@ class Draft {
 
   #rename(id: string, name: string): string {
     const line = this.#lineOf(id);
-    if (!line) throw new Trouble('この箱の名前は、コードで変えてください');
+    const input = line ? undefined : this.#shape.inputs.find((i) => i.name === id);
+    if (!line && !input) throw new Trouble('この箱の名前は、コードで変えてください');
     if (name === id) return id;
-    if (line.names.length > 1) throw new Trouble('いくつもの名前に分けている箱です。コードで変えてください');
+    if (line && line.names.length > 1) throw new Trouble('いくつもの名前に分けている箱です。コードで変えてください');
     if (!NAME.test(name)) throw new Trouble('名前は、英小文字で始め、英小文字と数字と _ で書いてください');
     if (this.#has(name)) throw new Trouble(`${name} は、もう使われています`);
-    const { from, to } = this.#range(this.#shape.lets[line.index!]!.name_span);
-    const [old] = line.names;
+    const { from, to } = this.#range(input ? input.span : this.#shape.lets[line!.index!]!.name_span);
+    const [old] = input ? [id] : line!.names;
     if (this.#source.slice(from, to) !== (old ?? '_')) throw new Trouble('この箱の名前は、コードで変えてください');
     this.#edits.push({ from, to, insert: name });
     if (old !== undefined) {
@@ -416,7 +534,7 @@ class Draft {
     } else {
       this.#before.add(name);
     }
-    line.names = [name];
+    if (line) line.names = [name];
     return name;
   }
 
@@ -560,7 +678,8 @@ class Draft {
   }
 
   /** Takes reads out of an argument. What was added is gone; elsewhere zero stands for it. */
-  #unread(slot: Slot, gone: Reading[], line: Line | undefined): void {
+  /** `instead`: the number that stands where the name stood. */
+  #unread(slot: Slot, gone: Reading[], line: Line | undefined, instead?: string): void {
     if (gone.length === 0) return;
     let { text } = slot;
     let zeros = false;
@@ -582,7 +701,7 @@ class Draft {
         if (!whole && (!/^[\w.\s+\-*/^(),]*$/.test(slot.text) || /\b(?:if|match|par)\b/.test(slot.text))) {
           throw new Trouble(`${line?.names.join(', ') || (line ? '名前の無い箱' : '出力')} の式の中で使っているので、コードで直してください`);
         }
-        const zero = ZERO[(whole ? slot.port?.ty : undefined) ?? this.#typeOfRead(read) ?? 'F32'];
+        const zero = instead ?? ZERO[(whole ? slot.port?.ty : undefined) ?? this.#typeOfRead(read) ?? 'F32'];
         if (zero === undefined) throw new Trouble('外した後に渡す値が決まらないので、コードで直してください');
         if (whole && slot.port?.clock === 'event') throw new Trouble(`${slot.label} はイベントの入力で、空にはできません。ほかの線をつなぐか、箱を消してください`);
         text = before + zero + after;
@@ -708,6 +827,7 @@ class Draft {
     const fresh = this.#fresh(input.name);
     this.#made.set(wanted.path, fresh);
     this.#input('', `${fresh}: ${ty} at event`);
+    this.args = { add: undefined };
     return fresh;
   }
 
@@ -784,7 +904,8 @@ class Draft {
     return { from, to: end + 1 };
   }
 
-  text(): string {
+  /** All changes of the text, once the steps are done. */
+  changes(): Edit[] {
     this.#feedback();
     this.#writeUses();
     const { lets, output } = this.#shape;
@@ -837,7 +958,7 @@ class Draft {
       this.#edits.unshift({ from: open, to: start, insert: '\n' });
       this.#edits.push({ from: start, to: start, insert: indent }, { from: end, to: close, insert: `\n${/^\s*/.exec(head)![0]}` });
     }
-    return apply(this.#source, this.#edits, 0, this.#source.length);
+    return this.#edits;
   }
 
   /** `^` stands before a name exactly while its `let` is not above. */
@@ -878,7 +999,9 @@ function balanced(text: string): boolean {
 }
 
 /** The text from `from` to `to` with the changes in it. Those at one place go in the order they were made. */
-function apply(source: string, edits: readonly { from: number; to: number; insert: string }[], from: number, to: number): string {
+interface Edit { from: number; to: number; insert: string }
+
+function apply(source: string, edits: readonly Edit[], from: number, to: number): string {
   let text = '';
   let at = from;
   for (const e of edits.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from || a.to - b.to || a.i - b.i)) {

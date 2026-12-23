@@ -1,16 +1,16 @@
 // The face of a window that shows its flow as a diagram (KD-21): the boxes and the wires, the tools over them, and
 // what a hand does there, written into the code of the same window.
 import { Trouble, edit } from '../wiring/edit.ts';
-import type { Delay, Step } from '../wiring/edit.ts';
+import type { Delay, InputKind, KnobKey, Step } from '../wiring/edit.ts';
 import type { CheckResult } from '../compiler/checker.ts';
 import { toRange } from '../compiler/places.ts';
-import type { FlowShape } from '../compiler/protocol.ts';
+import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import { flowAt } from '../compiler/protocol.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
 import type { Box, Face, Places } from '../wiring/diagram.ts';
 import { BOX, diagramOf, follow, idsOf } from '../wiring/diagram.ts';
-import { partId, withKnobs } from '../wiring/knobs.ts';
+import { attributeOf, partId, withKnobs } from '../wiring/knobs.ts';
 import type { Port } from './box-face.ts';
 import { boxFace } from './box-face.ts';
 import type { CodePane } from './code-pane.ts';
@@ -41,6 +41,8 @@ export interface Site {
   /** By flow: those that it calls. */
   readonly children: Map<string, string[]>;
   hue(flow: string): number | undefined;
+  /** The other files go along with this one, also when its change is taken back or made again. */
+  along(file: string, text: string, others: Tree): void;
   /** Another box is chosen, or none. */
   picked(): void;
   knobs: KnobHands;
@@ -70,6 +72,15 @@ export class WiringFace {
     const flow = this.#site.check.shapes.find((s) => `${s.path}~` === what);
     void this.#step({ do: 'add', what: flow ?? what as Delay | 'expr' });
   } });
+  /** The inputs that the flow itself can get. */
+  #input = h('select', { 'aria-label': '入力を足す', title: 'この flow の入力を足す', onchange: () => {
+    const kind = this.#input.value as InputKind;
+    this.#input.value = '';
+    void this.#step({ do: 'input', kind });
+  } }, ...[['', '＋ 入力'], ['knob', 'つまみ'], ['switch', 'オン・オフ'], ['sound', '音'], ['keys', '鍵盤（MIDI）'], ['trigger', '合図（値の無いイベント）']]
+    .map(([value, label]) => h('option', { value }, label)));
+  /** Of the knob that is chosen: what its `@param` says. */
+  #fields: { input: string; all: Map<KnobKey, HTMLInputElement> } | undefined;
   #whole = h('button', { title: '図の全体が見える大きさにする（⌘ か Ctrl とホイール、またはピンチで変えられる）', onclick: () => {
     // Pressed again: as large as it is.
     this.#fits = !this.#fits;
@@ -113,7 +124,7 @@ export class WiringFace {
     });
     this.#room.append(this.view.element);
     this.element = h('div', { class: 'wiring-face' },
-      h('div', { class: 'tools' }, this.#choice, h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.draw({}); site.keep(); } }, '並べ直す'), this.#whole, this.#actions, this.#note),
+      h('div', { class: 'tools' }, this.#choice, this.#input, h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.draw({}); site.keep(); } }, '並べ直す'), this.#whole, this.#actions, this.#note),
       this.#scroll);
     this.#scroll.addEventListener('wheel', (e) => {
       // A pinch on a trackpad comes as a wheel with Ctrl.
@@ -163,6 +174,7 @@ export class WiringFace {
       return;
     }
     this.#drawChoice();
+    this.#drawFields();
     // Before the knobs are drawn: they show the numbers of the code.
     this.#model.adopt(withKnobs(shape, shapes, files).parts);
     const next = diagramOf(shape, files[shape.file] ?? '');
@@ -305,16 +317,18 @@ export class WiringFace {
     if (!shape || !whole()) return;
     let done: ReturnType<typeof edit>;
     try {
-      done = edit(shape, this.#site.check.files, step);
+      done = edit(shape, this.#site.check.files, step, this.#site.check.shapes);
     } catch (e) {
       if (!(e instanceof Trouble)) throw e;
       this.#site.say(e.message);
+      this.#drawFields();
       return;
     }
-    this.#site.say();
+    this.#site.say(done.open && `${done.open.join('、')} がこの flow を呼んでいます。新しいイベントの入力に何を渡すかを、そちらのコードで書いてください`);
     const { box } = done;
-    if (step.do === 'add' && box !== undefined) {
-      const rows = typeof step.what === 'string' ? 3 : step.what.inputs.length;
+    if (done.others) this.#site.along(file, done.text, done.others);
+    if ((step.do === 'add' || step.do === 'input') && box !== undefined) {
+      const rows = step.do === 'input' ? 0 : typeof step.what === 'string' ? 3 : step.what.inputs.length;
       const { scrollLeft: x, scrollTop: y, clientWidth: width, clientHeight: height } = this.#scroll;
       const { scale, taken } = this.view;
       this.#seen[box] = spotIn({ x: x / scale, y: y / scale, width: width / scale, height: height / scale }, taken, { width: BOX.width, height: BOX.head + BOX.row * rows + BOX.foot });
@@ -324,6 +338,8 @@ export class WiringFace {
     await this.#site.hear();
     if (box !== undefined && this.view.places[box]) this.view.choose({ box });
     this.#site.keep();
+    // Enter leaves the name as it is.
+    if (step.do === 'input' && box !== undefined && this.view.places[box]) this.view.rename(box);
   }
 
   async #undo(again: boolean): Promise<void> {
@@ -332,17 +348,47 @@ export class WiringFace {
     this.#site.keep();
   }
 
+  /** The `@param` of an input, when it is one with a range that can be written here. */
+  #rangeOf(input: string): Partial<Record<KnobKey, string>> | undefined {
+    const { shapes, files } = this.#site.check;
+    const shape = shapes.find((s) => s.path === this.#flow);
+    const index = shape?.inputs.findIndex((i) => i.name === input) ?? -1;
+    const { ty, clock } = shape?.inputs[index] ?? {};
+    if (!shape || clock !== 'param' || ty === undefined || ty === 'Bool') return undefined;
+    const { min = '', max = '', default: start = '', unit } = attributeOf(shape, index, files) ?? {};
+    return { min, max, default: start, unit: unit === undefined ? '' : JSON.parse(unit) as string };
+  }
+
+  /** The words of the code into the fields, but not under the hand. */
+  #drawFields(): void {
+    const range = this.#fields && this.#rangeOf(this.#fields.input);
+    if (range) for (const [key, field] of this.#fields!.all) if (document.activeElement !== field) field.value = range[key] ?? '';
+  }
+
+  #knobFields(input: string): HTMLElement | false {
+    if (!this.#rangeOf(input)) return false;
+    const labels: [KnobKey, string][] = [['min', '最小'], ['max', '最大'], ['default', '初め'], ['unit', '単位']];
+    const all = new Map(labels.map(([key]) => {
+      const field: HTMLInputElement = h('input', { class: key, 'aria-label': key, spellcheck: 'false', autocomplete: 'off', onchange: () => void this.#step({ do: 'knob', input, keys: { [key]: field.value } }) });
+      return [key, field];
+    }));
+    this.#fields = { input, all };
+    this.#drawFields();
+    return h('span', { class: 'range' }, ...labels.map(([key, label]) => h('label', {}, label, all.get(key))));
+  }
+
   #drawActions(): void {
+    this.#fields = undefined;
     const { chosen } = this.view;
     this.#site.picked();
     const button = (label: string, title: string, onclick: () => void) => h('button', { title, onclick }, label);
     if (!chosen) return put(this.#actions);
     if ('wire' in chosen) return put(this.#actions, button('線を外す', 'Delete', () => this.#removeChosen()));
     const box = this.view.diagram.boxes.find((b) => b.id === chosen.box);
-    const own = box?.kind !== 'input' && box?.kind !== 'output';
     const called = this.#site.check.shapes.find((s) => s.path === box?.flow);
     put(this.#actions,
-      own && button('名前', '名前を変える（Enter か、名前を二度押す）', () => this.view.rename(chosen.box)),
+      box?.kind === 'input' && this.#knobFields(box.id),
+      box?.kind !== 'output' && button('名前', '名前を変える（Enter か、名前を二度押す）', () => this.view.rename(chosen.box)),
       button('行を見る', 'コードのその行を見る', () => this.#reveal(chosen.box)),
       called && button('別に開く', `${called.name} のウィンドウを開く`, () => this.#site.openFlow(called.path)),
       box?.kind !== 'output' && button('消す', 'Delete', () => this.#removeChosen()));

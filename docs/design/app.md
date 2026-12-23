@@ -33,6 +33,7 @@ main ──> 全部と host/browser
 | `src/ui/box-face.ts` | 開いた箱の GUI の面。値は `FlowWindow` にあり、手を放した時に数をコードへ渡す |
 | `src/ui/diagram-view.ts` | 箱と線を描き、手の動きを `Step` にして渡す。コードは変えない |
 | `src/ui/surface.ts`、`grid.ts` | ウィンドウの面。格子に並べるか、好きな場所に置く。どれが手前か、動かす手。ウィンドウの中身を知らない。`grid.ts` は格子の割合の計算だけ |
+| `src/project/joint.ts` | いくつものファイルにまたがる一つの変更。一つのファイルの取り消しに、ほかのファイルを付いて行かせる |
 | `src/wiring/family.ts` | どの flow がどれを中に持つか。コンパイラの答えから毎回読む |
 | `src/ui/wiring-face.ts` | ウィンドウの図の面。箱の道具、見える大きさ、手の動きをコードに書く所。ページに頼む物は `Site` にまとめた |
 | `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、GUI の面）と、ファイルの物 |

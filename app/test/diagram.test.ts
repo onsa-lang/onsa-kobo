@@ -418,6 +418,57 @@ test('a new box, its name and a number', async () => {
   await settled(() => box('bright').textContent!.includes('800.0'), 'the undo');
 });
 
+test('a wire that is let go beside every box is gone', async () => {
+  await open();
+  await page.click('.window.front button', '図');
+  const hand = (type: string, by: number, e: EventTarget = dot('osc1', 'out')) => e.dispatchEvent(new PointerEvent(type, { clientX: by, clientY: by, pointerId: 1, button: 0, bubbles: true }));
+  const loose = () => page.root.querySelector('.loose');
+  hand('pointerdown', 0);
+  hand('pointermove', -300);
+  assert.ok(loose());
+  hand('pointerup', -300);
+  assert.equal(loose(), null);
+  // The box is drawn anew while the hand has the wire: the browser then tells the page, and not the dot that is gone.
+  hand('pointerdown', 0);
+  hand('pointermove', -300);
+  await page.app.save();
+  assert.ok(loose());
+  hand('pointerup', -300, document.body);
+  assert.equal(loose(), null);
+});
+
+test('a flow gets an input in the diagram, and so do those that call it; one undo takes both back', async () => {
+  await open();
+  const [before, parts] = [text(), page.app.source('parts.onsa')!];
+  await page.click('.sidebar button', 'filter');
+  await page.click('.window.front button', '図');
+  const windowOf = () => page.root.querySelector<HTMLElement>('.window[aria-label="parts.filter"]')!;
+  const kinds = page.find('.tools select[aria-label="入力を足す"]') as HTMLSelectElement;
+  kinds.value = 'knob';
+  kinds.dispatchEvent(new Event('change'));
+  await settled(() => page.root.querySelector('input.ask') !== null, 'the field for the name');
+  const field = page.find('input.ask') as HTMLInputElement;
+  assert.equal(field.value, 'knob');
+  field.value = 'depth';
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settled(() => ids().includes('depth'), 'the name');
+  assert.match(text(), /filter~\(osc1 \+ 0\.5 \* back, cutoff, 0\.5\)/);
+  assert.equal(page.find('.errors h2').textContent, '誤りはありません');
+
+  const max = windowOf().querySelector<HTMLInputElement>('.range input.max')!;
+  assert.equal(max.value, '1.0');
+  max.value = '4';
+  max.dispatchEvent(new Event('change'));
+  await settled(() => /max: 4\.0, default: 0\.5\) depth/.test(page.app.source('parts.onsa')!), 'the range');
+  await settled(() => max.value === '4.0', 'as in the code');
+  for (let i = 0; i < 3; i++) keyIn(windowOf().querySelector('.diagram')!, 'z', { code: 'KeyZ', metaKey: true });
+  await settled(() => page.app.source('parts.onsa') === parts, 'the undo');
+  assert.equal(text(), before);
+  keyIn(windowOf().querySelector('.diagram')!, 'z', { code: 'KeyZ', metaKey: true, shiftKey: true });
+  await settled(() => page.app.source('parts.onsa')!.includes('knob: F32'), 'the redo');
+  assert.notEqual(text(), before);
+});
+
 test('what cannot be is said, and the code stays', async () => {
   await open();
   await page.click('.window.front button', '図');

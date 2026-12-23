@@ -94,7 +94,11 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .box .dot::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; border: 1.5px solid var(--soft); background: var(--panel); }
 .box .dot:hover::after, .box .dot.aim::after { border-color: var(--accent); background: var(--accent); }
 .box .ask { position: absolute; left: -1px; right: -1px; width: auto; min-width: 100%; padding: 0 8px; border-color: var(--accent); border-radius: 4px; font: 12px var(--mono); z-index: 2; }
-.actions { display: flex; gap: 6px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.range { display: flex; gap: 6px; font-size: 12px; color: var(--soft); }
+.range label { display: flex; align-items: center; gap: 4px; }
+.range input { width: 58px; font: 12px var(--mono); }
+.range input.unit { width: 40px; }
 /* The measures are those of BOX in src/wiring/diagram.ts. */
 .box { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 22px; display: flex; flex-direction: column; }
 .box.input, .box.output { border-radius: 14px; }

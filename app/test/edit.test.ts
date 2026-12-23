@@ -202,7 +202,6 @@ test('what the language does not take is said, and nothing changes', () => {
   refuses(tree(), connect('split1', 0, '_out'), /欄の口（l、r）/);
   refuses(tree(), connect('n', 2, 'osc2'), /つまみ/);
   refuses(tree(), connect('osc1', 0, 'filter1'), /もう/);
-  refuses(tree(), { do: 'remove', box: 'pitch' }, /まだ使われています/);
   for (const [name, why] of [['Osc', /英小文字/], ['a__b', /英小文字/], ['osc2', /使われて/], ['filter', /使われて/]] as const) refuses(tree(), { do: 'rename', box: 'osc1', name }, why);
   for (const text of ['', '1.0, 2.0', '(1.0', '1.0 // x']) refuses(tree(), { do: 'write', to: at('osc2'), text }, /一つの値/);
   refuses(tree(change(BODY, ['split~(filter1)', 'split~(filter1'])), connect('osc2', 0, 'filter1'), /構文/);
@@ -255,6 +254,63 @@ pub flow patch(m: midi.Message at event) -> F32 at sample {
   // No other file can name this type.
   const hidden = { ...hits, 'parts.onsa': files['parts.onsa']!.replace(/pub struct Note/, 'priv struct Note').replace('pub flow env', 'flow env') };
   assert.throws(() => add(hidden, 'parts.env'), Trouble);
+});
+
+test('a flow gets inputs of every kind, with names and ranges', () => {
+  let t: Tree = { 'onsa.toml': files['onsa.toml'], 'patch.onsa': emptyFlow('patch') };
+  const step = (what: Step) => {
+    const { text, box } = edit(shapeOf(t, 'patch.patch'), t, what);
+    t = { ...t, 'patch.onsa': text };
+    assert.deepEqual(check(t).codes, [], text);
+    return box;
+  };
+  assert.deepEqual((['knob', 'switch', 'sound', 'keys', 'trigger', 'knob'] as const).map((kind) => step({ do: 'input', kind })), ['knob', 'enabled', 'sound', 'm', 'trigger', 'knob2']);
+  step({ do: 'rename', box: 'knob', name: 'cutoff' });
+  step({ do: 'knob', input: 'cutoff', keys: { max: '8000' } });
+  step({ do: 'knob', input: 'cutoff', keys: { min: '20', unit: 'Hz' } });
+  step({ do: 'connect', from: at('cutoff'), to: at('_out') });
+  assert.match(t['patch.onsa']!, /@param\(min: 20\.0, max: 8000\.0, default: 20\.0, unit: "Hz"\) cutoff: F32 at param/);
+  const wrong = (keys: Record<string, string>, why: RegExp) => assert.throws(() => edit(shapeOf(t, 'patch.patch'), t, { do: 'knob', input: 'cutoff', keys }), (e) => e instanceof Trouble && why.test(e.message));
+  wrong({ min: '9000' }, /最小/);
+  wrong({ default: '1' }, /初めの値/);
+  wrong({ max: 'x' }, /数を/);
+  step({ do: 'rename', box: 'cutoff', name: 'tone' });
+  assert.match(t['patch.onsa']!, /tone: F32 at param[^]*\{\n  tone/);
+  for (const box of ['tone', 'enabled', 'm', 'trigger', 'sound', 'knob2']) step({ do: 'remove', box });
+  // The number that the knob began with stays where the knob was.
+  assert.match(t['patch.onsa']!, /pub flow patch\(\) -> F32 at sample \{\n  20\.0/);
+});
+
+test('the flows that call a flow get and lose the argument with its input', () => {
+  const t: Tree = {
+    'onsa.toml': files['onsa.toml'],
+    'child.onsa': 'pub flow child(x: F32 at sample, @param(min: 0.0, max: 1.0, default: 0.5) k: F32 at param) -> F32 at sample {\n  x * k\n}\n\npub flow near() -> F32 at sample {\n  child~(0.0, 0.1)\n}\n\npub flow bare() -> F32 at sample {\n  0.0\n}\n',
+    'main.onsa': `use child.{bare, child}
+
+pub flow patch(x: F32 at sample) -> F32 at sample {
+  let a = child~(x, 0.2)
+  let b = child~(a, 0.3)
+  let c = bare~()
+  b + c
+}
+`,
+  };
+  const step = (path: string, what: Step) => {
+    const { shapes } = check(t);
+    const { text, others, open } = edit(shapes.find((s) => s.path === path)!, t, what, shapes);
+    const next: Tree = { ...t, ...others, 'child.onsa': text };
+    if (!open) assert.deepEqual(check(next).codes, [], JSON.stringify(next));
+    return { child: text, main: next['main.onsa']!, open };
+  };
+  const more = step('child.child', { do: 'input', kind: 'knob' });
+  assert.match(more.child, /child~\(0\.0, 0\.1, 0\.5\)/);
+  assert.match(more.main, /child~\(x, 0\.2, 0\.5\)\n  let b = child~\(a, 0\.3, 0\.5\)/);
+  assert.match(step('child.bare', { do: 'input', kind: 'sound' }).main, /bare~\(0\.0\)/);
+  const less = step('child.child', { do: 'remove', box: 'k' });
+  assert.match(less.main, /child~\(x\)\n  let b = child~\(a\)/);
+  // What nothing reads any more is kept (KD-15).
+  assert.match(step('child.child', { do: 'remove', box: 'x' }).main, /let a = child~\(0\.2\)\n  let _ = a\n  let b = child~\(0\.3\)/);
+  assert.deepEqual(step('child.child', { do: 'input', kind: 'keys' }).open, ['near', 'patch']);
 });
 
 test('an input that nothing reads goes out of the head, with its knob', () => {
@@ -317,6 +373,7 @@ test('any steps one after another leave whole code, and the other wires as they 
         ...(wire ? [cut(wire.from, wire.outlet, wire.to, wire.inlet)] : []),
         ...(boxes.length > 9 ? [{ do: 'remove', box: from.id } as const] : []),
         { do: 'rename', box: from.id, name: `name${random(9)}` },
+        ...(boxes.some((b) => b.kind === 'input' && !['pitch', 'n'].includes(b.id)) ? [] : [{ do: 'input', kind: pick(['knob', 'switch', 'sound', 'trigger'] as const) } as const]),
         ...boxes.flatMap((b) => {
           const called = known.find((s) => s.path === b.flow);
           const port = called?.inputs.findIndex((i) => i.clock === 'param') ?? -1;
@@ -335,7 +392,7 @@ test('any steps one after another leave whole code, and the other wires as they 
       const say = `${JSON.stringify(step)}\n${t['main.onsa']}\n${text}`;
       assert.deepEqual(check(next).codes, [], say);
       const head = (code: string) => code.slice(code.indexOf('pub flow'), code.indexOf('sample {'));
-      const inHead = step.do === 'expose' || step.do === 'remove' && shape.inputs.some((i) => i.name === step.box) || step.do === 'add' && !shape.inputs.some((i) => i.name === 'n');
+      const inHead = step.do === 'expose' || step.do === 'input' || (step.do === 'remove' || step.do === 'rename') && shape.inputs.some((i) => i.name === step.box) || step.do === 'add' && !shape.inputs.some((i) => i.name === 'n');
       if (!inHead) assert.equal(head(text), head(t['main.onsa']!), say);
       const [was, is] = [wires(t), new Set(wires(next))];
       const name = (e: { box: string; port: number }, side: 'outs' | 'ins') => {

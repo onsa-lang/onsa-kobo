@@ -16,6 +16,7 @@ import { LayoutFile, keyOf } from '../project/layout.ts';
 import { KnobFile } from '../project/knob-file.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { MemoryFolder } from '../project/memory.ts';
+import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
 import type { Knob } from '../audio/table.ts';
 import type { Source } from '../window/flow-window.ts';
@@ -73,6 +74,8 @@ export class App {
   #swap: ReturnType<typeof setTimeout> | undefined;
   /** Counts the texts and their checks: what was begun for an older one is not gone on with. */
   #round = 0;
+  /** Changes of several files that go together. */
+  #joint = new Joint();
   /** The last fix that changed several files, while they are as it left them. */
   #mended: Mended | undefined;
 
@@ -151,6 +154,7 @@ export class App {
     this.#models.clear();
     this.#left.clear();
     this.#hues.clear();
+    this.#joint = new Joint();
     this.#setFree(false);
     this.#project = project;
     this.#layout = new LayoutFile(project, () => { if (this.#project === project) this.#arrange(); });
@@ -165,6 +169,7 @@ export class App {
       if (this.#project !== project) return;
       if (e.type === 'files') this.#filesChanged();
       else if (this.#mended) this.#say();
+      if (e.type === 'text') this.#joint.follow(project, e.path);
       // Nothing to the compiler: the places of the windows, the knobs, and which files are unsaved.
       if (e.type === 'text' ? isOwnFile(e.path) : had === (had = sources())) return;
       this.#round++;
@@ -470,6 +475,7 @@ export class App {
       openFlow: (flow) => void this.#show({ flow }),
       get children() { return app.#children; },
       hue: (flow) => this.#hues.get(flow),
+      along: (own, after, others) => this.#project && this.#joint.add(this.#project, own, after, others),
       picked: () => this.#drawFamily(),
       knobs: this.#knobHands,
     };

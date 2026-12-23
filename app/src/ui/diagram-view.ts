@@ -56,8 +56,9 @@ export class DiagramView {
   #diagram: Diagram = { boxes: [], wires: [] };
   #drawn = new Map<string, Drawn>();
   #chosen: Chosen | undefined;
-  /** The wire in the hand. */
+  /** The wire in the hand. It is in the page only as long as a hand has it. */
   #loose = svg('path', { class: 'loose' });
+  #held = false;
   #field: { element: HTMLInputElement; close(): void } | undefined;
 
   constructor(around: Around) {
@@ -248,10 +249,13 @@ export class DiagramView {
           const [a, b] = side === 'out' ? [start, end] : [end, start];
           const bend = Math.max(30, Math.abs(b.x - a.x) / 2);
           set(this.#loose, { d: pathOf([a, { x: a.x + bend, y: a.y }, { x: b.x - bend, y: b.y }, b]) });
+          this.#held = true;
+          this.#wires.append(this.#loose);
         },
         end: () => {
           this.#aim(undefined, 'in');
-          set(this.#loose, { d: undefined });
+          this.#held = false;
+          this.#loose.remove();
           this.#around.grown(false);
           const own = { box: id, port };
           if (other) this.#around.step({ do: 'connect', ...(side === 'out' ? { from: own, to: other } : { from: other, to: own }) });
@@ -270,8 +274,8 @@ export class DiagramView {
   /** A field over the name of a box. */
   rename(id: string): void {
     const box = this.#drawn.get(id)?.box;
-    if (!box || box.kind === 'input' || box.kind === 'output') return;
-    this.#ask(id, '箱の名前', 0, BOX.head, box.id.startsWith('_') ? '' : box.id, (name) => this.#around.step({ do: 'rename', box: id, name: name.trim() }));
+    if (!box || box.kind === 'output') return;
+    this.#ask(id, box.kind === 'input' ? '入力の名前' : '箱の名前', 0, BOX.head, box.id.startsWith('_') ? '' : box.id, (name) => this.#around.step({ do: 'rename', box: id, name: name.trim() }));
   }
 
   /** A field over what goes into an inlet. */
@@ -324,7 +328,7 @@ export class DiagramView {
         // Wide enough to be met by a hand.
         svg('path', { class: 'grip', 'data-from': w.from, 'data-to': w.to, d, onclick: () => this.choose({ wire: w }) }),
       ];
-    }), this.#loose);
+    }), ...(this.#held ? [this.#loose] : []));
   }
 
   get size(): { width: number; height: number } {

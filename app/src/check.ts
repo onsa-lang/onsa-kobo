@@ -1,4 +1,4 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20, KT-21). The tests
+// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -49,7 +49,8 @@ async function until(trouble: string, holds: () => boolean, limit = 10_000): Pro
 
 export function offer(app: App, root: HTMLElement): void {
   const lines: string[] = [];
-  const list = h('pre', { style: 'user-select: text; margin: 0; white-space: pre-wrap' });
+  // It scrolls in itself, so that the window stays in the page however long the list gets.
+  const list = h('pre', { style: 'user-select: text; margin: 8px 0 0; white-space: pre-wrap; overflow: auto; min-height: 0' });
   const copy = h('button', { hidden: true, onclick: () => void navigator.clipboard.writeText(list.textContent ?? '') }, '結果をコピー');
   const start = h('button', {
     class: 'play',
@@ -68,15 +69,19 @@ export function offer(app: App, root: HTMLElement): void {
           lines.push(`× ${name}: ${e instanceof Error ? e.message : String(e)}`);
         }
         put(list, lines.join('\n'));
+        list.scrollTop = list.scrollHeight;
       }
       if (vim.checked !== modes) vim.click();
       lines.push(failed ? `${failed} 個が通りませんでした` : '全て通りました', navigator.userAgent);
       put(list, lines.join('\n'));
+      list.scrollTop = list.scrollHeight;
       copy.hidden = false;
     },
   }, '確かめを始める');
-  document.body.append(h('dialog', { open: true, style: 'position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほどと、最後に鍵盤の音が一つ鳴ります。終わるまで、このタブを前に出しておいてください。'), start, copy, list));
+  const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほどと、最後に鍵盤の音が一つ鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
+  document.body.append(dialog);
 }
 
 /** A flow in which every box reads the one before it and one farther up. */
@@ -532,6 +537,26 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       if (!child.querySelector('.parents')?.textContent?.includes('patch')) throw new Error('子のウィンドウに、親の名前がありません');
       await app.save();
       return `作り終わるまで ${ms(made)}、鍵盤を押してから ${ms(heard)}`;
+    }],
+    ['つながない線は消え、入力を図で足して消せる', async () => {
+      find('.sidebar button', 'patch').click();
+      find('.window.front > .bar [role=tab]', '図').click();
+      const before = app.source('patch.onsa');
+      drag(find('.window.front .box[data-id=m] .dot.out'), 0, -300);
+      if (root.querySelector('.loose')) throw new Error('放した線が残っています');
+      if (app.source('patch.onsa') !== before) throw new Error('放した線で、コードが変わりました');
+      const kinds = find('.window.front .tools [aria-label="入力を足す"]') as HTMLSelectElement;
+      kinds.value = 'knob';
+      kinds.dispatchEvent(new Event('change'));
+      const made = await until('入力の箱が出ません', () => root.querySelector('.window.front .box[data-id=knob] input.ask') !== null);
+      find('.window.front input.ask').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      find('.window.front .actions button', '消す').click();
+      await until('入力が消えません', () => root.querySelector('.window.front .box[data-id=knob]') === null);
+      if (app.source('patch.onsa') !== before) throw new Error('消した後のコードが、足す前と違います');
+      const { top, bottom } = document.querySelector('dialog')?.getBoundingClientRect() ?? { top: 0, bottom: 0 };
+      if (top < 0 || bottom > innerHeight) throw new Error('この窓が、画面からはみ出しています');
+      await app.save();
+      return `足してから箱が出るまで ${ms(made)}`;
     }],
   ];
 }
