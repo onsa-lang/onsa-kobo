@@ -1,0 +1,73 @@
+// The GUI face of a window: the knobs, the keyboard and the signals to try, made from the table of the flow.
+import type { FlowWindow } from '../window/flow-window.ts';
+import type { FlowTable } from '../audio/table.ts';
+import { MIDI_MESSAGE } from '../audio/table.ts';
+import { SIGNALS } from '../audio/signals.ts';
+import type { SignalKind } from '../audio/signals.ts';
+import type { KeyboardView } from './keyboard.ts';
+import { keyboardView } from './keyboard.ts';
+import { knobView } from './knob.ts';
+import { h, put } from './dom.ts';
+
+const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
+
+export interface GuiFace {
+  element: HTMLElement;
+  /** The window changed: a new build, or the sound began or ended. */
+  update(): void;
+  key(e: KeyboardEvent): boolean;
+  /** The face is left. */
+  release(): void;
+}
+
+export function guiFace(window: FlowWindow): GuiFace {
+  const element = h('div', { class: 'gui-face' });
+  let shown: FlowTable | undefined;
+  let keyboards: KeyboardView[] = [];
+
+  const release = () => { for (const k of keyboards) k.release(); };
+
+  const eventInput = ({ name, ty }: { name: string; ty: string }) => {
+    const title = h('span', { class: 'name' }, name);
+    if (ty === MIDI_MESSAGE) {
+      const keyboard = keyboardView((message) => window.send(name, message));
+      keyboards.push(keyboard);
+      return h('div', { class: 'input keys' }, title, keyboard.element);
+    }
+    if (ty === '()') return h('div', { class: 'input' }, title, h('button', { onclick: () => window.send(name, 0) }, '送る'));
+    if (ty === 'std.transport.Event') return h('div', { class: 'input' }, title, h('span', { class: 'note' }, '再生の状態は、まだ送れません'));
+    const field = h('input', { type: 'number', value: 0, step: 'any', 'aria-label': `${name} に送る値` });
+    return h('div', { class: 'input' }, title, field, h('button', { onclick: () => window.send(name, field.valueAsNumber || 0) }, '送る'));
+  };
+
+  const signalInput = ({ name }: { name: string }) => {
+    const choice = h('select', { 'aria-label': `${name} に入れる音`, onchange: () => window.choose(name, choice.value as SignalKind) },
+      ...SIGNALS.map((kind) => h('option', { value: kind, selected: kind === window.signal(name) }, SIGNAL_NAMES[kind])));
+    return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice);
+  };
+
+  const build = (table: FlowTable | undefined) => {
+    release();
+    keyboards = [];
+    if (!table) return put(element, h('p', { class: 'note' }, 'つまみを読み込んでいます'));
+    const knobs = window.knobs.map((k) => knobView(k, () => window.value(k), (v) => window.turn(k, v)).element);
+    const sounds = (table.input?.signals ?? []).map(signalInput);
+    const events = (table.events?.inputs ?? []).map(eventInput);
+    put(element,
+      knobs.length > 0 && h('section', { class: 'knobs' }, ...knobs),
+      sounds.length > 0 && h('section', {}, h('h3', {}, '入れる音'), ...sounds),
+      events.length > 0 && h('section', {}, h('h3', {}, 'イベント'), ...events),
+      knobs.length + sounds.length + events.length === 0 && h('p', { class: 'note' }, 'この flow には、つまみも入力もありません'));
+  };
+
+  build(undefined);
+  return {
+    element,
+    update() {
+      if (window.table !== shown) build(shown = window.table);
+      element.classList.toggle('silent', !window.sounding);
+    },
+    key: (e) => keyboards[0]?.key(e) ?? false,
+    release,
+  };
+}

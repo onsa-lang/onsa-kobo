@@ -1,0 +1,164 @@
+// The page's side of the port (host.ts). Nothing else in the app touches these browser APIs.
+import type { FromVoice, VoicePort } from '../audio/voice.ts';
+import { openVoice } from '../audio/voice.ts';
+import type { Audio, Files, Folder, Host, LastFolder, Midi, Output, Playing, Sound, Stamp } from './host.ts';
+import { isProjectFile, skipsDirectory } from './paths.ts';
+import { recall, remember } from './remember.ts';
+
+export function browserHost(): Host {
+  return { files: new PageFiles(), audio: new PageAudio(), midi: new PageMidi() };
+}
+
+// ---- files: the folder on the disk itself, which only Chrome and Edge give (KD-5) ----
+
+type Permission = { queryPermission(o: object): Promise<string>; requestPermission(o: object): Promise<string> };
+type Picker = (options: object) => Promise<FileSystemDirectoryHandle>;
+const WRITE = { mode: 'readwrite' };
+const LAST = 'last-folder';
+
+class PageFiles implements Files {
+  async pick(): Promise<Folder | undefined> {
+    const picker = (globalThis as { showDirectoryPicker?: Picker }).showDirectoryPicker;
+    if (!picker) throw new Error('このブラウザは手元のフォルダを開けません。Chrome で開いてください');
+    let handle;
+    try {
+      handle = await picker({ id: 'onsa-kobo', ...WRITE });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return undefined;
+      throw e;
+    }
+    // The folder opens even when the browser cannot remember it.
+    await remember(LAST, handle).catch(() => {});
+    return new PageFolder(handle);
+  }
+
+  async last(): Promise<LastFolder | undefined> {
+    const handle = await recall<FileSystemDirectoryHandle & Permission>(LAST).catch(() => undefined);
+    return handle && {
+      name: handle.name,
+      async open() {
+        const granted = await handle.queryPermission(WRITE) === 'granted' || await handle.requestPermission(WRITE) === 'granted';
+        return granted ? new PageFolder(handle) : undefined;
+      },
+    };
+  }
+}
+
+class PageFolder implements Folder {
+  readonly name: string;
+  #root: FileSystemDirectoryHandle;
+
+  constructor(root: FileSystemDirectoryHandle) {
+    this.name = root.name;
+    this.#root = root;
+  }
+
+  async list(): Promise<Map<string, Stamp>> {
+    const found = new Map<string, Stamp>();
+    const walk = async (directory: FileSystemDirectoryHandle, prefix: string): Promise<void> => {
+      for await (const entry of directory.values()) {
+        const path = prefix + entry.name;
+        if (entry.kind === 'directory') {
+          if (!skipsDirectory(path)) await walk(entry as FileSystemDirectoryHandle, `${path}/`);
+        } else if (isProjectFile(path)) {
+          found.set(path, stamp(await (entry as FileSystemFileHandle).getFile()));
+        }
+      }
+    };
+    await walk(this.#root, '');
+    return found;
+  }
+
+  async read(path: string): Promise<{ text: string; stamp: Stamp }> {
+    const file = await (await this.#file(path)).getFile();
+    return { text: await file.text(), stamp: stamp(file) };
+  }
+
+  async write(path: string, text: string): Promise<Stamp> {
+    const handle = await this.#file(path, true);
+    // Chrome writes beside the file and puts it in place at `close`, so a failure leaves the old text.
+    const out = await handle.createWritable();
+    try {
+      await out.write(text);
+    } catch (e) {
+      await out.abort();
+      throw e;
+    }
+    await out.close();
+    return stamp(await handle.getFile());
+  }
+
+  async #file(path: string, create = false): Promise<FileSystemFileHandle> {
+    const names = path.split('/');
+    const last = names.pop()!;
+    let directory = this.#root;
+    for (const name of names) directory = await directory.getDirectoryHandle(name, { create });
+    return directory.getFileHandle(last, { create });
+  }
+}
+
+const stamp = (file: File): Stamp => `${file.lastModified}:${file.size}`;
+
+// ---- audio ----
+
+class PageAudio implements Audio {
+  #context: Promise<AudioContext> | undefined;
+
+  async start(): Promise<Output> {
+    const context = await this.#ready();
+    await context.resume();
+    return { sampleRate: context.sampleRate, latency: context.baseLatency + (context.outputLatency || 0) };
+  }
+
+  async play(sound: Sound): Promise<Playing> {
+    const context = await this.#ready();
+    return openVoice(sound, (processorOptions) => {
+      const node = new AudioWorkletNode(context, 'onsa-voice', {
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2], processorOptions,
+      });
+      node.connect(context.destination);
+      const port: VoicePort = { postMessage: (m) => node.port.postMessage(m), onmessage: null };
+      node.port.onmessage = (e: MessageEvent<FromVoice>) => port.onmessage?.(e);
+      node.onprocessorerror = () => {
+        console.error('the audio processor fell');
+        port.onmessage?.({ data: { type: 'ended', panic: { message: new TextEncoder().encode('音の処理器が止まりました'), file: new Uint8Array(), line: 0 } } });
+      };
+      return { port, close: () => { node.disconnect(); node.port.close(); } };
+    });
+  }
+
+  // Made at the first click: a context made before one starts suspended.
+  #ready(): Promise<AudioContext> {
+    return this.#context ??= (async () => {
+      const context = new AudioContext({ latencyHint: 'interactive' });
+      try {
+        await context.audioWorklet.addModule(new URL('../audio/worklet.ts', import.meta.url));
+      } catch (e) {
+        this.#context = undefined;
+        await context.close();
+        throw e;
+      }
+      return context;
+    })();
+  }
+}
+
+// ---- MIDI: the port only. No part of stage 1 calls it (KT-6) ----
+
+class PageMidi implements Midi {
+  async listen(heard: (message: number) => void): Promise<() => void> {
+    const access = await navigator.requestMIDIAccess();
+    const hear = (e: MIDIMessageEvent) => {
+      const [status = 0, a = 0, b = 0] = e.data ?? [];
+      // SysEx and the system messages have no form in `midi.Message`.
+      if (status >= 0x80 && status < 0xf0) heard((status << 16) | (a << 8) | b);
+    };
+    const attach = () => { for (const input of access.inputs.values()) input.onmidimessage = hear; };
+    attach();
+    access.onstatechange = attach;
+    return () => {
+      access.onstatechange = null;
+      for (const input of access.inputs.values()) input.onmidimessage = null;
+    };
+  }
+}

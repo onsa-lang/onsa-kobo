@@ -4,7 +4,26 @@
 
 単体で動く版を主に作る。VS Code では簡易な版を使えるようにする。
 
-計画の段階で、動く物はまだ無い。
+段 1（書いて鳴らす）を作っている途中。
+
+## 動かす
+
+要る物: Chrome、Node 22.18 以上、git、rustup（コンパイラを作るため）。
+
+```
+cd app
+npm ci --ignore-scripts
+npm run compiler
+npm start
+```
+
+`http://localhost:5170/` を Chrome で開く。
+
+- `npm run compiler` は、決めたコミットの onsalang からコンパイラを作る。初めは数分かかる。隣の `../onsalang` に手元の clone があれば、そこからコミットを読む（読むだけで、変えない）。別の場所なら `npm run compiler -- <場所>`。
+- 「見本を開く」は `examples/first` をメモリに開く。保存しても、ディスクには書かない。
+- テストは `npm test`、型の検査は `npm run check`。
+
+## 文書
 
 - 計画: [`docs/plan.md`](docs/plan.md)
 - 開発の文書の地図: [`docs/README.md`](docs/README.md)

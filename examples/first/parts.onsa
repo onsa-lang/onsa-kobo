@@ -1,0 +1,26 @@
+//! 部品。`@export` が無いので、ウィンドウを持たず、ほかの flow から呼ばれる。
+
+use std.math.{cos, exp, floor}
+
+/// 0 以上 1 未満に折り返す。
+pub rt fn wrap01(x: F32) -> F32 {
+  x - floor(x)
+}
+
+/// 素朴なのこぎり波（エイリアシングあり）。
+pub flow saw(f0: F32 at sample) -> F32 at sample {
+  let phase = wrap01(prev~(^phase) + f0 / sample_rate())
+  2.0 * phase - 1.0
+}
+
+/// 二極レゾネータ。bw > 0 なら安定。
+pub flow resonator(x: F32 at sample, fc: F32 at param, bw: F32 at param) -> F32 at sample {
+  let r = exp(-(F32.PI * bw) / sample_rate())
+  let w = (2.0 * F32.PI * fc) / sample_rate()
+  let b1 = 2.0 * r * cos(w)
+  let b2 = r * r
+  let y1 = prev~(^y)
+  let y2 = prev~(y1)
+  let y = (1.0 - r) * x + b1 * y1 - b2 * y2
+  y
+}

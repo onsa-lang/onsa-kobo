@@ -1,0 +1,50 @@
+// The audio port of the tests. The voices run in a thread of their own, as on a page, but time goes on
+// only when a test asks for blocks.
+import { once } from 'node:events';
+import { MessageChannel, Worker } from 'node:worker_threads';
+import type { FromVoice, VoicePort } from '../src/audio/voice.ts';
+import { openVoice } from '../src/audio/voice.ts';
+import type { Audio, Output, Playing, Sound } from '../src/host/host.ts';
+
+export class NodeAudio implements Audio {
+  starts = 0;
+  /** All that was asked to sound, in order. */
+  readonly sounds: Sound[] = [];
+  #worker: Worker;
+  #next = 0;
+
+  constructor(sampleRate = 48000) {
+    this.#worker = new Worker(new URL('audio-thread.mjs', import.meta.url), { workerData: { sampleRate } });
+  }
+
+  async start(): Promise<Output> {
+    this.starts++;
+    return { sampleRate: 48000, latency: 0 };
+  }
+
+  play(sound: Sound): Promise<Playing> {
+    this.sounds.push(sound);
+    return openVoice(sound, (options) => {
+      const voice = this.#next++;
+      const { port1, port2 } = new MessageChannel();
+      // Down on the one channel of the thread, so that `render` comes after what was sent before it.
+      const port: VoicePort = { postMessage: (data) => this.#worker.postMessage({ voice, data }), onmessage: null };
+      port1.on('message', (data: FromVoice) => port.onmessage?.({ data }));
+      this.#worker.postMessage({ voice, options, back: port2 }, [port2]);
+      return { port, close: () => port1.close() };
+    });
+  }
+
+  /** Computes blocks of 128 for every voice that sounds: the left and the right by number of the voice. */
+  async render(blocks: number): Promise<Map<number, [Float32Array, Float32Array]>> {
+    this.#worker.postMessage({ render: blocks });
+    const [out] = await once(this.#worker, 'message') as [Map<number, [Float32Array, Float32Array]>];
+    return out;
+  }
+
+  close(): Promise<number> {
+    return this.#worker.terminate();
+  }
+}
+
+export const peak = (a: Float32Array): number => a.reduce((p, v) => Math.max(p, Math.abs(v)), 0);

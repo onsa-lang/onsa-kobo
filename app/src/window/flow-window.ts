@@ -1,0 +1,182 @@
+// What a window of a flow holds: the sound, the values of the knobs, the signals. The faces only show it, so
+// going from one face to the other changes nothing here (KT-8). There may be many of these at a time.
+import type { Panic, Playing, Audio } from '../host/host.ts';
+import type { CompilerClient } from '../compiler/client.ts';
+import type { Tree } from '../compiler/protocol.ts';
+import type { FlowTable, Knob } from '../audio/table.ts';
+import { readKnobs, readTable } from '../audio/table.ts';
+import type { SignalKind } from '../audio/signals.ts';
+import { unplayable } from '../audio/runner.ts';
+import { fit } from '../audio/voice.ts';
+
+interface Built {
+  wasm: Uint8Array;
+  table: FlowTable;
+  knobs: Knob[];
+}
+
+export class FlowWindow {
+  /** `dsp.voice` */
+  readonly flow: string;
+  face: 'code' | 'gui' = 'code';
+  #compiler: Pick<CompilerClient, 'request'>;
+  #audio: Audio;
+  #tree: () => Tree;
+  #values = new Map<string, number>();
+  #signals = new Map<string, SignalKind>();
+  #built: Built | undefined;
+  #playing: { voice: Playing; wasm: Uint8Array } | undefined;
+  /** The user wants sound, also while it is being made. */
+  #wanted = false;
+  #building: Promise<void> | undefined;
+  #stale = false;
+  #heard = new Set<() => void>();
+  /** Why there is no sound or no new build. */
+  problem: string | undefined;
+  panic: Panic | undefined;
+
+  constructor(flow: string, compiler: Pick<CompilerClient, 'request'>, audio: Audio, tree: () => Tree) {
+    this.flow = flow;
+    this.#compiler = compiler;
+    this.#audio = audio;
+    this.#tree = tree;
+  }
+
+  /** Hears every change but the values of knobs, which the one who turns them knows. */
+  listen(heard: () => void): () => void {
+    this.#heard.add(heard);
+    return () => this.#heard.delete(heard);
+  }
+
+  get table(): FlowTable | undefined { return this.#built?.table; }
+  get knobs(): readonly Knob[] { return this.#built?.knobs ?? []; }
+  get wanted(): boolean { return this.#wanted; }
+  get sounding(): boolean { return this.#playing !== undefined; }
+
+  value(knob: Knob): number {
+    const kept = this.#values.get(knob.id);
+    return kept === undefined ? knob.initial : fit(knob, kept);
+  }
+
+  turn(knob: Knob, value: number): void {
+    const v = fit(knob, value);
+    this.#values.set(knob.id, v);
+    this.#playing?.voice.set(knob.id, v);
+  }
+
+  signal(input: string): SignalKind {
+    return this.#signals.get(input) ?? 'silence';
+  }
+
+  choose(input: string, kind: SignalKind): void {
+    this.#signals.set(input, kind);
+    this.#playing?.voice.signal(input, kind);
+  }
+
+  send(input: string, value: number): void {
+    this.#playing?.voice.send(input, value);
+  }
+
+  setFace(face: 'code' | 'gui'): void {
+    this.face = face;
+    this.#tell();
+  }
+
+  /** Call it from a click: the page may sound only after one. */
+  async play(): Promise<void> {
+    this.#wanted = true;
+    this.panic = undefined;
+    this.#tell();
+    try {
+      await this.#audio.start();
+    } catch (e) {
+      this.#wanted = false;
+      this.problem = `音を出せません: ${text(e)}`;
+      this.#tell();
+      return;
+    }
+    await this.rebuild();
+  }
+
+  stop(): void {
+    this.#wanted = false;
+    this.#playing?.voice.stop();
+    this.#playing = undefined;
+    this.#tell();
+  }
+
+  /**
+   * Builds the flow from the text of now. When it sounds and the result differs, the new one takes the
+   * place of the old one, which fades out. When it cannot be built, the old one goes on.
+   */
+  rebuild(): Promise<void> {
+    this.#stale = true;
+    return this.#building ??= this.#build().finally(() => { this.#building = undefined; });
+  }
+
+  async #build(): Promise<void> {
+    while (this.#stale) {
+      this.#stale = false;
+      const answer = await this.#compiler.request({ cmd: 'audition', files: this.#tree(), flow: this.flow });
+      if (this.#stale) continue;
+      const [wasm] = Object.values(answer.files ?? {});
+      try {
+        if (wasm) {
+          await this.#take(wasm);
+        } else {
+          this.problem = answer.diagnostics ? '誤りがあるので、鳴らせる形にできません' : answer.error ?? `終了コード ${answer.exit}`;
+          // Nothing sounds and nothing will: the button goes back.
+          if (!this.#playing) this.#wanted = false;
+        }
+      } catch (e) {
+        this.#wanted = false;
+        this.problem = text(e);
+      }
+      this.#tell();
+    }
+  }
+
+  async #take(wasm: Uint8Array): Promise<void> {
+    if (!this.#built || !same(this.#built.wasm, wasm)) {
+      const table = readTable(await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>)).flows[0];
+      if (!table) throw new Error('この .wasm には flow がありません');
+      this.#built = { wasm, table, knobs: readKnobs(table) };
+    }
+    const built = this.#built;
+    this.problem = unplayable(built.table);
+    if (this.problem) {
+      this.stop();
+      return;
+    }
+    const old = this.#playing;
+    if (!this.#wanted || old?.wasm === built.wasm) return;
+    const voice = await this.#audio.play({
+      wasm: built.wasm,
+      values: new Map(built.knobs.map((k) => [k.id, this.value(k)])),
+      signals: this.#signals,
+    });
+    // Stopped, or turned, while it was made.
+    if (!this.#wanted) return voice.stop();
+    for (const knob of built.knobs) voice.set(knob.id, this.value(knob));
+    for (const [input, kind] of this.#signals) voice.signal(input, kind);
+    old?.voice.stop();
+    this.#playing = { voice, wasm: built.wasm };
+    void voice.ended.then((panic) => {
+      if (this.#playing?.voice !== voice) return;
+      this.#playing = undefined;
+      this.#wanted = false;
+      this.panic = panic;
+      this.#tell();
+    });
+  }
+
+  #tell(): void {
+    for (const heard of [...this.#heard]) heard();
+  }
+}
+
+function same(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+const text = (e: unknown): string => e instanceof Error ? e.message : String(e);

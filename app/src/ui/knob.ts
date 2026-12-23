@@ -1,0 +1,119 @@
+// One knob of the GUI face. The value lives in the window; this shows it and tells the turns.
+import type { Knob } from '../audio/table.ts';
+import { h, set, svg } from './dom.ts';
+
+/** Pixels of a drag from one end to the other. */
+const TRAVEL = 180;
+/** Degrees from one end to the other. */
+const SWEEP = 270;
+
+/** 0 to 1 on the way around, by the scale of the knob. */
+export function toPlace(k: Knob, value: number): number {
+  return k.scale === 'log' ? Math.log(value / k.min) / Math.log(k.max / k.min) : (value - k.min) / (k.max - k.min);
+}
+
+export function fromPlace(k: Knob, place: number): number {
+  const p = Math.min(1, Math.max(0, place));
+  return k.scale === 'log' ? k.min * (k.max / k.min) ** p : k.min + p * (k.max - k.min);
+}
+
+/** Three figures are enough to read; a stepped value is shown as it is. */
+export function show(k: Knob, value: number): string {
+  if (k.kind === 'integer' || k.step !== undefined) return String(value);
+  const digits = value === 0 ? 2 : Math.min(4, Math.max(0, 2 - Math.floor(Math.log10(Math.abs(value)))));
+  return value.toFixed(digits);
+}
+
+export interface KnobView {
+  element: HTMLElement;
+  /** Shows the value again. */
+  refresh(): void;
+}
+
+export function knobView(k: Knob, get: () => number, turn: (value: number) => void): KnobView {
+  return k.kind === 'bool' ? switchView(k, get, turn) : dialView(k, get, turn);
+}
+
+function switchView(k: Knob, get: () => number, turn: (value: number) => void): KnobView {
+  const box = h('input', { type: 'checkbox', role: 'switch', onchange: () => turn(box.checked ? 1 : 0) });
+  const refresh = () => { box.checked = get() !== 0; };
+  refresh();
+  return { element: h('label', { class: 'knob switch', 'data-id': k.id }, h('span', { class: 'name', title: k.id }, k.label), box), refresh };
+}
+
+function dialView(k: Knob, get: () => number, turn: (value: number) => void): KnobView {
+  const ring = (name: string, degrees: number) => svg('circle', {
+    cx: 24, cy: 24, r: 20, pathLength: 360, class: name, transform: 'rotate(135 24 24)', 'stroke-dasharray': `${degrees} 360`,
+  });
+  const travel = ring('travel', 0);
+  const needle = svg('line', { x1: 24, y1: 24, x2: 24, y2: 9, class: 'needle' });
+  const dial = svg('svg', {
+    viewBox: '0 0 48 48', class: 'dial', role: 'slider', tabindex: 0,
+    'aria-label': k.label, 'aria-valuemin': k.min, 'aria-valuemax': k.max,
+  }, ring('track', SWEEP), travel, needle);
+  const field = h('input', { type: 'text', inputmode: 'decimal', class: 'value', 'aria-label': `${k.label} の値`, spellcheck: 'false' });
+
+  const refresh = () => {
+    const value = get();
+    const degrees = toPlace(k, value) * SWEEP;
+    set(needle, { transform: `rotate(${degrees - SWEEP / 2} 24 24)` });
+    set(travel, { 'stroke-dasharray': `${degrees} 360` });
+    set(dial, { 'aria-valuenow': value, 'aria-valuetext': `${show(k, value)} ${k.unit}`.trim() });
+    if (document.activeElement !== field) field.value = show(k, value);
+  };
+  const to = (value: number) => {
+    turn(value);
+    refresh();
+  };
+
+  // The drag keeps its own place: on a stepped knob the value would otherwise swallow small moves.
+  let place = 0;
+  let last: number | undefined;
+  const release = () => { last = undefined; };
+  set(dial, {
+    onpointerdown(e: PointerEvent) {
+      if (e.button !== 0) return;
+      dial.setPointerCapture(e.pointerId);
+      last = e.clientY;
+      place = toPlace(k, get());
+    },
+    onpointermove(e: PointerEvent) {
+      if (last === undefined) return;
+      place = Math.min(1, Math.max(0, place + (last - e.clientY) / (TRAVEL * (e.shiftKey ? 10 : 1))));
+      last = e.clientY;
+      to(fromPlace(k, place));
+    },
+    onpointerup: release,
+    onpointercancel: release,
+    ondblclick: () => to(k.initial),
+    onkeydown(e: KeyboardEvent) {
+      const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+      const end = { Home: k.min, End: k.max }[e.key];
+      if (way === undefined && end === undefined) return;
+      e.preventDefault();
+      if (end !== undefined) to(end);
+      else if (k.step !== undefined) to(get() + way! * k.step);
+      else to(fromPlace(k, toPlace(k, get()) + way! * (e.shiftKey ? 0.001 : 0.01)));
+    },
+  });
+  set(field, {
+    onfocus: () => field.select(),
+    onblur: refresh,
+    onkeydown(e: KeyboardEvent) {
+      // The Enter that ends a Japanese conversion is not an answer.
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      const value = field.value.trim() === '' ? NaN : Number(field.value);
+      if (e.key === 'Enter' && Number.isFinite(value)) turn(value);
+      field.blur();
+      refresh();
+    },
+  });
+  refresh();
+  return {
+    element: h('div', { class: 'knob', 'data-id': k.id },
+      h('span', { class: 'name', title: k.id }, k.label),
+      dial,
+      h('span', { class: 'reading' }, field, h('span', { class: 'unit' }, k.unit))),
+    refresh,
+  };
+}

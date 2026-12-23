@@ -9,3 +9,5 @@
 - onsalang とのつなぎ目は `docs/design/onsalang.md` にある物だけを使う。onsalang の決定は写さず、`onsalang S-1504` のように指す。
 - コンパイラの `.wasm` をコミットしない（理由は `docs/design/onsalang.md`）。
 - このリポジトリは公開なので、非公開のリポジトリの名前と中身を書かない。
+- `app/` の作りは `docs/design/app.md`。push の前に、`app/` で `npm run check` と `npm test` を通す。
+- 動く物に入る依存を足すときは、KD-3 の表に名前、数、理由を書く。

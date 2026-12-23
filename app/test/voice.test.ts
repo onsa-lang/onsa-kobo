@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { fit } from '../src/audio/voice.ts';
+import type { SignalKind } from '../src/audio/signals.ts';
+import type { Knob } from '../src/audio/table.ts';
+import { audition, example, single } from './compiler.ts';
+import { NodeAudio, peak } from './node-audio.ts';
+
+const open: NodeAudio[] = [];
+const audio = () => {
+  const a = new NodeAudio();
+  open.push(a);
+  return a;
+};
+after(() => Promise.all(open.map((a) => a.close())));
+const sound = (wasm: Uint8Array, values: [string, number][] = [], signals: [string, SignalKind][] = []) =>
+  ({ wasm, values: new Map(values), signals: new Map(signals) });
+const constant = single('pub flow f(@param(min: 0.0, max: 1.0, default: 0.25) a: F32 at param) -> F32 at sample {\n  a\n}\n');
+
+test('fades in, holds, and fades out when stopped', async () => {
+  const host = audio();
+  const voice = await host.play(sound(audition(constant, 'f')));
+  const [first, second] = (await host.render(8)).get(0)!;
+  assert.ok(first[0]! < 0.001);
+  for (let i = 1; i < first.length; i++) assert.ok(Math.abs(first[i]! - first[i - 1]!) < 0.001, 'no step');
+  assert.equal(first.at(-1), 0.25);
+  assert.deepEqual(second, first);
+  voice.stop();
+  const [last] = (await host.render(8)).get(0)!;
+  for (let i = 1; i < last.length; i++) assert.ok(Math.abs(last[i]! - last[i - 1]!) < 0.001, 'no step');
+  assert.equal(last.at(-1), 0);
+  assert.equal(await voice.ended, undefined);
+  assert.equal((await host.render(1)).size, 0);
+});
+
+test('two instances of one flow sound at once, each with its own knobs', async () => {
+  const host = audio();
+  const wasm = audition(constant, 'f');
+  const a = await host.play(sound(wasm, [['a', 0.5]]));
+  const b = await host.play(sound(wasm));
+  await host.render(8);
+  b.set('a', 0.75);
+  const out = await host.render(1);
+  assert.equal(out.get(0)![0][0], 0.5);
+  assert.equal(out.get(1)![0][0], 0.75);
+  a.stop();
+  await host.render(8);
+  assert.equal((await host.render(1)).get(1)![0][0], 0.75);
+});
+
+test('a flow that takes sound hears the signal chosen for it', async () => {
+  const host = audio();
+  const voice = await host.play(sound(audition(example('first'), 'echo.echo'), [['time', 0.01], ['feedback', 0.5]]));
+  assert.equal(peak((await host.render(8)).get(0)![0]), 0);
+  voice.signal('x', 'saw');
+  assert.ok(peak((await host.render(8)).get(0)![0]) > 0.2);
+});
+
+test('the keys of a keyboard play', async () => {
+  const host = audio();
+  const voice = await host.play(sound(audition(example('first'), 'keys.keys')));
+  assert.equal(peak((await host.render(16)).get(0)![0]), 0);
+  voice.send('m', 0x90456f);
+  assert.ok(peak((await host.render(200)).get(0)![0]) > 0.05);
+  voice.send('m', 0x804500);
+  await host.render(400);
+  assert.ok(peak((await host.render(8)).get(0)![0]) < 0.001);
+});
+
+test('a panic ends the voice and tells where', async () => {
+  const host = audio();
+  const text = 'pub flow bad(@param(min: 0, max: 9, default: 1) d: U32 at param) -> F32 at sample {\n  F32.from(10 / d)\n}\n';
+  const voice = await host.play(sound(audition(single(text), 'bad')));
+  await host.render(1);
+  voice.set('d', 0);
+  await host.render(1);
+  assert.deepEqual(await voice.ended, { message: 'division by zero', file: 'main.onsa', line: 2 });
+});
+
+test('NaN does not reach the output', async () => {
+  const host = audio();
+  await host.play(sound(audition(single('pub flow f() -> F32 at sample {\n  let z = prev~(^z) * 0.0\n  z / z\n}\n'), 'f')));
+  assert.equal(peak((await host.render(4)).get(0)![0]), 0);
+});
+
+test('a value is put into the range and onto the steps of its knob', () => {
+  const knob = (o: Partial<Knob>): Knob =>
+    ({ id: 'k', label: '', unit: '', kind: 'float', min: 0, max: 1, initial: 0.5, scale: 'linear', ty: 'F32', offset: 0, ...o });
+  assert.equal(fit(knob({}), 2), 1);
+  assert.equal(fit(knob({}), NaN), 0.5);
+  assert.equal(fit(knob({ step: 0.1 }), 0.31), 0.3);
+  assert.equal(fit(knob({ step: 0.4 }), 1), 0.8);
+  assert.equal(fit(knob({ kind: 'integer', min: -5, max: 5, step: 2 }), -2), -1);
+});

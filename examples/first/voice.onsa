@@ -1,0 +1,20 @@
+use parts.{resonator, saw}
+use std.dsp.smooth
+
+/// 声のような音。二つのつまみで母音を変える。
+@export
+pub flow voice(
+  @param(min: 20.0, max: 2000.0, default: 110.0, unit: "Hz", scale: "log")
+  f0: F32 at param,
+  @param(min: 200.0, max: 1200.0, default: 700.0, unit: "Hz")
+  vowel_f1: F32 at param,
+  @param(min: 600.0, max: 3000.0, default: 1220.0, unit: "Hz")
+  vowel_f2: F32 at param,
+  @param(min: 0.0, max: 1.0, default: 0.5)
+  gain: F32 at param,
+) -> F32 at sample {
+  let src = saw~(f0)
+  let f1 = resonator~(src, vowel_f1, 80.0)
+  let f2 = resonator~(src, vowel_f2, 120.0)
+  (f1 + f2) * smooth~(gain, 0.01)
+}

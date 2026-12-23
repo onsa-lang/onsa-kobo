@@ -1,0 +1,39 @@
+use parts.{resonator, saw}
+use std.dsp.smooth
+use std.math.exp2
+use std.midi
+
+struct Held: Default {
+  key: U8,
+  level: F32,
+}
+
+/// 鍵盤で弾く音。後から押した鍵の音が鳴る。
+@export
+pub flow keys(
+  m: midi.Message at event,
+  @param(min: 100.0, max: 8000.0, default: 1200.0, unit: "Hz", scale: "log")
+  tone: F32 at param,
+  @param(min: 0.001, max: 1.0, default: 0.05, unit: "s", scale: "log")
+  release: F32 at param,
+  @param(default: false)
+  octave_down: Bool at param,
+) -> F32 at sample {
+  let held = next(prev~(^held), m)
+  let shift: F32 = if octave_down { 12.0 } else { 0.0 }
+  let f0 = 440.0 * exp2(((held.key as F32) - 69.0 - shift) / 12.0)
+  let level = held.level at sample
+  let amp = smooth~(level, release)
+  let src = saw~(f0)
+  (0.3 * src + resonator~(src, tone, 200.0)) * amp
+}
+
+rt fn next(was: Held, m: midi.Message) -> Held {
+  if midi.is_note_on(m) {
+    Held { key: midi.note(m), level: (midi.velocity(m) as F32) / 127.0 }
+  } else if midi.is_note_off(m) && midi.note(m) == was.key {
+    Held { key: was.key, level: 0.0 }
+  } else {
+    was
+  }
+}

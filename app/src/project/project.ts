@@ -1,0 +1,174 @@
+// The one place that holds the text of a project. Editors, the compiler and the folder all read and write
+// here, so two views of a file share one text and no part of the screen owns it.
+import type { Folder, Stamp } from '../host/host.ts';
+import type { Tree } from '../compiler/protocol.ts';
+
+export interface SourceFile {
+  text: string;
+  /** The text on the disk when it was last read or written. Differs from `text` while there are unsaved changes. */
+  saved: string;
+  /** Empty when the file is not on the disk. */
+  stamp: Stamp;
+  /** The text now on the disk, when both sides changed: the user has to choose. `null`: the file is gone. */
+  theirs?: string | null;
+}
+
+export type ProjectEvent =
+  /** `by` is the view that made the change, which need not hear it again. */
+  | { type: 'text'; path: string; by: unknown }
+  /** Which files there are, which are unsaved, and which wait for a choice. */
+  | { type: 'files' };
+
+export class Project {
+  readonly name: string;
+  #folder: Folder;
+  #files = new Map<string, SourceFile>();
+  #heard = new Set<(event: ProjectEvent) => void>();
+  #disk: Promise<unknown> = Promise.resolve();
+
+  private constructor(folder: Folder) {
+    this.name = folder.name;
+    this.#folder = folder;
+  }
+
+  static async open(folder: Folder): Promise<Project> {
+    const project = new Project(folder);
+    await project.refresh();
+    return project;
+  }
+
+  /** Returns what stops listening. */
+  listen(heard: (event: ProjectEvent) => void): () => void {
+    this.#heard.add(heard);
+    return () => this.#heard.delete(heard);
+  }
+
+  get paths(): string[] {
+    return [...this.#files.keys()].sort();
+  }
+
+  file(path: string): Readonly<SourceFile> | undefined {
+    return this.#files.get(path);
+  }
+
+  unsaved(path: string): boolean {
+    const file = this.#files.get(path);
+    return !!file && file.text !== file.saved;
+  }
+
+  get conflicts(): string[] {
+    return this.paths.filter((p) => this.#files.get(p)!.theirs !== undefined);
+  }
+
+  /** What the compiler reads: the text on the screen, saved or not. */
+  tree(): Tree {
+    return Object.fromEntries([...this.#files].map(([path, file]) => [path, file.text]));
+  }
+
+  edit(path: string, text: string, by?: unknown): void {
+    const file = this.#files.get(path);
+    if (!file || file.text === text) return;
+    const before = this.unsaved(path);
+    file.text = text;
+    this.#tell({ type: 'text', path, by });
+    if (before !== this.unsaved(path)) this.#tell({ type: 'files' });
+  }
+
+  /**
+   * Writes the unsaved files. A file that someone else wrote meanwhile is not written: it becomes a
+   * conflict. Resolves with the files that wait for a choice.
+   */
+  save(): Promise<string[]> {
+    return this.#onDisk(async () => {
+      try {
+        // Looks first, so that a file changed on both sides is found before it is written.
+        await this.#read();
+        for (const [path, file] of this.#files) {
+          if (file.theirs !== undefined || file.text === file.saved) continue;
+          const { text } = file;
+          file.stamp = await this.#folder.write(path, text);
+          file.saved = text;
+        }
+      } finally {
+        this.#tell({ type: 'files' });
+      }
+      return this.conflicts;
+    });
+  }
+
+  /** Reads what others changed on the disk. Unsaved text is never replaced. */
+  refresh(): Promise<void> {
+    return this.#onDisk(async () => {
+      if (await this.#read()) this.#tell({ type: 'files' });
+    });
+  }
+
+  /** The answer to a conflict. `mine` is written at the next save. */
+  settle(path: string, choice: 'mine' | 'theirs'): void {
+    const file = this.#files.get(path);
+    if (!file || file.theirs === undefined) return;
+    const { theirs } = file;
+    delete file.theirs;
+    if (choice === 'theirs' && theirs === null) {
+      this.#files.delete(path);
+    } else if (choice === 'theirs' && file.text !== theirs) {
+      file.text = file.saved;
+      this.#tell({ type: 'text', path, by: undefined });
+    }
+    this.#tell({ type: 'files' });
+  }
+
+  /** True when something changed besides the text of a file. */
+  async #read(): Promise<boolean> {
+    const listed = await this.#folder.list();
+    let changed = false;
+    for (const [path, stamp] of listed) {
+      const file = this.#files.get(path);
+      if (file && file.stamp === stamp) continue;
+      const read = await this.#folder.read(path);
+      if (!file) {
+        this.#files.set(path, { text: read.text, saved: read.text, stamp: read.stamp });
+        changed = true;
+        continue;
+      }
+      file.stamp = read.stamp;
+      if (read.text === file.saved && file.theirs === undefined) continue;
+      changed = true;
+      // `edit` may have run while the file was read, so look at the text only now.
+      const mine = file.text !== file.saved && file.text !== read.text;
+      file.saved = read.text;
+      if (mine) {
+        file.theirs = read.text;
+      } else {
+        delete file.theirs;
+        if (file.text !== read.text) {
+          file.text = read.text;
+          this.#tell({ type: 'text', path, by: undefined });
+        }
+      }
+    }
+    for (const [path, file] of [...this.#files]) {
+      // An empty stamp: the disk is known not to have it.
+      if (listed.has(path) || file.stamp === '') continue;
+      changed = true;
+      if (file.text === file.saved) {
+        this.#files.delete(path);
+      } else {
+        file.theirs = null;
+        file.stamp = '';
+      }
+    }
+    return changed;
+  }
+
+  // One at a time: a refresh in the middle of a save would see its own writes as someone else's.
+  #onDisk<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.#disk.then(work);
+    this.#disk = result.catch(() => {});
+    return result;
+  }
+
+  #tell(event: ProjectEvent): void {
+    for (const heard of [...this.#heard]) heard(event);
+  }
+}

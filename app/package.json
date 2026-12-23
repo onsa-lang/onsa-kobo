@@ -1,0 +1,19 @@
+{
+  "name": "onsa-kobo",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning tools/serve.ts",
+    "compiler": "node ../compiler/build.mjs",
+    "check": "tsc",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "happy-dom": "21.0.4",
+    "typescript": "7.1.2"
+  }
+}
