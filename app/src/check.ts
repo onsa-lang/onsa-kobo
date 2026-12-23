@@ -54,6 +54,10 @@ export function offer(app: App, root: HTMLElement): void {
     onclick: async () => {
       start.disabled = true;
       let failed = 0;
+      // The steps type as an editor without a mode is typed in.
+      const vim = root.querySelector<HTMLInputElement>('.vim input')!;
+      const modes = vim.checked;
+      if (modes) vim.click();
       for (const [name, step] of steps(app, root)) {
         try {
           lines.push(`○ ${name}: ${await step()}`);
@@ -63,6 +67,7 @@ export function offer(app: App, root: HTMLElement): void {
         }
         put(list, lines.join('\n'));
       }
+      if (vim.checked !== modes) vim.click();
       lines.push(failed ? `${failed} 個が通りませんでした` : '全て通りました', navigator.userAgent);
       put(list, lines.join('\n'));
       copy.hidden = false;
@@ -327,7 +332,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
         };
         return Math.max(...[...root.querySelectorAll<SVGElement>('.wire')].map((w) => {
           const at = w.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number);
-          return Math.max(far(w.dataset.from!, 'right', at[0]!, at[1]!), far(w.dataset.to!, 'left', at[6]!, at[7]!));
+          return Math.max(far(w.dataset.from!, 'right', at[0]!, at[1]!), far(w.dataset.to!, 'left', at.at(-2)!, at.at(-1)!));
         }));
       };
       const wires = root.querySelectorAll('.wire').length;

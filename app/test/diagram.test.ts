@@ -5,9 +5,11 @@ import type { FlowShape, Tree } from '../src/compiler/protocol.ts';
 import { LAYOUT } from '../src/host/paths.ts';
 import { readLayout } from '../src/project/layout.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
-import { arrange, diagramOf, follow, inletAt, outletAt, sizeOf } from '../src/wiring/diagram.ts';
+import { arrange } from '../src/wiring/arrange.ts';
+import { diagramOf, follow, inletAt, outletAt, sizeOf } from '../src/wiring/diagram.ts';
 import type { Places } from '../src/wiring/diagram.ts';
-import { request } from './compiler.ts';
+import { Router } from '../src/wiring/route.ts';
+import { example, request } from './compiler.ts';
 import type { Page } from './page.ts';
 import { editorIn, openPage } from './page.ts';
 
@@ -121,6 +123,45 @@ test('a box keeps its place while its name is typed', () => {
   assert.equal(next.filter1, places.filter1);
   assert.equal('filter2' in next, false);
 });
+
+test('in the examples no wire crosses a box, and hardly one another', () => {
+  const tree = example('first');
+  for (const shape of request({ cmd: 'check', files: tree, flows: true }).flows!) {
+    const { boxes, wires } = diagramOf(shape, tree[shape.file]!);
+    const places = arrange({ boxes, wires }, {});
+    const rects = new Map(boxes.map((b) => [b.id, { ...places[b.id]!, ...sizeOf(b) }]));
+    const router = new Router([...rects.values()]);
+    const box = (id: string) => boxes.find((b) => b.id === id)!;
+    const lines = wires.map((w) => {
+      const path = router.route(outletAt(box(w.from), places[w.from]!, w.outlet), inletAt(places[w.to]!, w.inlet), `${w.from} ${w.outlet}`);
+      return { w, points: Array.from({ length: (path.length - 1) / 3 }, (_, i) => path.slice(3 * i, 3 * i + 4)).flatMap(sampled) };
+    });
+    for (const { w, points } of lines) for (const [id, r] of rects) {
+      const under = points.some((p) => p.x > r.x + 2 && p.x < r.x + r.width - 2 && p.y > r.y && p.y < r.y + r.height);
+      assert.equal(under, false, `${shape.path}: ${w.from} -> ${w.to} under ${id}`);
+    }
+    let crossed = 0;
+    lines.forEach((a, i) => lines.slice(0, i).forEach((b) => {
+      if (a.w.from !== b.w.from && a.w.to !== b.w.to && meet(a.points, b.points)) crossed++;
+    }));
+    assert.ok(crossed <= 3, `${shape.path}: ${crossed}`);
+  }
+});
+
+interface Point { x: number; y: number }
+const sampled = (c: Point[]): Point[] => Array.from({ length: 21 }, (_, k) => {
+  const t = k / 20;
+  const f = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3];
+  return { x: c.reduce((s, p, i) => s + f[i]! * p.x, 0), y: c.reduce((s, p, i) => s + f[i]! * p.y, 0) };
+});
+function meet(a: Point[], b: Point[]): boolean {
+  const side = (p: Point, q: Point, r: Point) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  return a.some((p, i) => i > 0 && b.some((r, k) => {
+    if (k === 0) return false;
+    const [o, q] = [a[i - 1]!, b[k - 1]!];
+    return side(o, p, q) * side(o, p, r) < 0 && side(q, r, o) * side(q, r, p) < 0;
+  }));
+}
 
 test('a wire meets the box at its row', () => {
   const [box] = drawn().boxes.filter((b) => b.id === 'split1');

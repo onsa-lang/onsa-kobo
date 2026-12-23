@@ -169,9 +169,9 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .number input { width: 90px; }
 .switch { gap: 22px; cursor: pointer; }
 .switch input { width: 20px; height: 20px; accent-color: var(--accent); }
-.input { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.input > .name { min-width: 48px; }
-.input input { width: 100px; }
+.gui-face .input { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.gui-face .input > .name { min-width: 48px; }
+.gui-face .input input { width: 100px; }
 .keyboard { display: flex; height: 110px; touch-action: none; user-select: none; }
 .key { width: 32px; border: 1px solid #888; border-radius: 0 0 4px 4px; background: #fdfdfb; }
 .key.black { width: 20px; height: 66px; margin: 0 -10px; z-index: 1; background: #26272a; }

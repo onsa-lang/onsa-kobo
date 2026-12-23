@@ -58,6 +58,8 @@ export interface FlowShape {
   name: string;
   export: boolean;
   name_span: At;
+  /** With its braces. */
+  body_span: At;
   /** False when the body has an error of the syntax: `lets` is then empty, and there is no `output`. */
   read: boolean;
   out: Omit<PortShape, 'name'>;

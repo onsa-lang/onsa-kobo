@@ -2,6 +2,7 @@
 // when a hand moved them; it changes no code.
 import type { Box, BoxPlace, Diagram, Places } from '../wiring/diagram.ts';
 import { inletAt, outletAt, sizeOf } from '../wiring/diagram.ts';
+import { Router, pathOf } from '../wiring/route.ts';
 import { h, put, set, svg } from './dom.ts';
 import { drag } from './drag.ts';
 
@@ -180,13 +181,12 @@ export class DiagramView {
     const boxes = new Map(this.#diagram.boxes.map((b) => [b.id, b]));
     const { width, height } = this.size;
     set(this.#wires, { width, height });
+    const router = new Router(this.taken);
     this.#wires.replaceChildren(...this.#diagram.wires.map((w) => {
       const from = outletAt(boxes.get(w.from)!, this.places[w.from]!, w.outlet);
       const to = inletAt(this.places[w.to]!, w.inlet);
-      // Leaves to the right and comes from the left, also when the box is on the other side.
-      const bend = Math.max(30, Math.min(160, Math.abs(to.x - from.x) / 2));
       const kind = ['wire', w.back && 'back', w.clock === 'param' && 'param', w.clock === 'event' && 'event'].filter((c) => c).join(' ');
-      return svg('path', { class: kind, 'data-from': w.from, 'data-to': w.to, d: `M${from.x} ${from.y} C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}` });
+      return svg('path', { class: kind, 'data-from': w.from, 'data-to': w.to, d: pathOf(router.route(from, to, `${w.from} ${w.outlet}`)) });
     }));
   }
 
