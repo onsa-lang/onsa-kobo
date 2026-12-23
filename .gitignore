@@ -155,3 +155,7 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Onsa Kobo: the compiler built from onsalang (docs/design/onsalang.md)
+/compiler/onsalang/
+/compiler/out/
