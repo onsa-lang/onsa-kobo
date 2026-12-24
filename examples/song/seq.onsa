@@ -1,0 +1,50 @@
+//! コードで書いた並び（シーケンサー）。どれも「今の拍」と「鳴っているか」だけを読む。
+
+use std.midi
+
+/// 16 分音符 16 段。1 がたたく所。
+const KICK: [U8; 16] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1]
+const SNARE: [U8; 16] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+const HAT: [U8; 16] = [0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0]
+
+/// ドラムの三つの脈。
+pub struct Hits {
+  kick: Bool,
+  snare: Bool,
+  hat: Bool,
+}
+
+/// 表のとおりに、段の頭で脈を出す。
+pub flow drum_table(beat: F64 at sample, playing: Bool at sample) -> Hits at sample {
+  let count = if playing { 1 + U32.trunc_sat(beat * 4.0) } else { 0 }
+  let new = count != prev~(count) && playing
+  let i = (count +% 15) % 16
+  Hits { kick: new && KICK[i] != 0, snare: new && SNARE[i] != 0, hat: new && HAT[i] != 0 }
+}
+
+/// 小節ごとの根音（ラ、ファ、ド、ソ）。
+const ROOTS: [U8; 4] = [45, 41, 48, 43]
+
+/// 規則で作るベース。`density` 個の音を 16 段に均等に散らし、三つに一つを 1 オクターブ上げる。
+pub flow bass_line(
+  beat: F64 at sample,
+  playing: Bool at sample,
+  @param(min: 1, max: 16, default: 7)
+  density: U32 at param,
+) -> midi.Message at event {
+  let place = beat * 4.0
+  let count = U32.trunc_sat(place)
+  let i = count % 16
+  let hit = (i * density) % 16 < density
+  let up: U8 = if ((i * density) / 16) % 3 == 2 { 12 } else { 0 }
+  let on = playing && hit && place - (count as F64) < 0.6
+  let was = prev~(^key)
+  let key: U8 = if on { ROOTS[(count / 16) % 4] + up } else { 0 }
+  if key == was {
+    None
+  } else if key != 0 {
+    Some(midi.Message.note_on(0, key, if i % 4 == 0 { 112 } else { 84 }))
+  } else {
+    Some(midi.Message.note_off(0, was, 0))
+  }
+}

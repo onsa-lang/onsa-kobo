@@ -1,24 +1,27 @@
 // The half of a sounding flow that runs on the audio thread. One processor holds one instance of a flow, and its
 // next version while the one goes over into the other. It only reads the tables it is given (onsalang spec §14.4),
-// so it plays any flow.
+// so it plays any flow. All of them share the thread, and with it the one clock (KD-27).
 import type { Along } from '../host/host.ts';
+import type { Course, Moment } from './clock.ts';
+import { Clock } from './clock.ts';
 import type { RawPanic } from './runner.ts';
-import { FlowRunner, RunnerPanic } from './runner.ts';
+import { FlowRunner, HOST_REST, RunnerPanic } from './runner.ts';
 import type { Signal } from './signals.ts';
 import { SignalSource } from './signals.ts';
 import { moveState } from './state.ts';
 import type { FlowTable, Knob } from './table.ts';
-import { fit, readKnobs } from './table.ts';
+import { TRANSPORT_EVENT, fit, readKnobs } from './table.ts';
 import type { Reading } from './watching.ts';
 import type { FromVoice, ToVoice, VoiceOptions } from './voice.ts';
 import { Watching } from './watching.ts';
 
 declare const sampleRate: number;
+declare const currentFrame: number;
 declare const renderQuantumSize: number | undefined;
-declare class AudioWorkletProcessor {
-  readonly port: { postMessage(message: FromVoice): void; onmessage: ((e: { data: ToVoice }) => void) | null };
+declare class AudioWorkletProcessor<Out, In> {
+  readonly port: { postMessage(message: Out): void; onmessage: ((e: { data: In }) => void) | null };
 }
-declare function registerProcessor(name: string, processor: new (options: { processorOptions: VoiceOptions }) => object): void;
+declare function registerProcessor(name: string, processor: new (options: { processorOptions: never }) => object): void;
 
 const FRAMES = (typeof renderQuantumSize === 'number' && renderQuantumSize) || 128;
 /** Seconds of the fades at the start and at the stop. */
@@ -39,6 +42,28 @@ interface Heard {
   buffer: Float32Array;
 }
 
+/** What comes to an input of events in this block. */
+interface Coming {
+  frame: number;
+  input: string;
+  value: number;
+}
+/** Events from the page in a block. More of them wait for the next one: a block has room for `MAX_EVENTS`. */
+const ROOM = 128;
+/** The numbers of `std.transport.Event` (onsalang spec §11.11). */
+const [STOP, START, CONTINUE] = [0, 1, 2];
+
+const clock = new Clock(sampleRate);
+let last = -1;
+/** The clock in the block of now. Whoever asks first moves it on, for they are called in no order that is known. */
+function now(frames: number): Clock {
+  if (last !== currentFrame) {
+    last = currentFrame;
+    clock.advance(frames);
+  }
+  return clock;
+}
+
 interface Told {
   left: Float32Array;
   right: Float32Array;
@@ -53,12 +78,19 @@ class Version {
   watching: Watching | undefined;
   #knobs = new Map<string, Knob>();
   #events: string[];
+  /** The inputs that hear of the clock: those of `@host` with what they hold, and those of the state of the play. */
+  #hosts: { ty: string; offset: number; kind: string; value: number }[];
+  #transports: number[];
+  /** What the flow has been told of the state of the play. */
+  playing = false;
   /** For each channel of the inputs. */
   #inputs: Heard[];
 
   constructor({ module, table, values }: VoiceOptions, heard: (input: string) => Heard) {
     this.rename(table);
     this.#events = (table.events?.inputs ?? []).map((e) => e.name);
+    this.#transports = (table.events?.inputs ?? []).flatMap((e, i) => (e.ty === TRANSPORT_EVENT ? [i] : []));
+    this.#hosts = (table.params?.fields ?? []).flatMap(({ ty, offset, host }) => (host === undefined ? [] : [{ ty, offset, kind: host, value: HOST_REST[host] ?? 0 }]));
     this.#inputs = (table.input?.signals ?? []).flatMap((s) => Array.from({ length: s.channels ?? 1 }, () => heard(s.name)));
     this.runner = new FlowRunner(module, table, sampleRate, FRAMES);
     for (const [knob, value] of values) this.set(knob, value);
@@ -73,23 +105,47 @@ class Version {
     if (knob) this.runner.set(knob.ty, knob.offset, fit(knob, value));
   }
 
-  /** False when the block has no more room. */
-  send(input: string, value: number): boolean {
+  #send({ input, value }: Coming, frame: number): void {
     const at = this.#events.indexOf(input);
-    return at < 0 || this.runner.send({ input: at, value });
+    if (at >= 0) this.runner.send({ input: at, value }, frame);
   }
 
-  /** One channel goes to both sides. Of more than two, the first two are heard. False after a panic. */
-  process(frames: number): boolean {
+  /** Writes only what changed: a flow computes its numbers anew when it is told one. */
+  #place({ tempo, meter }: Clock, beat: number, bar: number): void {
+    for (const host of this.#hosts) {
+      const { kind } = host;
+      const value = kind === 'tempo' ? tempo : kind === 'beat' ? beat : kind === 'bar_start' ? bar : kind === 'sig_num' ? meter[0] : kind === 'sig_den' ? meter[1] : host.value;
+      if (value === host.value) continue;
+      host.value = value;
+      this.runner.set(host.ty, host.offset, value);
+    }
+  }
+
+  /** The events in the order of their frames. One channel goes to both sides. Of more than two, the first two are heard. False after a panic. */
+  process(frames: number, clock: Clock, events: readonly Coming[]): boolean {
     const { runner, left, right } = this;
     for (let c = 0; c < this.#inputs.length; c++) runner.writeInput(c, this.#inputs[c]!.buffer, frames);
-    if (this.watching?.fine) {
-      // The same to the bit as in one piece (onsalang spec §11.6).
-      for (let i = 0; i < frames; i++) {
-        if (!runner.process(1, i)) return false;
-        this.watching.sample(runner, i);
+    if (this.playing !== clock.playing) {
+      this.playing = clock.playing;
+      const value = !clock.playing ? STOP : clock.spans[0]!.beat === 0 ? START : CONTINUE;
+      for (const input of this.#transports) runner.send({ input, value });
+    }
+    let next = 0;
+    for (let k = 0; k < clock.count; k++) {
+      const { from, frames: long, beat, bar } = clock.spans[k]!;
+      this.#place(clock, beat, bar);
+      if (this.watching?.fine) {
+        // The same to the bit as in one piece (onsalang spec §11.6).
+        for (let i = from; i < from + long; i++) {
+          for (; next < events.length && events[next]!.frame <= i; next++) this.#send(events[next]!, 0);
+          if (!runner.process(1, i)) return false;
+          this.watching.sample(runner, i);
+        }
+      } else {
+        for (; next < events.length && events[next]!.frame < from + long; next++) this.#send(events[next]!, events[next]!.frame - from);
+        if (!runner.process(long, from)) return false;
       }
-    } else if (!runner.process(frames)) return false;
+    }
     const channels = runner.outputs.length;
     if (channels === 0) return true;
     runner.readOutput(0, left, frames);
@@ -99,7 +155,28 @@ class Version {
   }
 }
 
-class Voice extends AudioWorkletProcessor {
+/** Has no sound of its own. It hears the page, moves the clock on also while no flow sounds, and tells where it is. */
+class Conductor extends AudioWorkletProcessor<Moment, Course> {
+  #count = 0;
+  #seen = -1;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => clock.tell(data);
+  }
+
+  process(): boolean {
+    const { beat, playing, told } = now(FRAMES);
+    this.#count += FRAMES;
+    if (told === this.#seen && (!playing || this.#count < TOLD)) return true;
+    this.#count = 0;
+    this.#seen = told;
+    this.port.postMessage({ beat, playing, told });
+    return true;
+  }
+}
+
+class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   #now: Version | undefined;
   /** Made, and waiting for the head of a block. */
   #next: { version: Version; along: Along | undefined } | undefined;
@@ -111,7 +188,8 @@ class Voice extends AudioWorkletProcessor {
   #lost = false;
   #heard = new Map<string, Heard>();
   /** Not yet given to the flow. */
-  #events: { input: string; value: number }[] = [];
+  #events: Coming[] = [];
+  #block: Coming[] = [];
   /** While someone watches: what the flow put out since the last time it was told. */
   #told: Told | undefined;
   /** What was asked for last, to begin it anew when it turns out to take too long. */
@@ -137,7 +215,7 @@ class Voice extends AudioWorkletProcessor {
       else if (data.type === 'read') {
         this.#asked = data;
         this.#watch();
-      } else if (data.type === 'event') this.#events.push(data);
+      } else if (data.type === 'event') this.#events.push({ frame: 0, input: data.input, value: data.value });
       else if (data.type === 'signal') {
         const heard = this.#heard.get(data.input);
         if (heard) heard.source.signal = data.signal;
@@ -167,6 +245,8 @@ class Voice extends AudioWorkletProcessor {
     const old = this.#now!;
     const moved = !this.#lost && along !== undefined
       && moveState({ ...old.runner.place, id: along.from }, { ...version.runner.place, id: along.to }, along.map);
+    // A box that begins anew has not heard that the song plays, so all are told again.
+    version.playing = moved && old.playing && (along!.map.init.length === 0 || !clock.playing);
     this.#next = undefined;
     // The places are other ones now, and the page will tell them.
     old.watching = undefined;
@@ -187,26 +267,26 @@ class Voice extends AudioWorkletProcessor {
   process(_inputs: Float32Array[][], [output]: Float32Array[][]): boolean {
     if (!this.#now || !output) return false;
     if (this.#next && !this.#old) this.#swap();
-    const now = this.#now;
+    const sounding = this.#now;
     const [left, right] = output as [Float32Array, Float32Array];
     const frames = left.length;
     for (const { source, buffer } of this.#heard.values()) source.fill(buffer, frames);
-    if (this.#events.length > 0) {
-      let sent = 0;
-      while (sent < this.#events.length && now.send(this.#events[sent]!.input, this.#events[sent]!.value)) sent++;
-      this.#events.splice(0, sent);
-    }
+    const clock = now(frames);
+    // The old version hears the same as the new one, for as long as it is heard.
+    const events = this.#block;
+    events.length = 0;
+    if (this.#events.length > 0) events.push(...this.#events.splice(0, ROOM));
     const begun = Date.now();
-    if (!now.process(frames)) {
+    if (!sounding.process(frames, clock, events)) {
       this.#now = undefined;
-      this.port.postMessage({ type: 'ended', panic: now.runner.panic() });
+      this.port.postMessage({ type: 'ended', panic: sounding.runner.panic() });
       return false;
     }
-    if (now.watching) this.#look(now, now.watching, Date.now() - begun);
-    left.set(now.left);
-    right.set(now.right);
-    if (this.#old) this.#under(this.#old, left, right, frames);
-    if (this.#told) this.#tell(this.#told, left, right, frames, now.runner.outputs.length);
+    if (sounding.watching) this.#look(sounding, sounding.watching, Date.now() - begun);
+    left.set(sounding.left);
+    right.set(sounding.right);
+    if (this.#old) this.#under(this.#old, left, right, frames, clock, events);
+    if (this.#told) this.#tell(this.#told, left, right, frames, sounding.runner.outputs.length);
     this.#lost = !Number.isFinite(left[frames - 1]!) || !Number.isFinite(right[frames - 1]!);
     return this.#fade(output, frames);
   }
@@ -235,10 +315,10 @@ class Voice extends AudioWorkletProcessor {
   }
 
   /** The old version goes on under the new one for a moment. Where both say the same, the sum is that to the bit. */
-  #under(old: Version, left: Float32Array, right: Float32Array, frames: number): void {
+  #under(old: Version, left: Float32Array, right: Float32Array, frames: number, clock: Clock, events: readonly Coming[]): void {
     const step = 1 / (SWAP * sampleRate);
     // A panic in it is of no interest any more.
-    if (!old.process(frames)) this.#rest = 0;
+    if (!old.process(frames, clock, events)) this.#rest = 0;
     for (let i = 0; i < frames && this.#rest > 0; i++) {
       this.#rest = Math.max(0, this.#rest - step);
       // Without a corner at either end.
@@ -280,3 +360,4 @@ function panicOf(e: unknown): RawPanic {
 }
 
 registerProcessor('onsa-voice', Voice);
+registerProcessor('onsa-conductor', Conductor);

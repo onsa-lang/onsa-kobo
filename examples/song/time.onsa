@@ -1,0 +1,35 @@
+//! 再生の位置。上の帯の「再生」とテンポを、一サンプルごとの拍に直す。
+//!
+//! 入力の三つは、鳴らす flow にも同じように書いて渡す（図で「＋ 箱」から足すと、Kobo が書く）。
+//!   t: transport.Event at event,
+//!   @host(beat) beat: F64 at param,
+//!   @host(tempo) tempo: F64 at param,
+
+use std.transport
+
+pub struct Head {
+  /// 曲の頭からの拍（四分音符）。
+  beat: F64,
+  playing: Bool,
+}
+
+/// `beat` は塊の頭でだけ新しくなるので、間を `tempo` で埋める。
+/// 塊の頭、止まっている間、動き出した所では、渡された値にそろえる。
+pub flow playhead(
+  t: transport.Event at event,
+  @host(beat)
+  beat: F64 at param,
+  @host(tempo)
+  tempo: F64 at param,
+) -> Head at sample {
+  let playing = (transport.is_start(t) || transport.is_continue(t)) at sample
+  let told = beat at sample
+  let told_before = prev~(told)
+  let was_playing = prev~(playing)
+  let fresh = told != told_before || playing != was_playing
+  let last = prev~(^at_now)
+  let one = tempo / (60.0 * (sample_rate() as F64))
+  let at_now = if fresh || !playing { told } else { last + one }
+  // 丸めで、段の頭が一サンプル遅れないように、千分の一サンプルだけ先を見る。
+  Head { beat: at_now + 0.001 * one, playing: playing }
+}

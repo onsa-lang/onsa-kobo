@@ -50,7 +50,8 @@ export type Source = Heard & {
   shapes?: readonly FlowShape[];
 };
 
-export type WindowFace = 'code' | 'diagram' | 'gui';
+export type WindowFace = 'code' | 'diagram' | 'gui' | 'mixer';
+export const FACES: readonly WindowFace[] = ['code', 'diagram', 'gui', 'mixer'];
 
 export class FlowWindow {
   /** `dsp.voice`. It changes with the name of its file. */
@@ -61,6 +62,10 @@ export class FlowWindow {
   #source: () => Promise<Source>;
   /** By id: the knobs of the parts, whose values are in the code. */
   #parts = new Map<string, PartKnob>();
+  /** The columns of its mixer that are heard alone, by their boxes. It is kept nowhere (KD-28). */
+  readonly alone = new Set<string>();
+  /** By id: what is heard in the place of the value while others are heard alone. */
+  #hushed: ReadonlyMap<string, number> = new Map();
   /** The number of the code that is an input in the newest build. */
   #held: Held | undefined;
   #from: Tree | undefined;
@@ -84,6 +89,8 @@ export class FlowWindow {
   /** What it puts out, for the eye: one for each side. Empty while it does not sound or nobody watches. */
   scopes: readonly Scope[] = [];
   #wants = new Map<string, Want>();
+  /** Who asked for what: the lines of the code, the meters of the mixer. */
+  #asked = new Map<string, readonly Want[]>();
   /** What `look` asked for, by `keyOf`, when what sounds has it. */
   glimpses: ReadonlyMap<string, Glimpse> = new Map();
   /** Why there is no sound or no new build. */
@@ -124,7 +131,7 @@ export class FlowWindow {
     for (const part of parts) {
       if (this.#parts.get(part.id)?.value === part.value) continue;
       this.#values.set(part.id, part.value);
-      this.#playing?.voice.set(part.id, part.value);
+      this.#sound(part.id, part.value);
     }
     this.#parts = new Map(parts.map((p) => [p.id, p]));
   }
@@ -146,14 +153,29 @@ export class FlowWindow {
   recall(values: Readonly<Record<string, number>>): void {
     for (const id of [...this.#values.keys()]) if (!this.#parts.has(id)) this.#values.delete(id);
     for (const [id, value] of Object.entries(values)) this.#values.set(id, value);
-    for (const knob of this.knobs) this.#playing?.voice.set(knob.id, this.value(knob));
+    for (const knob of this.knobs) this.#sound(knob.id, this.value(knob));
     this.#tell();
   }
 
   turn(knob: Knob, value: number): void {
     const v = fit(knob, value);
     this.#values.set(knob.id, v);
-    this.#playing?.voice.set(knob.id, v);
+    this.#sound(knob.id, v);
+  }
+
+  /** To what sounds, unless it is hushed. */
+  #sound(id: string, value: number): void {
+    this.#playing?.voice.set(id, this.#hushed.get(id) ?? value);
+  }
+
+  /** While columns are heard alone, the others are told these values. What the code and the knobs say stays. */
+  hush(values: ReadonlyMap<string, number>): void {
+    const before = this.#hushed;
+    this.#hushed = values;
+    for (const id of new Set([...before.keys(), ...values.keys()])) {
+      const knob = this.part(id) ?? this.knobs.find((k) => k.id === id);
+      if (knob && before.get(id) !== values.get(id)) this.#sound(id, this.value(knob));
+    }
   }
 
   /** Another value of a number of the code. Nothing is heard of it while the build does not have it as an input. */
@@ -190,8 +212,9 @@ export class FlowWindow {
   }
 
   /** The numbers inside of it that are to be seen from now on. */
-  look(wants: readonly Want[]): void {
-    const next = new Map(wants.map((w) => [keyOf(w), w]));
+  look(wants: readonly Want[], who = 'lines'): void {
+    this.#asked.set(who, wants);
+    const next = new Map([...this.#asked.values()].flat().map((w) => [keyOf(w), w]));
     if (next.size === this.#wants.size && [...next.keys()].every((k) => this.#wants.has(k))) return;
     this.#wants = next;
     this.#lookIn();
@@ -334,7 +357,7 @@ export class FlowWindow {
         // A box has another name, and its knobs with it. The sound itself need not hear of it.
         playing.built = this.#built;
         playing.voice.rename(table);
-        for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.value(knob));
+        for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.#hushed.get(knob.id) ?? this.value(knob));
       }
       // From here on it follows the `default` of the code again.
       for (const k of this.knobs) if (this.#values.has(k.id) && this.value(k) === k.initial) this.#values.delete(k.id);
@@ -358,7 +381,7 @@ export class FlowWindow {
     const voice = await this.#audio.play(this.#soundOf(built));
     // Stopped, or turned, while it was made.
     if (!this.#wanted) return voice.stop();
-    for (const knob of built.knobs) voice.set(knob.id, this.value(knob));
+    for (const knob of built.knobs) voice.set(knob.id, this.#hushed.get(knob.id) ?? this.value(knob));
     for (const [input, signal] of this.#signals) voice.signal(input, signal);
     this.#playing = { voice, built };
     if (this.#watched) this.#hearOut(voice);
@@ -374,7 +397,7 @@ export class FlowWindow {
   }
 
   #soundOf({ module, table, knobs }: Built): Sound {
-    return { module, table, values: new Map(knobs.map((k) => [k.id, this.value(k)])), signals: this.#signals };
+    return { module, table, values: new Map(knobs.map((k) => [k.id, this.#hushed.get(k.id) ?? this.value(k)])), signals: this.#signals };
   }
 
   async #swap(playing: { voice: Playing; built: Built }, built: Built): Promise<void> {

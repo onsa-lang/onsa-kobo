@@ -1,0 +1,50 @@
+//! ミキサーの部品。
+
+use std.dsp.{db_to_amp, smooth}
+use std.math.{cos, sin}
+
+/// 左右と、送りへ出す分。
+pub struct Channel {
+  l: F32,
+  r: F32,
+  send: F32,
+}
+
+pub struct Stereo {
+  l: F32,
+  r: F32,
+}
+
+/// ミキサーの一列。音量、左右、送り、鳴らすか。
+pub flow strip(
+  x: F32 at sample,
+  @param(min: -60.0, max: 6.0, default: 0.0, unit: "dB")
+  level: F32 at param,
+  @param(min: -1.0, max: 1.0, default: 0.0)
+  pan: F32 at param,
+  @param(min: 0.0, max: 1.0, default: 0.0)
+  send: F32 at param,
+  @param(default: true)
+  on: Bool at param,
+) -> Channel at sample {
+  let gain = if on { db_to_amp(level) } else { 0.0 }
+  let y = x * smooth~(gain, 0.01)
+  let turn = (pan + 1.0) * (F32.PI / 4.0)
+  Channel { l: y * smooth~(cos(turn), 0.01), r: y * smooth~(sin(turn), 0.01), send: y * smooth~(send, 0.01) }
+}
+
+const LONGEST: U32 = 192000 // 96 kHz で 2 秒
+
+/// 送りの先。付点 8 分のこだま。
+pub flow echo(
+  x: F32 at sample,
+  tempo: F64 at param,
+  @param(min: 0.0, max: 0.9, default: 0.45)
+  feedback: F32 at param,
+) -> F32 at sample {
+  let time = 45.0 / F32.from(tempo) * sample_rate()
+  @mem(bulk) let line = vdelay~(^y, time, LONGEST)
+  let soft = 0.5 * line + 0.5 * prev~(line)
+  let y = x + feedback * soft
+  soft
+}

@@ -1,0 +1,94 @@
+//! 音源。
+
+use std.dsp.{smooth, trig}
+use std.math.{exp, exp2, floor, sin, tan}
+use std.midi
+
+/// 今の鍵と強さ。離した後も、消えるまで鍵は残る。
+struct Held: Default {
+  key: U8,
+  level: F32,
+}
+
+rt fn next(was: Held, m: midi.Message) -> Held {
+  if midi.is_note_on(m) {
+    Held { key: midi.note(m), level: (midi.velocity(m) as F32) / 127.0 }
+  } else if midi.is_note_off(m) && midi.note(m) == was.key {
+    Held { key: was.key, level: 0.0 }
+  } else {
+    was
+  }
+}
+
+rt fn key_to_hz(key: U8) -> F32 { 440.0 * exp2(((key as F32) - 69.0) / 12.0) }
+
+flow saw(f0: F32 at sample) -> F32 at sample {
+  let p = prev~(^phase) + f0 / sample_rate()
+  let phase = p - floor(p)
+  2.0 * phase - 1.0
+}
+
+/// 共鳴のある低域通過（二次、TPT）。
+flow low(x: F32 at sample, hz: F32 at sample, damp: F32 at param) -> F32 at sample {
+  let g = tan(F32.PI * (if hz < 12000.0 { hz } else { 12000.0 }) / sample_rate())
+  let s1 = prev~(^n1)
+  let s2 = prev~(^n2)
+  let band = (s1 + g * (x - s2)) / (1.0 + g * (g + damp))
+  let y = s2 + g * band
+  let n1 = 2.0 * band - s1
+  let n2 = 2.0 * y - s2
+  y
+}
+
+/// たたいた後に減る形。`hit` のサンプルで 1 に戻る。
+flow decay(hit: Bool at sample, time: F32 at param) -> F32 at sample {
+  let k = exp(-1.0 / (time * sample_rate()))
+  let last = prev~(^y)
+  let y = if hit { 1.0 } else { last * k }
+  y
+}
+
+/// ベース。
+pub flow bass(
+  m: midi.Message at event,
+  @param(min: 100.0, max: 8000.0, default: 700.0, unit: "Hz", scale: "log")
+  cutoff: F32 at param,
+) -> F32 at sample {
+  let held = next(prev~(^held), m)
+  let hz = smooth~(key_to_hz(held.key), 0.008)
+  let level = held.level at sample
+  let shape = decay~(trig~(midi.is_note_on(m)), 0.12)
+  let src = 0.6 * saw~(hz) + 0.5 * saw~(0.5 * hz)
+  low~(src, cutoff * (0.4 + 1.6 * shape), 0.7) * smooth~(level, 0.006)
+}
+
+/// 二つののこぎり波を少しずらしたリード。
+pub flow lead(
+  m: midi.Message at event,
+  @param(min: 200.0, max: 8000.0, default: 1800.0, unit: "Hz", scale: "log")
+  cutoff: F32 at param,
+) -> F32 at sample {
+  let held = next(prev~(^held), m)
+  let hz = smooth~(key_to_hz(held.key), 0.004)
+  let level = held.level at sample
+  let shape = decay~(trig~(midi.is_note_on(m)), 0.35)
+  let src = 0.5 * saw~(hz * 1.004) + 0.5 * saw~(hz * 0.996)
+  low~(src, smooth~(cutoff, 0.02) * (0.5 + shape), 0.5) * smooth~(level, 0.02)
+}
+
+/// バスドラム、スネア、ハイハット。それぞれの脈でたたく。
+pub flow drums(kick: Bool at sample, snare: Bool at sample, hat: Bool at sample) -> F32 at sample {
+  let fall = decay~(kick, 0.03)
+  let p = prev~(^turn) + (48.0 + 190.0 * fall) / sample_rate()
+  let turn = p - floor(p)
+  let boom = sin(2.0 * F32.PI * turn) * decay~(kick, 0.16)
+  let white = noise~()
+  let hiss = white - prev~(white)
+  let snap = (0.7 * white + 0.4 * hiss) * decay~(snare, 0.07)
+  0.95 * boom + 0.42 * snap + 0.16 * hiss * decay~(hat, 0.025)
+}
+
+flow noise() -> F32 at sample {
+  let r: U32 = prev~(^r, 22222) *% 196314165 +% 907633515
+  F32.from(r) / 2147483648.0 - 1.0
+}

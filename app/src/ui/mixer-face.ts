@@ -1,0 +1,143 @@
+// The mixer of a flow (KT-37): a column for each box that goes straight into what the flow puts out. A fader, a knob
+// and the switch M are numbers of the code, as in an open box of the diagram, and are written there when they are let
+// go. S is of this window only.
+import type { Knob } from '../audio/table.ts';
+import { decibels, heightOf } from '../audio/scope.ts';
+import type { Scope } from '../audio/scope.ts';
+import type { FlowWindow } from '../window/flow-window.ts';
+import { numberOf } from '../wiring/knobs.ts';
+import type { Column } from '../wiring/mixer.ts';
+import { MASTER } from '../wiring/mixer.ts';
+import type { Want } from '../wiring/probes.ts';
+import { keyOf } from '../wiring/probes.ts';
+import type { Port } from './box-face.ts';
+import type { KnobHands } from './flow-knob.ts';
+import { flowKnob } from './flow-knob.ts';
+import { faderView, knobView } from './knob.ts';
+import { h, mark, put, set } from './dom.ts';
+import { eachFrame } from './scope-view.ts';
+
+export interface MixerFace {
+  element: HTMLElement;
+  /** The code, the build or the face is another. */
+  update(): void;
+  close(): void;
+}
+
+export interface MixerHands {
+  columns(): Column[];
+  ports(box: string): Port[];
+  write(box: string, port: number, text: string): void;
+  reveal(box: string): void;
+  alone(box: string, on: boolean): void;
+  hue(flow: string): number | undefined;
+  knobs: KnobHands;
+}
+
+interface ColumnView {
+  element: HTMLElement;
+  refresh(column: Column): void;
+  draw(): void;
+}
+
+export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
+  const board = h('div', { class: 'columns' });
+  const none = h('p', { class: 'note' }, '出力へ直接入る箱が、ここに並びます');
+  const element = h('div', { class: 'mixer-face' }, none, board);
+  /** By box, with what it was made from: a fader that is held stays the same element. */
+  const views = new Map<string, { form: string; view: ColumnView }>();
+  const run = eachFrame(() => { for (const { view } of views.values()) view.draw(); });
+
+  const knobIn = (p: Port): Knob | undefined => (p.part === undefined ? undefined : model.part(p.part)) ?? model.knobs.find((k) => k.input === p.input);
+
+  const make = (column: Column, ports: (Port & { knob?: Knob })[]): ColumnView => {
+    const { id, level, mute } = column;
+    const refreshes: (() => void)[] = [];
+    const turnTo = ({ index }: Port, knob: Knob) => () => hands.write(id, index, numberOf(model.value(knob), knob.ty));
+    const control = (p: Port & { knob?: Knob }) => {
+      const { knob } = p;
+      if (!knob) return h('div', { class: 'knob' }, h('span', { class: 'name', title: p.name }, p.name), h('code', { title: p.text }, p.text));
+      const view = p.part === undefined ? flowKnob(model, knob, hands.knobs) : knobView(knob, () => model.value(knob), (v) => model.turn(knob, v), turnTo(p, knob));
+      refreshes.push(view.refresh);
+      return view.element;
+    };
+    const bars = h('span', { class: 'bars upright', role: 'meter', 'aria-label': `${column.title} の大きさ`, 'aria-valuemin': -60, 'aria-valuemax': 0 });
+    const own = (name: string | undefined) => ports.find((p) => p.name === name && p.knob && p.part !== undefined) as (Port & { knob: Knob }) | undefined;
+    const [loud, off] = [own(level), own(mute?.input)];
+    const fader = loud && faderView(loud.knob, () => model.value(loud.knob), (v) => model.turn(loud.knob, v), turnTo(loud, loud.knob), bars);
+    if (fader) refreshes.push(fader.refresh);
+    const silent = () => off !== undefined && (model.value(off.knob) !== 0) === mute!.silent;
+    const quiet = off && h('button', { class: 'mute', title: 'この列を切る。コードの数になる', onclick: () => {
+      model.turn(off.knob, Number(silent() !== mute!.silent));
+      hands.write(id, off.index, numberOf(model.value(off.knob), 'Bool'));
+      refresh(column);
+    } }, 'M');
+    const alone = h('button', { class: 'solo', onclick: () => {
+      hands.alone(id, !model.alone.has(id));
+      update();
+    } }, 'S');
+    const refresh = (now: Column) => {
+      for (const one of refreshes) one();
+      if (quiet) set(quiet, { 'aria-pressed': silent() ? 'true' : 'false' });
+      set(alone, { 'aria-pressed': model.alone.has(id) ? 'true' : 'false', disabled: now.joined !== undefined, title: now.joined ?? 'この列だけを聞く。保存しない' });
+    };
+    const wants = column.leaves.map((leaf) => keyOf({ path: '', signal: id, leaf }));
+    const scopes = (): Scope[] => (id === MASTER ? [...model.scopes] : wants.flatMap((key) => model.glimpses.get(key)?.scope ?? []));
+    return {
+      element: h('section', { class: `column${id === MASTER ? ' master' : ''}`, 'data-id': id, 'aria-label': column.title },
+        h('button', { class: 'plain title', title: 'コードのその行を見る', onclick: () => hands.reveal(id) }, column.flow !== undefined && mark(hands.hue(column.flow)), column.title),
+        h('span', { class: 'note', title: column.from }, column.from ?? ''),
+        h('div', { class: 'knobs' }, ...ports.filter((p) => p !== loud && p !== off).map(control)),
+        id !== MASTER && h('div', { class: 'switches' }, quiet, alone),
+        fader?.element ?? h('div', { class: 'level' }, h('div', { class: 'track' }, bars), h('span', { class: 'reading' }))),
+      refresh,
+      draw: () => drawBars(bars, scopes()),
+    };
+  };
+
+  const update = () => {
+    const shown = model.face === 'mixer';
+    const live = shown && model.sounding && model.watched;
+    if (!shown) {
+      model.look([], 'mixer');
+      return run(false);
+    }
+    const found = hands.columns();
+    set(none, { hidden: found.length > 0 });
+    const master: Column = { id: MASTER, title: '出力', leaves: [] };
+    const all = found.length > 0 ? [...found, master] : [];
+    for (const id of [...views.keys()]) if (!all.some((c) => c.id === id)) views.delete(id);
+    for (const column of all) {
+      const ports = hands.ports(column.id).map((p) => {
+        const knob = knobIn(p);
+        return knob ? { ...p, knob } : p;
+      });
+      // The numbers are not in it, and neither is where a knob is in the memory of a build.
+      const form = JSON.stringify([{ ...column, joined: undefined }, ports.map((p) => ('knob' in p ? { ...p, text: '', knob: { ...p.knob, offset: 0 } } : p)), column.flow !== undefined && hands.hue(column.flow)]);
+      if (views.get(column.id)?.form !== form) views.set(column.id, { form, view: make(column, ports) });
+      views.get(column.id)!.view.refresh(column);
+    }
+    const elements = all.map((c) => views.get(c.id)!.view.element);
+    if (elements.length !== board.children.length || elements.some((e, i) => board.children[i] !== e)) put(board, ...elements);
+    model.look(live ? found.flatMap(({ id, leaves }) => leaves.map((leaf): Want => ({ path: '', signal: id, leaf }))) : [], 'mixer');
+    if (!live) for (const { view } of views.values()) view.draw();
+    run(live);
+  };
+  return {
+    element,
+    update,
+    close: () => run(false),
+  };
+}
+
+function drawBars(bars: HTMLElement, scopes: readonly Scope[]): void {
+  if (bars.children.length !== scopes.length) put(bars, ...scopes.map(() => h('i', {}, h('b'))));
+  scopes.forEach((scope, i) => {
+    const bar = bars.children[i] as HTMLElement;
+    (bar.firstChild as HTMLElement).style.transform = `scaleY(${heightOf(scope.level).toFixed(3)})`;
+    bar.classList.toggle('over', scope.over || scope.broken);
+  });
+  const most = Math.max(0, ...scopes.map((s) => s.level));
+  const words = scopes.length > 0 ? decibels(most) : undefined;
+  if (bars.title !== (words ?? '')) set(bars, { title: words, 'aria-valuetext': words, 'aria-valuenow': words && Math.max(-60, 20 * Math.log10(most || 1e-9)).toFixed(1) });
+}

@@ -1,6 +1,7 @@
 // One knob of the GUI face. The value lives in the window; this shows it and tells the turns.
 import type { Knob } from '../audio/table.ts';
 import { h, set, svg } from './dom.ts';
+import { drag } from './drag.ts';
 
 /** Pixels of a drag from one end to the other. */
 const TRAVEL = 180;
@@ -65,6 +66,75 @@ function switchView(k: Knob, get: () => number, turn: (value: number) => void, d
   return { element: h('label', { class: 'knob switch', 'data-id': k.id }, h('span', { class: 'name', title: k.id }, k.label), box), refresh };
 }
 
+/** The number under a knob, which can be typed. */
+function fieldOf(k: Knob, refresh: () => void, turn: (value: number) => void, done: Done): HTMLInputElement {
+  const field: HTMLInputElement = h('input', {
+    type: 'text', inputmode: 'decimal', class: 'value', 'aria-label': `${k.label} の値`, spellcheck: 'false',
+    onfocus: () => field.select(),
+    onblur: refresh,
+    onkeydown(e: KeyboardEvent) {
+      // The Enter that ends a Japanese conversion is not an answer.
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      const value = field.value.trim() === '' ? NaN : Number(field.value);
+      if (e.key === 'Enter' && Number.isFinite(value)) {
+        turn(value);
+        done?.();
+      }
+      field.blur();
+      refresh();
+    },
+  });
+  return field;
+}
+
+/** A knob that goes up and down, as on a mixer. `beside` stands next to it. */
+export function faderView(k: Knob, get: () => number, turn: (value: number) => void, done: () => void, beside: HTMLElement): KnobView {
+  const grip = h('i', { class: 'grip' });
+  const slot = h('div', { class: 'fader', role: 'slider', tabindex: 0, 'aria-orientation': 'vertical', 'aria-label': k.label, 'aria-valuemin': k.min, 'aria-valuemax': k.max },
+    k.min < 0 && k.max > 0 && h('i', { class: 'zero', title: `0 ${k.unit}`, style: `bottom: ${100 * toPlace(k, 0)}%` }), grip);
+  const field = fieldOf(k, () => refresh(), turn, done);
+  const refresh = () => {
+    const value = get();
+    grip.style.bottom = `${100 * Math.min(1, Math.max(0, toPlace(k, value) || 0))}%`;
+    set(slot, { 'aria-valuenow': value, 'aria-valuetext': `${show(k, value)} ${k.unit}`.trim() });
+    if (document.activeElement !== field) field.value = show(k, value);
+  };
+  const to = (value: number) => {
+    turn(value);
+    refresh();
+  };
+  let keyed = false;
+  drag(slot, () => {
+    // Taken anywhere, it moves as far as the hand does.
+    const [place, tall] = [toPlace(k, get()), slot.clientHeight || TRAVEL];
+    let moved = false;
+    return {
+      move: (_, y) => { moved = true; to(fromPlace(k, place - y / tall)); },
+      end: () => { if (moved) done(); },
+    };
+  });
+  set(slot, {
+    ondblclick: () => { to(k.initial); done(); },
+    onkeydown(e: KeyboardEvent) {
+      const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 1, PageDown: -1 }[e.key];
+      const end = { Home: k.min, End: k.max }[e.key];
+      if (way === undefined && end === undefined) return;
+      e.preventDefault();
+      keyed = true;
+      to(end ?? stepped(k, get(), way!, e.key.startsWith('Page'), e.shiftKey));
+    },
+    onkeyup() {
+      if (keyed) done();
+      keyed = false;
+    },
+  });
+  refresh();
+  return {
+    element: h('div', { class: 'level', 'data-id': k.id }, h('div', { class: 'track' }, slot, beside), h('span', { class: 'reading' }, field, h('span', { class: 'unit' }, k.unit))),
+    refresh,
+  };
+}
+
 function dialView(k: Knob, get: () => number, turn: (value: number) => void, done: Done, letters: boolean): KnobView {
   const ring = (name: string, degrees: number) => svg('circle', {
     cx: 24, cy: 24, r: 20, pathLength: 360, class: name, transform: 'rotate(135 24 24)', 'stroke-dasharray': `${degrees} 360`,
@@ -75,7 +145,7 @@ function dialView(k: Knob, get: () => number, turn: (value: number) => void, don
     viewBox: '0 0 48 48', class: 'dial', role: 'slider', tabindex: 0,
     'aria-label': k.label, 'aria-valuemin': k.min, 'aria-valuemax': k.max,
   }, ring('track', SWEEP), travel, needle);
-  const field = h('input', { type: 'text', inputmode: 'decimal', class: 'value', 'aria-label': `${k.label} の値`, spellcheck: 'false' });
+  const field = fieldOf(k, () => refresh(), turn, done);
 
   const refresh = () => {
     const value = get();
@@ -136,21 +206,6 @@ function dialView(k: Knob, get: () => number, turn: (value: number) => void, don
     onkeyup() {
       if (keyed) done?.('keys');
       keyed = false;
-    },
-  });
-  set(field, {
-    onfocus: () => field.select(),
-    onblur: refresh,
-    onkeydown(e: KeyboardEvent) {
-      // The Enter that ends a Japanese conversion is not an answer.
-      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
-      const value = field.value.trim() === '' ? NaN : Number(field.value);
-      if (e.key === 'Enter' && Number.isFinite(value)) {
-        turn(value);
-        done?.();
-      }
-      field.blur();
-      refresh();
     },
   });
   refresh();

@@ -1,6 +1,6 @@
 # app の作り
 
-段 4（KT-33）までの作り。行ごとの値と波形は [`probes.md`](probes.md)。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
+段 5 の途中までの作り。行ごとの値と波形は [`probes.md`](probes.md)、再生の位置は [`time.md`](time.md)。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
 
 ## 分け方
 
@@ -24,6 +24,10 @@ main ──> 全部と host/browser
 | `src/audio/table.ts` | `.wasm` の表。つまみは入力ごとでなく、平らな並びで返す |
 | `src/audio/runner.ts` | flow の実体一つを C の約束（onsalang の仕様 §14.2・§14.4）で呼ぶ。ブラウザの物を使わない |
 | `src/audio/worklet.ts`、`voice.ts` | 鳴っている実体一つの、音のスレッドの側とページの側。次の版への差し替えも。二つの間の知らせは全て名前（つまみの ID、入力の名前）で書くので、どの版が鳴っていても通じる。行の値を読む `read` だけは場所で書くので、版ごとに頼み直す |
+| `src/audio/clock.ts` | 一つだけの時計。塊を、くり返しの端と小節の頭で切る。flow もブラウザも知らない（[`time.md`](time.md)） |
+| `src/window/transport.ts` | 再生、停止、頭へ、テンポ、拍子、くり返し。ページに一つ。画面を知らない |
+| `src/project/song-file.ts` | 曲のファイル（KD-6）。扱いは配置のファイルと同じ |
+| `src/ui/transport-view.ts` | 上の帯の、時間の操作 |
 | `src/audio/state.ts` | onsalang の `moveState`。音のスレッドで動く、ただ一つの onsalang の JavaScript |
 | `src/window/live.ts` | 打った字から音まで。いつ検査し、いつ、どの順に、どのコードから音を作り直すか。flow ごとの実体と、つまみのファイルを持つ。画面を知らない |
 | `src/window/flow-window.ts` | ウィンドウ一つ分の、音、つまみの値、入れる音。画面を持たない |
@@ -41,7 +45,7 @@ main ──> 全部と host/browser
 | `src/project/joint.ts` | いくつものファイルにまたがる一つの変更。一つのファイルの取り消しに、ほかのファイルを付いて行かせる |
 | `src/wiring/family.ts` | どの flow がどれを中に持つか。コンパイラの答えから毎回読む |
 | `src/ui/wiring-face.ts` | ウィンドウの図の面。箱の道具、見える大きさ、手の動きをコードに書く所。ページに頼む物は `Site` にまとめた |
-| `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、GUI の面）と、ファイルの物 |
+| `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、ミキサー、GUI の面）と、ファイルの物 |
 | `src/compiler/shapes.ts` | コンパイラの `flows` の答えを、図の使う形（`FlowShape`、`let` ごとに箱一つ）に直す。答えの形を知るのは、ここと `protocol.ts` だけ |
 | `src/wiring/numbers.ts` | コードのどの数を、どの範囲で回せるか。鳴らすための写しに入れるのは `knobs.ts` の `passHeld`、握ってから放すまでは `live.ts` の `number` |
 | `src/wiring/probes.ts` | 残した版の表から、部品の場所と、名前の付いた値の場所を引く |
@@ -49,6 +53,8 @@ main ──> 全部と host/browser
 | `src/ui/line-scopes.ts` | それを行の後ろに描く。見えている行だけを、音のスレッドに読ませる |
 | `src/wiring/speeds.ts` | 行ごとの速さ（クロック）。画面を知らない |
 | `src/ui/code-number.ts` | 編集画面の側。数の上に浮くつまみ |
+| `src/wiring/mixer.ts` | ミキサーの列をコードから決める。S の時に、どのつまみを切るか。画面を知らない |
+| `src/ui/mixer-face.ts` | ウィンドウのミキサーの面。値とコードへの書き込みは、箱の中のつまみと同じ所を通る |
 | `src/ui/scope-view.ts` | 波形と大きさの棒。画面の一コマごとに描き、鳴っていない時は休む |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
 | `src/compiler/look.ts` | 名前の型とクロック、定義の場所。LSP のメッセージを作って読むのは、ここだけ。std のファイルの経路は `onsa:///` で始まる |

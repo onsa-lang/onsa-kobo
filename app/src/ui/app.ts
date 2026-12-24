@@ -9,7 +9,7 @@ import type { Form } from '../compiler/export.ts';
 import { exportQuery, formsOf } from '../compiler/export.ts';
 import { flowAt } from '../compiler/protocol.ts';
 import type { Folder, Host } from '../host/host.ts';
-import { KNOBS, LAYOUT, MANIFEST, isOwnFile } from '../host/paths.ts';
+import { KNOBS, LAYOUT, MANIFEST, SONG, isOwnFile } from '../host/paths.ts';
 import { applyFix } from '../project/fixes.ts';
 import type { Mended } from '../project/fixes.ts';
 import type { GridColumn, Placed, Target } from '../project/layout.ts';
@@ -18,12 +18,14 @@ import type { KnobHands } from './flow-knob.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
+import { hearsTime } from '../audio/table.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { Live } from '../window/live.ts';
 import { STEPS, heirOf, windowAt } from '../window/steps.ts';
 import type { Step } from '../window/steps.ts';
 import type { First } from '../window/sight.ts';
 import { Trail } from '../window/trail.ts';
+import { Transport } from '../window/transport.ts';
 import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
 import { childrenIn, emptyFlow } from '../wiring/family.ts';
@@ -37,6 +39,7 @@ import type { MakeEditor } from './editor.ts';
 import { h, mark, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
 import type { WindowView } from './window-view.ts';
+import { transportView } from './transport-view.ts';
 import { codeShown, fileView, flowView, focusOn } from './window-view.ts';
 
 const WAIT_KEY = 'onsa-kobo.wait';
@@ -63,6 +66,8 @@ export class App {
   #compiler: Pick<CompilerClient, 'request'>;
   #makeEditor: MakeEditor;
   #shelf: Shelf;
+  /** Files that a project can take over from the example of a song. */
+  #ready: Tree = {};
   #completer = new Completer(() => this.#project?.tree() ?? {});
   #vim = kept(VIM_KEY) === 1;
   /** What is laid over the code can be turned off (KT-29). */
@@ -73,6 +78,8 @@ export class App {
   #project: Project | undefined;
   /** The checks and the sound. */
   #live: Live;
+  /** The one time of all that sounds. */
+  readonly #time: Transport;
   #lineScopes = new LineScopes(() => this.#check, () => this.#shownModels(), () => this.#scopes);
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
@@ -99,7 +106,10 @@ export class App {
   #front: string | undefined;
   /** Ctrl+W was pressed, and the next key says where to. */
   #waiting: { end(): void; back(): void } | undefined;
-  #silence = h('button', { onclick: () => { for (const model of this.#shownModels()) model.stop(); } }, '■ 全て止める');
+  #silence = h('button', { title: '再生も、鳴っている flow も止める', onclick: () => {
+    this.#time.stop();
+    for (const model of this.#shownModels()) model.stop();
+  } }, '■ 全て止める');
   #gridView = h('button', { class: 'tiled', title: '格子に並べて一画面に収めるか、好きな場所に置く', onclick: () => {
     this.#setFree(!this.#surface.free);
     this.#keepPlaces();
@@ -113,8 +123,14 @@ export class App {
     this.#compiler = compiler;
     this.#makeEditor = makeEditor;
     this.#shelf = shelf;
+    void shelf.examples().then(({ song = {} }) => {
+      this.#ready = Object.fromEntries(Object.entries(song).filter(([path]) => path !== MANIFEST && path !== 'song.onsa'));
+      this.#drawSidebar();
+    }, console.error);
     // Without it the words of std are missing, and nothing else.
     void shelf.std().then((std) => { this.#completer.std = std; }, console.error);
+    this.#time = new Transport(host.audio);
+    this.#time.listen(() => { this.#drawSound(); this.#drawSaved(); });
     this.#live = new Live(compiler, host.audio, {
       shown: () => this.#shownModels().map((m) => m.flow),
       checked: (before) => this.#checked(before),
@@ -130,8 +146,10 @@ export class App {
     put(root,
       h('header', {}, h('h1', {}, 'Onsa Kobo'),
         h('button', { onclick: () => void this.#pick() }, 'フォルダを開く'), this.#reopen,
-        h('button', { onclick: () => void this.#openExample() }, '見本を開く'),
-        this.#title, this.#save, this.#silence, this.#gridView, volumeView(host), this.#overCode(), this.#vimView(), version),
+        h('button', { onclick: () => void this.#openExample('first') }, '見本を開く'),
+        h('button', { title: 'シーケンサー、音源、ミキサーを Onsa で書いた曲', onclick: () => void this.#openExample('song') }, '曲の見本'),
+        this.#title, this.#save, this.#gridView, this.#overCode(), this.#vimView(), version,
+        h('div', { class: 'sounding' }, transportView(this.#time, () => void this.#toggle()), this.#silence, volumeView(host))),
       this.#notice, h('div', { class: 'middle' }, this.#sidebar, this.#surface.element), this.#errors);
     this.#setFree(false);
     this.#drawAll();
@@ -158,10 +176,10 @@ export class App {
     }, `「${last.name}」を開く`));
   }
 
-  async #openExample(): Promise<void> {
+  async #openExample(name: string): Promise<void> {
     await this.#attempt('見本を開けません', async () => {
-      const [first] = Object.entries(await this.#shelf.examples());
-      if (first) await this.open(new MemoryFolder(`見本（${first[0]}）`, first[1], true));
+      const files = (await this.#shelf.examples())[name];
+      if (files) await this.open(new MemoryFolder(`見本（${name}）`, files, true));
     });
   }
 
@@ -184,6 +202,7 @@ export class App {
       if (e.type === 'text') this.#joint.follow(project, e.path);
     });
     put(this.#reopen);
+    this.#time.open(project);
     this.#say();
     await this.#live.open(project);
     if (this.#project !== project) return;
@@ -231,6 +250,14 @@ export class App {
     const path = askPath('新しいファイルの名前', '');
     if (path) await this.#attempt('ファイルを作れません', async () => {
       await this.#project!.create(path);
+      this.openFile(path);
+    });
+  }
+
+  /** One of the files of the song that goes well in another project too: a sequencer, the clocks, a mixer. */
+  async #takePart(path: string): Promise<void> {
+    await this.#attempt('部品を足せません', async () => {
+      await this.#project!.create(path, this.#ready[path]);
       this.openFile(path);
     });
   }
@@ -386,6 +413,9 @@ export class App {
       fill: () => this.#surface.fill(key, !this.#surface.filled(key)),
       close: () => this.#leave(key),
       knobs: this.#knobHands,
+      columns: () => this.#live.columns(flow!.path),
+      alone: (box: string, on: boolean) => this.#live.hearAlone(this.#live.model(flow!.path), box, on),
+      hue: (of: string) => this.#hues.get(of),
       changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
@@ -690,6 +720,26 @@ export class App {
     else this.#say('ここには、当てられる修正候補がありません');
   }
 
+  // ---- the time ----
+
+  /** Plays or stops the song. When nothing sounds that could hear it, a flow begins: the nearest one that asks for the time. */
+  async #toggle(): Promise<void> {
+    const time = this.#time;
+    if (time.playing) return time.stop();
+    await this.#attempt('再生できません', async () => {
+      const models = this.#shownModels();
+      if (!models.some((m) => m.wanted)) {
+        const model = models.find((m) => m.table && hearsTime(m.table)) ?? models[0];
+        await model?.play();
+        // Its own window says why.
+        if (model && !model.sounding) return;
+        // A voice fades in, and the first note belongs behind that.
+        if (model) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await time.play();
+    });
+  }
+
   // ---- the keys of the page ----
 
   /**
@@ -748,10 +798,16 @@ export class App {
     if (e.type === 'keydown' && command && e.code === 'KeyS') {
       e.preventDefault();
       void this.save();
+    } else if (e.type === 'keydown' && (command && e.shiftKey && e.key === 'Enter' || e.code === 'Space' && !command && !e.altKey && !(e.target as Element).closest?.('input, select, textarea, button, [contenteditable], [role=slider]'))) {
+      e.preventDefault();
+      if (!e.repeat) void this.#toggle();
     } else if (e.type === 'keydown' && command && e.key === 'Enter') {
       e.preventDefault();
       const model = (here?.flow ?? views.find((v) => v.flow)?.flow)?.model;
       if (model) void (model.wanted ? model.stop() : model.play());
+    } else if (e.type === 'keydown' && command && e.code === 'KeyZ' && here?.flow?.model.face === 'mixer' && !(e.target as Element).closest?.('input:not([type=range])')) {
+      e.preventDefault();
+      void here.flow.wiring.undo(e.shiftKey);
     } else if (e.type === 'keydown' && command && e.code === 'Period') {
       if (!pane) return;
       e.preventDefault();
@@ -786,6 +842,7 @@ export class App {
     }
     if (!result.failure) for (const view of this.#views.values()) {
       view.flow?.wiring.draw();
+      view.flow?.mixer.update();
       this.#drawOutput(view);
     }
     this.#drawErrors();
@@ -801,14 +858,19 @@ export class App {
   }
 
   #drawSound(): void {
-    set(this.#silence, { disabled: !this.#shownModels().some((m) => m.wanted) });
+    set(this.#silence, { disabled: !this.#time.playing && !this.#shownModels().some((m) => m.wanted) });
+  }
+
+  #drawSaved(): void {
+    const project = this.#project;
+    set(this.#save, { disabled: !project?.paths.some((p) => project.unsaved(p)) });
   }
 
   /** The names, the unsaved marks and the questions. */
   #drawFrame(): void {
     const project = this.#project;
     put(this.#title, project?.name ?? '');
-    set(this.#save, { disabled: !project?.paths.some((p) => project.unsaved(p)) });
+    this.#drawSaved();
     this.#surface.hint = project
       ? '左の一覧から、flow かファイルを選んでください'
       : 'onsa.toml のあるフォルダを開くか、見本を開いてください';
@@ -837,7 +899,18 @@ export class App {
       this.#check.flows.some((f) => !f.exported) && h('h2', { title: '@export の無い flow' }, '部品'),
       flows(false),
       h('h2', {}, 'ファイル', h('button', { 'aria-label': '新しいファイル', title: '新しいファイル', onclick: () => void this.#newFile() }, '＋')),
-      h('ul', {}, ...files.map(file)));
+      h('ul', {}, ...files.map(file)), this.#readyParts(project));
+  }
+
+  #readyParts(project: Project): HTMLElement | false {
+    const free = Object.entries(this.#ready).filter(([path]) => !project.file(path));
+    if (free.length === 0) return false;
+    const choice = h('select', { 'aria-label': '見本の部品を足す', title: '曲の見本のファイルを、このプロジェクトに写す', onchange: () => {
+      const path = choice.value;
+      choice.value = '';
+      if (path) void this.#takePart(path);
+    } }, h('option', { value: '' }, '＋ 見本の部品'), ...free.map(([path, text]) => h('option', { value: path }, `${path}: ${/^\/\/! (.*?)。/.exec(text)?.[1] ?? ''}`)));
+    return choice;
   }
 
   /** One line under the header: a trouble, or the files that wait for a choice. */
@@ -851,6 +924,7 @@ export class App {
       trouble && h('p', { class: 'bad' }, trouble),
       news && h('p', {}, news, h('button', { onclick: () => this.#say() }, '閉じる')),
       this.#live.knobTrouble !== undefined && h('p', { class: 'bad' }, `${KNOBS} を読めないので、つまみの位置は保存しません（${this.#live.knobTrouble}）。このファイルを直すか消すと、また保存します。`),
+      this.#time.trouble !== undefined && h('p', { class: 'bad' }, `${SONG} を読めないので、テンポとくり返しは保存しません（${this.#time.trouble}）。このファイルを直すか消すと、また保存します。`),
       this.#layout?.trouble !== undefined && h('p', { class: 'bad' }, `${LAYOUT} を読めないので、ウィンドウの場所は保存しません（${this.#layout.trouble}）。このファイルを直すか消すと、また保存します。`),
       ...(project?.conflicts ?? []).map((path) => {
         const gone = project!.file(path)!.theirs === null;

@@ -1,0 +1,68 @@
+//! 拍を割る、掛ける、ずらす、揺らす部品。`playhead~` の `beat` と、シーケンサーの間に挟む。
+//! くり返しの頭では、割った拍も一緒に戻る。戻さずに数え続けるなら、手前に `keep~` を挟む。
+
+use std.math.floor
+
+/// 拍を割る。2 で割ると、並びは半分の速さで進む。
+pub flow divide(
+  beat: F64 at sample,
+  @param(min: 0.25, max: 8.0, default: 2.0)
+  by: F64 at param,
+) -> F64 at sample {
+  beat / by
+}
+
+/// 拍を掛ける。
+pub flow multiply(
+  beat: F64 at sample,
+  @param(min: 0.25, max: 8.0, default: 2.0)
+  by: F64 at param,
+) -> F64 at sample {
+  beat * by
+}
+
+/// 拍をずらす。
+pub flow shift(
+  beat: F64 at sample,
+  @param(min: -4.0, max: 4.0, default: 0.25)
+  beats: F64 at param,
+) -> F64 at sample {
+  beat + beats
+}
+
+/// 8 分音符の前半を伸ばし、後半を縮める。`amount` が 0 で均等、1 で三連。
+pub flow swing(
+  beat: F64 at sample,
+  @param(min: 0.0, max: 1.0, default: 1.0)
+  amount: F64 at param,
+) -> F64 at sample {
+  let pair = floor(beat * 2.0)
+  let x = beat * 2.0 - pair
+  let mid = 0.5 + amount / 6.0
+  let y = if x < mid { 0.5 * x / mid } else { 0.5 + 0.5 * (x - mid) / (1.0 - mid) }
+  (pair + y) / 2.0
+}
+
+/// くり返しや飛びで拍が戻っても、数え続ける。鳴らし始めた時に、曲の位置にそろう。
+pub flow keep(beat: F64 at sample, playing: Bool at sample) -> F64 at sample {
+  let last = prev~(beat)
+  let was_playing = prev~(playing)
+  let before = prev~(^gap)
+  let jump = beat - last
+  // 一サンプルで 64 分の 1 拍より大きく動いたら、飛んだと見る。量は 960 分の 1 拍に丸め、丸めの誤差をためない。
+  let moved = if jump < 0.0 || jump > 0.015625 { floor(jump * 960.0 + 0.5) / 960.0 } else { 0.0 }
+  let gap: F64 = if was_playing { before - moved } else { 0.0 }
+  beat + gap
+}
+
+/// 曲の拍を読まず、自分のテンポで進む。止めると止まり、鳴らすと頭から始まる。
+pub flow own(
+  playing: Bool at sample,
+  @param(min: 20.0, max: 300.0, default: 93.0, unit: "BPM")
+  bpm: F64 at param,
+) -> F64 at sample {
+  let last = prev~(^beat)
+  let was_playing = prev~(playing)
+  let beat: F64 = if !playing || !was_playing { 0.0 } else { last + bpm / (60.0 * (sample_rate() as F64)) }
+  beat
+}

@@ -1,6 +1,6 @@
 // The GUI face of a window: the knobs, the keyboard and the signals to try, made from the table of the flow.
 import type { FlowWindow } from '../window/flow-window.ts';
-import { MIDI_MESSAGE } from '../audio/table.ts';
+import { MIDI_MESSAGE, TRANSPORT_EVENT } from '../audio/table.ts';
 import { SIGNALS } from '../audio/signals.ts';
 import type { SignalKind } from '../audio/signals.ts';
 import type { KeyboardView } from './keyboard.ts';
@@ -41,7 +41,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
       return h('div', { class: 'input keys' }, title, keyboard.element);
     }
     if (ty === '()') return h('div', { class: 'input' }, title, h('button', { onclick: () => window.send(name, 0) }, '送る'));
-    if (ty === 'std.transport.Event') return h('div', { class: 'input' }, title, h('span', { class: 'note' }, '再生の状態は、まだ送れません'));
+    if (ty === TRANSPORT_EVENT) return h('div', { class: 'input' }, title, h('span', { class: 'note' }, '上の「再生」と「停止」が届く'));
     const field = h('input', { type: 'number', value: 0, step: 'any', 'aria-label': `${name} に送る値` });
     return h('div', { class: 'input' }, title, field, h('button', { onclick: () => window.send(name, field.valueAsNumber || 0) }, '送る'));
   };

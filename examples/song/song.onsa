@@ -1,0 +1,43 @@
+//! 曲の全体。上の帯の「再生」で進む。ミキサーは `strip` の並び。
+
+use clock.divide
+use mix.{Stereo, echo, strip}
+use seq.{bass_line, drum_table}
+use std.midi
+use std.transport
+use synth.{bass, drums, lead}
+use time.playhead
+
+@export
+pub flow song(
+  t: transport.Event at event,
+  @host(beat)
+  beat: F64 at param,
+  @host(tempo)
+  tempo: F64 at param,
+  lead_notes: midi.Message at event,
+  @param(min: 200.0, max: 8000.0, default: 1800.0, unit: "Hz", scale: "log")
+  lead_cutoff: F32 at param,
+) -> Stereo at sample {
+  let now = playhead~(t, beat, tempo)
+
+  // 1.0 を 2.0 にすると、ドラムだけが半分の速さになる。1.5 なら、ドラムの一回りが 4 拍から 6 拍になる。
+  let drums_clock = divide~(now.beat, 1.0)
+  let hits = drum_table~(drums_clock, now.playing)
+  let line = bass_line~(now.beat, now.playing, 7)
+
+  let drums1 = drums~(hits.kick, hits.snare, hits.hat)
+  let bass1 = bass~(line, 700.0)
+  let lead1 = lead~(lead_notes, lead_cutoff)
+
+  let drums_ch = strip~(drums1, -5.0, 0.0, 0.05, true)
+  let bass_ch = strip~(bass1, -7.0, 0.0, 0.0, true)
+  let lead_ch = strip~(lead1, -11.0, 0.2, 0.45, true)
+  let echo1 = echo~(drums_ch.send + bass_ch.send + lead_ch.send, tempo, 0.45)
+  let echo_ch = strip~(echo1, -3.0, -0.3, 0.0, true)
+
+  Stereo {
+    l: drums_ch.l + bass_ch.l + lead_ch.l + echo_ch.l,
+    r: drums_ch.r + bass_ch.r + lead_ch.r + echo_ch.r,
+  }
+}

@@ -2,6 +2,7 @@
 // only when a test asks for blocks.
 import { once } from 'node:events';
 import { MessageChannel, Worker } from 'node:worker_threads';
+import type { Course, Moment } from '../src/audio/clock.ts';
 import type { FromVoice, VoicePort } from '../src/audio/voice.ts';
 import { openVoice } from '../src/audio/voice.ts';
 import type { Along, Audio, Output, Playing, Sound } from '../src/host/host.ts';
@@ -18,15 +19,33 @@ export class NodeAudio implements Audio {
   /** A swap waits for the next block, and for the end of the fade of the one before. When false, a test gives these blocks with `render`. */
   goesOn = true;
   #worker: Worker;
+  #rate: number;
   #next = 0;
+  /** All that the clock was told. */
+  readonly courses: Course[] = [];
+  #follower: ((at: Moment) => void) | undefined;
 
   constructor(sampleRate = 48000) {
+    this.#rate = sampleRate;
     this.#worker = new Worker(new URL('audio-thread.mjs', import.meta.url), { workerData: { sampleRate } });
+    const { port1, port2 } = new MessageChannel();
+    port1.on('message', (at: Moment) => this.#follower?.(at));
+    port1.unref();
+    this.#worker.postMessage({ back: port2 }, [port2]);
+  }
+
+  conduct(course: Course): void {
+    this.courses.push(course);
+    this.#worker.postMessage({ course });
+  }
+
+  follow(heard: (at: Moment) => void): void {
+    this.#follower = heard;
   }
 
   async start(): Promise<Output> {
     this.starts++;
-    return { sampleRate: 48000, latency: 0 };
+    return { sampleRate: this.#rate, latency: 0 };
   }
 
   setVolume(gain: number): void {
@@ -55,7 +74,7 @@ export class NodeAudio implements Audio {
         this.sounds.push(next);
         this.along.push(along);
         const done = voice.swap(next, along);
-        if (this.goesOn) this.#worker.postMessage({ voice: number, pass: 5 });
+        if (this.goesOn) this.#worker.postMessage({ pass: 5 });
         return done;
       },
     };

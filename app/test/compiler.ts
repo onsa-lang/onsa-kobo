@@ -1,7 +1,7 @@
 // The real compiler for the tests. Build it first: `npm run compiler`. It answers later, and most tests are easier
 // to read when it does not, so it is in a thread and `request` waits for it.
 import { once } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
 import type { Answer, Diagnostic, FlowShape, Query, Tree } from '../src/compiler/protocol.ts';
 import { shapesOf } from '../src/compiler/shapes.ts';
@@ -32,8 +32,7 @@ export const single = (text: string): Tree => ({ 'onsa.toml': '[package]\nname =
 
 export function example(name: string): Tree {
   const at = new URL(`../../examples/${name}/`, import.meta.url);
-  return Object.fromEntries(['onsa.toml', 'parts.onsa', 'voice.onsa', 'echo.onsa', 'keys.onsa']
-    .map((path) => [path, readFileSync(new URL(path, at), 'utf8')]));
+  return Object.fromEntries(readdirSync(at).filter((path) => path === 'onsa.toml' || path.endsWith('.onsa')).map((path) => [path, readFileSync(new URL(path, at), 'utf8')]));
 }
 
 /** The `.wasm` of a flow, as the app gets it. */

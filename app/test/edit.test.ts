@@ -258,6 +258,11 @@ pub flow patch(m: midi.Message at event) -> F32 at sample {
   0.0
 }
 `);
+  // The place of the song and its tempo come from the host, the same for all.
+  let timed: Tree = { ...example('song'), 'patch.onsa': emptyFlow('patch') };
+  for (const path of ['time.playhead', 'song.song']) timed = add(timed, path, 'patch.onsa');
+  assert.match(timed['patch.onsa']!, /^pub flow patch\(t: transport\.Event at event, @host\(beat\) beat: F64 at param, @host\(tempo\) tempo: F64 at param, lead_notes: midi\.Message at event\) -> /m);
+  assert.match(timed['patch.onsa']!, /let playhead1 = playhead~\(t, beat, tempo\)\n[^]*let song1 = song~\(t, beat, tempo, lead_notes, 1800\.0\)/);
   // A type of the file of the part, in a head of several lines.
   const hits = { ...files, 'main.onsa': `${HEAD.replace('  n: Note at event,\n', '')}  let osc1 = osc~(pitch)\n  osc1\n}\n` };
   assert.match(add(hits, 'parts.env')['main.onsa']!, /  pitch: F32 at param,\n  n: Note at event,\n\) [^]*let env1 = env~\(n\)/);

@@ -13,6 +13,8 @@ import type { Project } from '../project/project.ts';
 import { KnobFile } from '../project/knob-file.ts';
 import type { Held } from '../wiring/knobs.ts';
 import { inRange, withDefault, withKnobs } from '../wiring/knobs.ts';
+import type { Column } from '../wiring/mixer.ts';
+import { columnsOf, hushedBy } from '../wiring/mixer.ts';
 import { numberAt } from '../wiring/numbers.ts';
 import type { Source } from './flow-window.ts';
 import { FlowWindow, sameTree } from './flow-window.ts';
@@ -169,6 +171,27 @@ export class Live {
     return this.#eye.shown().map((flow) => this.model(flow));
   }
 
+  /** The columns of the mixer of a flow, as the code was checked last. */
+  columns(flow: string): Column[] {
+    const { shapes, files } = this.check;
+    const shape = shapes.find((s) => s.path === flow);
+    return shape?.read ? columnsOf(shape, shapes, files) : [];
+  }
+
+  /** Only this column and the others that were chosen so are heard, for as long as the window is open. */
+  hearAlone(model: FlowWindow, box: string, on: boolean): void {
+    if (on) model.alone.add(box);
+    else model.alone.delete(box);
+    this.#hush(model);
+  }
+
+  #hush(model: FlowWindow): void {
+    const columns = this.columns(model.flow);
+    // A box that is gone would keep all the others silent.
+    for (const id of [...model.alone]) if (!columns.some((c) => c.id === id)) model.alone.delete(id);
+    model.hush(hushedBy(model.alone, columns));
+  }
+
   // ---- the times ----
 
   #checked(result: CheckResult): void {
@@ -178,7 +201,10 @@ export class Live {
     // Any change of the package may change any window: its flow may use the part that was edited.
     if (result.diagnostics.length > 0 || result.failure) return;
     // A number that changed is heard at once: it needs no new build.
-    for (const model of this.#shown()) model.adopt(this.#heardOf(model.flow)?.parts ?? []);
+    for (const model of this.#shown()) {
+      model.adopt(this.#heardOf(model.flow)?.parts ?? []);
+      if (model.alone.size > 0) this.#hush(model);
+    }
     clearTimeout(this.#swap);
     this.#round++;
     const rest = this.#changed + SOUND_WAIT - performance.now();

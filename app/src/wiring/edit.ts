@@ -142,6 +142,14 @@ function typeWords(flow: FlowShape, index: number, source: string): string | und
   return /^\s*:\s*([\w.]+|\(\))\s+at\s+\w/.exec(source.slice(to))?.[1];
 }
 
+/** What the `@host` of an input asks for. */
+function hostOf(flow: FlowShape, input: number, files: Tree): string | undefined {
+  const source = files[flow.file] ?? '';
+  const at = ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });
+  const before = source.slice(input === 0 ? at(flow.name_span).to : at(flow.inputs[input - 1]!.span).to, at(flow.inputs[input]!.span).from);
+  return /@host\((\w+)\)\s*$/.exec(before.replace(/\/\/.*/g, ''))?.[1];
+}
+
 interface FullType {
   /** The same for the same type, whatever a file calls it. */
   path: string;
@@ -185,6 +193,8 @@ class Draft {
   #uses = new Map<string, string[]>();
   /** The event inputs that were made, by their type. */
   #made = new Map<string, string>();
+  /** The new inputs of the flow, in order. */
+  #heads: { attribute: string; words: string }[] = [];
   /** The `let _ = osc1` that were needed. */
   #keepers: Set<Line>;
 
@@ -443,6 +453,11 @@ class Draft {
   }
 
   #input(attribute: string, words: string): void {
+    this.#heads.push({ attribute, words });
+  }
+
+  #writeInputs(): void {
+    if (this.#heads.length === 0) return;
     const text = this.#source;
     const open = headOf(text, this.#range(this.#shape.name_span).to);
     if (open === undefined) throw new Trouble('flow の見出しを読めないので、コードで足してください');
@@ -467,9 +482,9 @@ class Draft {
       const start = text.lastIndexOf('\n', at - 1) + 1;
       const indent = `${/^\s*/.exec(text.slice(start))![0]}  `;
       if (comma) this.#edits.push({ from: last, to: last, insert: comma });
-      this.#edits.push({ from: start, to: start, insert: `${attribute && `${indent}${attribute}\n`}${indent}${words},\n` });
+      this.#edits.push({ from: start, to: start, insert: this.#heads.map(({ attribute, words }) => `${attribute && `${indent}${attribute}\n`}${indent}${words},\n`).join('') });
     } else {
-      this.#edits.push({ from: last, to: last, insert: `${comma}${last === open ? '' : ' '}${attribute && `${attribute} `}${words}` });
+      this.#edits.push({ from: last, to: last, insert: `${comma}${last === open ? '' : ' '}${this.#heads.map(({ attribute, words }) => `${attribute && `${attribute} `}${words}`).join(', ')}` });
     }
   }
 
@@ -487,6 +502,8 @@ class Draft {
       const args = what.inputs.map((input, i) => {
         // There is no empty event: it comes from the outside, as it does for the flow that is called (KD-22).
         if (input.clock === 'event') return this.#eventInput(what, i);
+        const host = hostOf(what, i, this.#files);
+        if (host !== undefined) return this.#hostInput(host, input);
         const value = this.#default(what, i) ?? ZERO[input.ty ?? ''];
         if (value === undefined) throw new Trouble(`${what.name} の ${input.name}（${input.ty ?? '型が不明'}）は、空のままでは書けません。コードで足してください`);
         return value;
@@ -849,6 +866,16 @@ class Draft {
     return fresh;
   }
 
+  /** The input of this flow that the host gives the same to: the place of the song, its tempo. It is made when there is none. */
+  #hostInput(host: string, { name, ty = 'F64' }: PortShape): string {
+    const own = this.#shape.inputs.find((_, i) => hostOf(this.#shape, i, this.#files) === host);
+    if (own) return own.name;
+    const fresh = this.#fresh(name);
+    this.#input(`@host(${host})`, `${fresh}: ${ty} at param`);
+    this.args = { add: undefined };
+    return fresh;
+  }
+
   /** The way a call of the flow is written in this file. */
   #import(flow: FlowShape): string {
     return this.#named(moduleOf(flow), flow.name);
@@ -925,6 +952,7 @@ class Draft {
   /** All changes of the text, once the steps are done. */
   changes(): Edit[] {
     this.#feedback();
+    this.#writeInputs();
     this.#writeUses();
     const { lets, output } = this.#shape;
     const first = lets[0]?.span ?? output?.span;

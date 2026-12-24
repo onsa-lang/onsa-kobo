@@ -77,6 +77,11 @@ export interface Knob {
 }
 
 export const MIDI_MESSAGE = 'std.midi.Message';
+export const TRANSPORT_EVENT = 'std.transport.Event';
+
+/** Whether the flow asks where the song is. */
+export const hearsTime = ({ params, events }: FlowTable): boolean =>
+  (params?.fields.some((f) => f.host !== undefined) ?? false) || (events?.inputs.some((e) => e.ty === TRANSPORT_EVENT) ?? false);
 
 export function readTable(module: WebAssembly.Module): Table {
   const [section] = WebAssembly.Module.customSections(module, 'onsa');
@@ -107,7 +112,7 @@ function codeOf(wasm: Uint8Array): Uint8Array[] {
 export function readKnobs(flow: FlowTable): Knob[] {
   const knobs: Knob[] = [];
   for (const { name, ty, offset, param, host } of flow.params?.fields ?? []) {
-    // What the host gives (`@host`) keeps its value of rest until there is a transport.
+    // What the host gives (`@host`) comes from the clock (worklet.ts).
     if (host !== undefined) continue;
     if (!param) {
       const kind = ty === 'Bool' ? 'bool' : ty.startsWith('F') ? 'float' : 'integer';

@@ -215,7 +215,7 @@ export class WiringFace {
 
   key(e: KeyboardEvent, command: boolean): boolean {
     const { chosen } = this.view;
-    if (command && e.code === 'KeyZ') void this.#undo(e.shiftKey);
+    if (command && e.code === 'KeyZ') void this.undo(e.shiftKey);
     else if (command || e.altKey || !chosen) return false;
     else if (e.key === 'Delete' || e.key === 'Backspace') this.#removeChosen();
     else if (e.key === 'Escape') this.view.choose(undefined);
@@ -274,7 +274,7 @@ export class WiringFace {
     const tab = (which: Face, label: string) => h('button', { role: 'tab', onclick: () => show(which) }, label);
     const tabs = { gui: tab('gui', 'GUI'), code: tab('code', 'コード') };
     const id = () => this.view.idOf(inside);
-    const gui = boxFace(this.#model, () => this.#portsOf(id() ?? box.id), {
+    const gui = boxFace(this.#model, () => this.portsOf(id() ?? box.id), {
       ...this.#site.knobs,
       write: (port, text) => void this.#step({ do: 'write', to: { box: id()!, port }, text }),
       expose: (port) => void this.#step({ do: 'expose', to: { box: id()!, port }, called: this.#site.check.shapes.find((s) => s.path === box.flow)! }),
@@ -299,7 +299,7 @@ export class WiringFace {
   }
 
   /** The knobs that the flow of a box has, and what the code gives to each. */
-  #portsOf(id: string): Port[] {
+  portsOf(id: string): Port[] {
     const { shapes, files } = this.#site.check;
     const shape = shapes.find((s) => s.path === this.#flow);
     const value = id === '_out' ? shape?.output : shape?.lets[idsOf(shape).indexOf(id)]?.value;
@@ -318,6 +318,11 @@ export class WiringFace {
   }
 
   // ---- what a hand does ----
+
+  /** Another number for the input of a box. */
+  write(box: string, port: number, text: string): void {
+    void this.#step({ do: 'write', to: { box, port }, text });
+  }
 
   /** Writes what a hand did into the code. */
   async #step(step: Step): Promise<void> {
@@ -354,7 +359,7 @@ export class WiringFace {
     if (step.do === 'input' && box !== undefined && this.view.places[box]) this.view.rename(box);
   }
 
-  async #undo(again: boolean): Promise<void> {
+  async undo(again: boolean): Promise<void> {
     if (!this.#site.undo(again)) return;
     await this.#site.hear();
     this.#site.keep();
@@ -401,7 +406,7 @@ export class WiringFace {
     put(this.#actions,
       box?.kind === 'input' && this.#knobFields(box.id),
       box?.kind !== 'output' && button('名前', '名前を変える（Enter か、名前を二度押す）', () => this.view.rename(chosen.box)),
-      button('行を見る', 'コードのその行を見る', () => this.#reveal(chosen.box)),
+      button('行を見る', 'コードのその行を見る', () => this.reveal(chosen.box)),
       called && button('別に開く', `${called.name} のウィンドウを開く`, () => this.#site.openFlow(called.path)),
       box?.kind !== 'output' && button('消す', 'Delete', () => this.#removeChosen()));
   }
@@ -413,7 +418,8 @@ export class WiringFace {
     else void this.#step({ do: 'cut', from: { box: chosen.wire.from, port: chosen.wire.outlet }, to: { box: chosen.wire.to, port: chosen.wire.inlet } });
   }
 
-  #reveal(id: string): void {
+  /** The line of a box, in the code. */
+  reveal(id: string): void {
     const shape = this.#site.check.shapes.find((s) => s.path === this.#flow);
     const at = shape?.lets.find((l) => l.names[0] === id)?.span ?? shape?.inputs.find((i) => i.name === id)?.span ?? (id === '_out' ? shape?.output?.span : undefined);
     if (!at) return;

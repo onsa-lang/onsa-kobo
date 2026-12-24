@@ -3,10 +3,14 @@ import { STD, isStd } from '../compiler/look.ts';
 import type { FlowName } from '../compiler/protocol.ts';
 import type { Target } from '../project/layout.ts';
 import type { Anew, FlowWindow, WindowFace } from '../window/flow-window.ts';
+import { FACES } from '../window/flow-window.ts';
+import type { Column } from '../wiring/mixer.ts';
 import type { KnobHands } from './flow-knob.ts';
 import type { CodePane } from './code-pane.ts';
 import type { GuiFace } from './gui-face.ts';
 import { guiFace } from './gui-face.ts';
+import type { MixerFace } from './mixer-face.ts';
+import { mixerFace } from './mixer-face.ts';
 import type { WiringFace } from './wiring-face.ts';
 import type { FlowShape } from '../compiler/protocol.ts';
 import { h, mark, put, set } from './dom.ts';
@@ -17,7 +21,7 @@ export interface WindowView {
   element: HTMLElement;
   code: CodePane;
   /** Only the window of a flow has it. */
-  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; relate(family: Family): void; shape(shape: FlowShape | undefined): void };
+  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; mixer: MixerFace; relate(family: Family): void; shape(shape: FlowShape | undefined): void };
   close(): void;
 }
 
@@ -39,6 +43,10 @@ export interface Around {
   export?: HTMLElement;
   close(): void;
   knobs: KnobHands;
+  /** Of the mixer of the flow. */
+  columns(): Column[];
+  alone(box: string, on: boolean): void;
+  hue(flow: string): number | undefined;
   /** The sound began or ended, or the face changed. */
   changed(): void;
 }
@@ -74,7 +82,8 @@ export function fileView(path: string, code: CodePane, around: Around): WindowVi
 export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, code: CodePane, wiring: WiringFace, around: Around): WindowView {
   const gui = guiFace(model, around.knobs);
   const face = (which: WindowFace, label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
-  const tabs = { code: face('code', 'コード'), diagram: face('diagram', '図'), gui: face('gui', 'GUI') };
+  const mixer = mixerFace(model, { ...around, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });
+  const tabs = { code: face('code', 'コード'), diagram: face('diagram', '図'), mixer: face('mixer', 'ミキサー'), gui: face('gui', 'GUI') };
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });
   const tidy = tidyButton(name.file, around);
   const state = h('div', { class: 'state', role: 'status' });
@@ -84,7 +93,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const scopes = () => model.scopes;
   const [meter, trace] = [meterView(scopes), traceView(scopes, 1024)];
   const panel = (element: HTMLElement) => h('div', { class: 'face', role: 'tabpanel' }, element);
-  const faces = { code: panel(code.element), diagram: panel(wiring.element), gui: panel(gui.element) };
+  const faces = { code: panel(code.element), diagram: panel(wiring.element), mixer: panel(mixer.element), gui: panel(gui.element) };
   let left = model.face;
   const parents = h('span', { class: 'parents' });
   const own = h('span', { class: 'own' });
@@ -98,7 +107,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
       problem !== undefined && h('span', { class: 'bad' }, problem));
     // It goes away by itself (style.css), so it is put there once for each change.
     if (model.anew !== told) put(anew, wordsOf(told = model.anew));
-    for (const which of ['code', 'diagram', 'gui'] as const) {
+    for (const which of FACES) {
       set(tabs[which], { 'aria-selected': model.face === which ? 'true' : 'false' });
       // Hidden and not removed, so that each face keeps where it was.
       set(faces[which], { hidden: model.face !== which });
@@ -108,14 +117,15 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     left = model.face;
     if (model.face === 'diagram') wiring.begin();
     gui.update();
+    mixer.update();
     for (const view of [meter, trace]) view.run(model.sounding && model.watched);
   };
   const stop = model.listen(() => { update(); around.changed(); });
   update();
   const element = h('section', { class: 'window', tabindex: '-1', 'aria-label': name.path },
     h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play, meter.element, anew,
-      h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.gui), tidy, around.export, ...buttons(around)),
-    state, faces.code, faces.diagram, faces.gui);
+      h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.mixer, tabs.gui), tidy, around.export, ...buttons(around)),
+    state, faces.code, faces.diagram, faces.mixer, faces.gui);
   const relate = (family: Family) => {
     put(parents, ...family.parents.flatMap((p, i) => [i > 0 && '、', h('button', { class: 'plain', title: `親の ${p.name} を開く`, onclick: () => around.openFlow(p.path) }, mark(p.hue), p.name)]), family.parents.length > 0 && ' ▸');
     put(own, mark(family.hue));
@@ -126,12 +136,13 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   return {
     target: { flow: name.path },
     code,
-    flow: { name, model, gui, wiring, relate, shape: (shape) => code.beside(trace.element, shape?.output?.span) },
+    flow: { name, model, gui, wiring, mixer, relate, shape: (shape) => code.beside(trace.element, shape?.output?.span) },
     element,
     close() {
       stop();
       for (const view of [meter, trace]) view.run(false);
       gui.close();
+      mixer.close();
       gui.release();
       model.stop();
       wiring.close();

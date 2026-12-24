@@ -1,4 +1,5 @@
 // The page's side of the port (host.ts). Nothing else in the app touches these browser APIs.
+import type { Course, Moment } from '../audio/clock.ts';
 import type { FromVoice, VoicePort } from '../audio/voice.ts';
 import { openVoice } from '../audio/voice.ts';
 import type { Audio, Files, Folder, Host, LastFolder, Midi, Output, Playing, Sound, Stamp } from './host.ts';
@@ -118,6 +119,10 @@ class PageAudio implements Audio {
   /** Where every voice goes in. The volume is behind it. */
   #voices: GainNode | undefined;
   #volume = 1;
+  #conductor: AudioWorkletNode | undefined;
+  /** What the clock was told before it was there. */
+  #early: Course[] = [];
+  #follower: ((at: Moment) => void) | undefined;
 
   constructor(ear?: (context: AudioContext) => AudioNode) {
     this.#ear = ear;
@@ -127,6 +132,15 @@ class PageAudio implements Audio {
     this.#volume = gain;
     // Along a short curve: a step would click.
     if (this.#voices) this.#voices.gain.setTargetAtTime(gain, this.#voices.context.currentTime, 0.01);
+  }
+
+  conduct(course: Course): void {
+    if (this.#conductor) this.#conductor.port.postMessage(course);
+    else this.#early.push(course);
+  }
+
+  follow(heard: (at: Moment) => void): void {
+    this.#follower = heard;
   }
 
   async start(): Promise<Output> {
@@ -166,6 +180,11 @@ class PageAudio implements Audio {
       }
       this.#voices = new GainNode(context, { gain: this.#volume });
       this.#voices.connect(context.destination);
+      // A node that leads nowhere is not run.
+      const conductor = this.#conductor = new AudioWorkletNode(context, 'onsa-conductor', { numberOfInputs: 0, numberOfOutputs: 1 });
+      conductor.connect(context.destination);
+      conductor.port.onmessage = (e: MessageEvent<Moment>) => this.#follower?.(e.data);
+      for (const course of this.#early.splice(0)) this.conduct(course);
       return context;
     })();
   }

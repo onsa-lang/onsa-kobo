@@ -1,4 +1,4 @@
-// The way through stages 1 to 4 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33). The tests
+// The way through stages 1 to 5 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -73,7 +73,7 @@ async function discard(app: App, root: HTMLElement): Promise<void> {
   const ask = globalThis.confirm;
   try {
     globalThis.confirm = () => true;
-    for (const button of root.querySelectorAll<HTMLButtonElement>('header button')) if (button.textContent!.includes('見本')) button.click();
+    for (const button of root.querySelectorAll<HTMLButtonElement>('header button')) if (button.textContent === '見本を開く') button.click();
     await until('見本が開きません', () => !app.unsaved, 5000).catch(() => {});
   } finally {
     globalThis.confirm = ask;
@@ -89,12 +89,15 @@ function stateOf(root: HTMLElement): string {
     `手前は ${root.querySelector('.window.front')?.getAttribute('aria-label') ?? 'なし'}`,
     `鳴っている flow ${root.querySelectorAll('.play.on').length} つ、音の大きさ ${loudness().toFixed(3)}、${context ? `${context.sampleRate} Hz` : '音の出口はまだ無い'}`,
     all('.errors h2')[0],
+    `時間は ${root.querySelector('.song-place')?.textContent}、${root.querySelector('.transport .go.on') ? '再生中' : '止まっている'}`,
     values.length > 0 && `行の値 ${values.length} 個、うち読めた物 ${values.filter((v) => v !== '' && !v.endsWith('–')).length} 個（${values.slice(0, 24).join('、')}）`,
     places.length > 0 && `値の所 ${places.join('／')}`,
   ].filter(Boolean).join('。');
 }
 
 export function offer(app: App, root: HTMLElement): void {
+  /** `?check=ミキサー`: only the steps with these words. */
+  const only = new RegExp(new URLSearchParams(location.search).get('check') ?? '');
   const lines: string[] = [];
   // It scrolls in itself, so that the window stays in the page however long the list gets.
   const list = h('pre', { style: 'user-select: text; margin: 8px 0 0; white-space: pre-wrap; overflow: auto; min-height: 0' });
@@ -111,7 +114,7 @@ export function offer(app: App, root: HTMLElement): void {
       // The steps look at all that is laid over the code, and type as an editor without a mode is typed in.
       for (const [box] of switches) if (box.checked !== (box.closest('.vim') === null)) box.click();
       try {
-        for (const [name, step] of steps(app, root)) {
+        for (const [name, step] of steps(app, root).filter(([words]) => only.test(words))) {
           try {
             lines.push(`○ ${name}: ${await step()}`);
           } catch (e) {
@@ -138,7 +141,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、最後に声のような音が 9 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、最後に短い曲が 15 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -1017,6 +1020,123 @@ ${more}  let osc = tone~(${hz} * 1.0)
       play.click();
       await until('音が止まりません', () => loudness() === 0);
       return `選んでから ${ms(chosen)}、切ってから ${ms(gone)}、入れてから ${ms(back)}、音が間に合わなかったのは ${times(lost, late())}`;
+    }],
+    ['「再生」で曲が鳴り始め、位置が音と同じ速さで進む', async () => {
+      find('header button', '曲の見本').click();
+      await until('曲が開きません', () => root.querySelector('.window[aria-label="song.song"]') !== null);
+      await until('コードが出ません', () => front('.cm-instance') !== null);
+      if (root.querySelector('header .sounding')!.getBoundingClientRect().height > 48) throw new Error('時間の帯が二段になっています');
+      const from = performance.now();
+      find('.transport .go').click();
+      await until('音が出ません', () => loudness() > 0.05);
+      const began = performance.now() - from;
+      const beats = () => {
+        const [bar, beat, part] = find('.song-place').textContent!.split('.').map(Number) as [number, number, number];
+        return 4 * (bar - 1) + beat - 1 + (part - 1) / 4;
+      };
+      const step = async () => {
+        const was = beats();
+        await until('位置が進みません', () => beats() !== was, 2000);
+        return [beats(), context!.currentTime] as const;
+      };
+      const [a, at] = await step();
+      await pause(2000);
+      const [b, to] = await step();
+      const speed = 60 * (b - a) / (to - at);
+      if (Math.abs(speed - 120) > 6) throw new Error(`一分に ${speed.toFixed(1)} 拍で進んでいます`);
+      return `押してから音まで ${ms(began)}、位置は一分に ${speed.toFixed(1)} 拍（テンポは 120）`;
+    }],
+    ['くり返しと再生の間に直しても、音が続く', async () => {
+      if (!root.querySelector('.window[aria-label="song.song"]')) {
+        find('header button', '曲の見本').click();
+        await until('コードが出ません', () => root.querySelector('.window[aria-label="song.song"] .cm-number') !== null);
+      }
+      const write = (label: string, value: string) => {
+        const field = find(`.transport [aria-label="${label}"]`) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new Event('change'));
+      };
+      write('くり返しの長さ（小節）', '1');
+      write('テンポ', '174');
+      const loop = find('.transport label', 'くり返し').querySelector('input')!;
+      const go = find('.transport .go');
+      if (!go.classList.contains('on')) {
+        go.click();
+        await until('音が出ません', () => loudness() > 0.05);
+      }
+      find('header button', '⏮').click();
+      loop.click();
+      const before = late();
+      const bars = new Set<string>();
+      let least = Infinity;
+      const hear = async (time: number) => {
+        // The kick comes four times in a bar: in each half of a second something is loud.
+        for (const end = performance.now() + time; performance.now() < end;) {
+          let peak = 0;
+          for (const part = performance.now() + 500; performance.now() < part; await pause(5)) {
+            peak = Math.max(peak, loudness());
+            bars.add(find('.song-place').textContent!.split('.')[0]!);
+          }
+          least = Math.min(least, peak);
+        }
+      };
+      await hear(2000);
+      const { dial } = await touch('700.0');
+      const hand = holding(dial);
+      hand('pointerdown', 0);
+      hand('pointermove', -60);
+      await pause(300);
+      hand('pointerup', -60);
+      await hear(2000);
+      const after = late();
+      go.click();
+      if ([...bars].join() !== '1') throw new Error(`くり返しの外へ出ました: ${[...bars].join('、')} 小節`);
+      if (least < 0.05) throw new Error('音が途切れました');
+      if (find('.song-place').textContent === undefined || root.querySelectorAll('.play.on').length !== 1) throw new Error('再生を止めると、flow も止まりました');
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      return `4 秒。音が間に合わなかったのは ${times(before, after)}`;
+    }],
+    ['ミキサーのフェーダー、M、S が効き、大きさの棒が動く', async () => {
+      find('header button', '曲の見本').click();
+      await until('曲が開きません', () => root.querySelector('.window[aria-label="song.song"] .cm-instance') !== null);
+      const code = () => app.source('song.onsa')!;
+      const before = code();
+      find('.window.front > .bar [role=tab]', 'ミキサー').click();
+      await until('列が出ません', () => root.querySelectorAll('.column .fader').length === 4);
+      const column = (id: string, selector: string) => find(`.column[data-id=${id}] ${selector}`);
+      const tall = column('drums_ch', '.fader').getBoundingClientRect().height;
+      if (tall < 60) throw new Error(`フェーダーの高さが ${tall.toFixed(0)} px です`);
+      const zero = column('drums_ch', '.zero').getBoundingClientRect().top;
+      const grip = () => { const { top, height } = column('drums_ch', '.grip').getBoundingClientRect(); return top + height / 2; };
+      if (Math.abs(grip() - zero - 5 / 66 * tall) > 2) throw new Error('つまみが、-5 dB の所にありません');
+      find('.transport .go').click();
+      await until('音が出ません', () => loudness() > 0.05);
+      const bar = column('drums_ch', '.bars b');
+      const moved = await until('大きさの棒が動きません', () => bar.getBoundingClientRect().height > 10);
+      column('lead_ch', '.solo').click();
+      const alone = await until('S で、ほかの列が消えません', () => loudness() < 0.002, 5000);
+      column('lead_ch', '.solo').click();
+      await until('S を戻しても、音が戻りません', () => loudness() > 0.05);
+      if (code() !== before) throw new Error('S で、コードが変わりました');
+      column('bass_ch', '.mute').click();
+      await until('M がコードに入りません', () => code().includes('strip~(bass1, -7.0, 0.0, 0.0, false)'));
+      const down = holding(column('drums_ch', '.fader'));
+      down('pointerdown', 0);
+      down('pointermove', 2 * tall);
+      const quiet = await until('フェーダーを下げても、音が下がりません', () => loudness() < 0.01, 5000);
+      down('pointerup', 2 * tall);
+      await until('フェーダーの数がコードに入りません', () => code().includes('strip~(drums1, -60.0,'));
+      for (let i = 0; i < 2; i++) {
+        const was = code();
+        column('drums_ch', '.fader').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+        await until('取り消せません', () => code() !== was);
+      }
+      if (code() !== before) throw new Error('取り消した後のコードが、元と違います');
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `フェーダーの高さ ${tall.toFixed(0)} px、鳴ってから棒が動くまで ${ms(moved)}、S から無音まで ${ms(alone)}、下げてから消えるまで ${ms(quiet)}`;
     }],
   ];
 }

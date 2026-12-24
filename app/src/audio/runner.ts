@@ -19,8 +19,8 @@ const SIZES: Record<string, number> = {
   F32: 4, F64: 8, I8: 1, I16: 2, I32: 4, U8: 1, U16: 2, U32: 4, Bool: 1, 'std.midi.Message': 4,
 };
 const MAX_EVENTS = 256;
-/** What `@host` inputs hold without a transport (onsalang spec §11.7). The others are 0. */
-const HOST_REST: Record<string, number> = { tempo: 120, sig_num: 4, sig_den: 4 };
+/** What `@host` inputs hold before anyone gives them (onsalang spec §11.7). The others are 0. */
+export const HOST_REST: Record<string, number> = { tempo: 120, sig_num: 4, sig_den: 4 };
 
 interface Channel {
   ty: string;
@@ -160,13 +160,13 @@ export class FlowRunner {
     this.#changed = true;
   }
 
-  /** Puts an event at the head of the next block. False when the block has no room for it. */
-  send(event: FlowEvent): boolean {
+  /** Puts an event at a frame of the next call of `process`, not before the one sent last. False when there is no room for it. */
+  send(event: FlowEvent, frame = 0): boolean {
     const table = this.#table.events;
     const input = table?.inputs[event.input];
     if (!table || !input || this.#eventCount === MAX_EVENTS) return false;
     const at = this.#events + table.size * this.#eventCount++;
-    this.#view.setUint32(at, 0, true);
+    this.#view.setUint32(at, frame, true);
     this.#view.setUint32(at + 4, event.input, true);
     if (input.ty !== '()' && table.value !== undefined) write(this.#view, input.ty, at + table.value, event.value);
     return true;

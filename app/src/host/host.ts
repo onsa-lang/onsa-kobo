@@ -1,5 +1,6 @@
 // The one port between Onsa Kobo and what holds it (KD-9). Files, the audio output and MIDI are reached
 // only through these types, so that an app can take the place of the page. `browser.ts` is the page's side.
+import type { Course, Moment } from '../audio/clock.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
 import type { StateMap } from '../compiler/protocol.ts';
 import type { Signal } from '../audio/signals.ts';
@@ -46,6 +47,10 @@ export interface Audio {
   play(sound: Sound): Promise<Playing>;
   /** The volume of everything that sounds: 1 is what the flows put out, 0 is silence. */
   setVolume(gain: number): void;
+  /** To the one clock that all that sounds goes by. It can be told before `start`, and says then nothing yet. */
+  conduct(course: Course): void;
+  /** Hears where the clock is: often while it runs, and after each time it was told something. */
+  follow(heard: (at: Moment) => void): void;
 }
 
 export interface Output {

@@ -1,0 +1,25 @@
+//! 信号の途中に挿す部品。
+
+use std.math.sin
+
+/// ひずみ。`amount` が 0 なら、そのまま通す。
+pub flow drive(
+  x: F32 at sample,
+  @param(min: 0.0, max: 1.0, default: 0.5)
+  amount: F32 at param,
+) -> F32 at sample {
+  let g = 1.0 + 12.0 * amount
+  let y = x * g
+  y / (1.0 + amount * (if y < 0.0 { -y } else { y }))
+}
+
+/// 音量のゆれ。一秒に 6 回。
+pub flow tremolo(
+  x: F32 at sample,
+  @param(min: 0.0, max: 1.0, default: 0.5)
+  amount: F32 at param,
+) -> F32 at sample {
+  let p = prev~(^phase) + 6.0 / sample_rate()
+  let phase = if p >= 1.0 { p - 1.0 } else { p }
+  x * (1.0 - amount * (0.5 + 0.5 * sin(2.0 * F32.PI * phase)))
+}
