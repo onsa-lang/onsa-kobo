@@ -1112,8 +1112,7 @@ ${more}  let osc = tone~(${hz} * 1.0)
       if (Math.abs(grip() - zero - 5 / 66 * tall) > 2) throw new Error('つまみが、-5 dB の所にありません');
       find('.transport .go').click();
       await until('音が出ません', () => loudness() > 0.05);
-      const bar = column('drums_ch', '.bars b');
-      const moved = await until('大きさの棒が動きません', () => bar.getBoundingClientRect().height > 10);
+      const moved = await until('大きさの棒が動きません', () => (root.querySelector('.column[data-id=drums_ch] .bars b')?.getBoundingClientRect().height ?? 0) > 10);
       column('lead_ch', '.solo').click();
       const alone = await until('S で、ほかの列が消えません', () => loudness() < 0.002, 5000);
       column('lead_ch', '.solo').click();
