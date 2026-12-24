@@ -2,7 +2,7 @@
 import type { CompilerClient } from '../compiler/client.ts';
 import type { CheckResult } from '../compiler/checker.ts';
 import { toRange } from '../compiler/places.ts';
-import type { Diagnostic, Span } from '../compiler/protocol.ts';
+import type { At, Diagnostic, Span } from '../compiler/protocol.ts';
 import type { Project } from '../project/project.ts';
 import type { Speed } from '../wiring/speeds.ts';
 import { speedsOf } from '../wiring/speeds.ts';
@@ -38,6 +38,11 @@ export class CodePane {
     if (on && !sure && lines.size < this.#coloured) return;
     this.#coloured = lines.size;
     this.#editor.colour(lines);
+  }
+
+  /** After the last letter of the line where this ends, in the text that was checked. */
+  beside(element: HTMLElement, span: At | undefined): void {
+    this.#editor.beside(element, span?.[2]);
   }
 
   reveal(span: Pick<Span, 'line' | 'col' | 'end_line' | 'end_col'>): void {

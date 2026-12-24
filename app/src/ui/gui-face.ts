@@ -9,6 +9,7 @@ import type { KnobView } from './knob.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { flowKnob } from './flow-knob.ts';
 import { h, put, set } from './dom.ts';
+import { traceView } from './scope-view.ts';
 
 const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
 
@@ -19,6 +20,8 @@ export interface GuiFace {
   key(e: KeyboardEvent): boolean;
   /** The face is left. */
   release(): void;
+  /** The window goes away. */
+  close(): void;
 }
 
 export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
@@ -57,8 +60,11 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
   };
 
   const sections = { knobs: h('section', { class: 'knobs' }), sounds: h('section'), events: h('section') };
+  /** Only while it sounds: at rest there is nothing to see of it. */
+  const trace = traceView(() => window.scopes, 2048);
+  const out = h('section', { class: 'outgoing', hidden: true }, h('h3', {}, '出る音'), trace.element);
   const none = h('p', { class: 'note' }, 'つまみを読み込んでいます');
-  put(element, sections.knobs, sections.sounds, sections.events, none);
+  put(element, sections.knobs, sections.sounds, sections.events, none, out);
   /** Makes a section again when it is of other things than before. */
   const fill = <T>(name: keyof typeof sections, items: readonly T[], make: (items: readonly T[]) => (Node | string)[]) => {
     const form = JSON.stringify(items);
@@ -84,6 +90,9 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
       set(none, { hidden: Object.values(sections).some((s) => !s.hidden) });
     }
     element.classList.toggle('silent', !window.sounding);
+    const seen = window.watched && table?.output !== undefined;
+    set(out, { hidden: !seen });
+    trace.run(seen && window.sounding);
   };
 
   for (const s of Object.values(sections)) set(s, { hidden: true });
@@ -92,5 +101,6 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     update,
     key: (e) => keyboards[0]?.key(e) ?? false,
     release,
+    close: () => trace.run(false),
   };
 }

@@ -8,14 +8,16 @@ import type { CodePane } from './code-pane.ts';
 import type { GuiFace } from './gui-face.ts';
 import { guiFace } from './gui-face.ts';
 import type { WiringFace } from './wiring-face.ts';
+import type { FlowShape } from '../compiler/protocol.ts';
 import { h, mark, put, set } from './dom.ts';
+import { meterView, traceView } from './scope-view.ts';
 
 export interface WindowView {
   target: Target;
   element: HTMLElement;
   code: CodePane;
   /** Only the window of a flow has it. */
-  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; relate(family: Family): void };
+  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; relate(family: Family): void; shape(shape: FlowShape | undefined): void };
   close(): void;
 }
 
@@ -71,6 +73,9 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const state = h('div', { class: 'state', role: 'status' });
   const anew = h('span', { class: 'anew', role: 'status' });
   let told: Anew | undefined;
+  // How loud it is on every face, and its line where the code says what goes out.
+  const scopes = () => model.scopes;
+  const [meter, trace] = [meterView(scopes), traceView(scopes, 1024)];
   const panel = (element: HTMLElement) => h('div', { class: 'face', role: 'tabpanel' }, element);
   const faces = { code: panel(code.element), diagram: panel(wiring.element), gui: panel(gui.element) };
   let left = model.face;
@@ -96,11 +101,12 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     left = model.face;
     if (model.face === 'diagram') wiring.begin();
     gui.update();
+    for (const view of [meter, trace]) view.run(model.sounding && model.watched);
   };
   const stop = model.listen(() => { update(); around.changed(); });
   update();
   const element = h('section', { class: 'window', 'aria-label': name.path },
-    h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play, anew,
+    h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play, meter.element, anew,
       h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.gui), tidy, around.export, ...buttons(around)),
     state, faces.code, faces.diagram, faces.gui);
   const relate = (family: Family) => {
@@ -113,10 +119,12 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   return {
     target: { flow: name.path },
     code,
-    flow: { name, model, gui, wiring, relate },
+    flow: { name, model, gui, wiring, relate, shape: (shape) => code.beside(trace.element, shape?.output?.span) },
     element,
     close() {
       stop();
+      for (const view of [meter, trace]) view.run(false);
+      gui.close();
       gui.release();
       model.stop();
       wiring.close();

@@ -9,6 +9,7 @@ import type { FlowTable, Knob } from '../audio/table.ts';
 import { fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
+import { Scope } from '../audio/scope.ts';
 import { unplayable } from '../audio/runner.ts';
 
 interface Built {
@@ -53,6 +54,10 @@ export class FlowWindow {
   #building: Promise<void> | undefined;
   #stale = false;
   #heard = new Set<() => void>();
+  #watched = false;
+  #rate = 48000;
+  /** What it puts out, for the eye: one for each side. Empty while it does not sound or nobody watches. */
+  scopes: readonly Scope[] = [];
   /** Why there is no sound or no new build. */
   problem: string | undefined;
   panic: Panic | undefined;
@@ -76,6 +81,7 @@ export class FlowWindow {
   /** Those of the flow itself. The build can still have the knob of a part that is gone from the code. */
   get knobs(): readonly Knob[] { return this.#built?.knobs.filter((k) => !this.#parts.has(k.id) && !isPart(k.id)) ?? []; }
   get wanted(): boolean { return this.#wanted; }
+  get watched(): boolean { return this.#watched; }
   get sounding(): boolean { return this.#playing !== undefined; }
 
   /** The knob of a part (`partId`), when the code has a number for it. */
@@ -143,13 +149,31 @@ export class FlowWindow {
     this.#tell();
   }
 
+  /** Whether what it puts out is wanted for the eye. */
+  watch(on: boolean): void {
+    if (on === this.#watched) return;
+    this.#watched = on;
+    if (this.#playing) this.#look(this.#playing.voice);
+    this.#tell();
+  }
+
+  #look(voice: Playing): void {
+    this.scopes = [];
+    voice.watch(!this.#watched ? undefined : (sides) => {
+      if (this.#playing?.voice !== voice) return;
+      // The next version may have other sides.
+      if (this.scopes.length !== sides.length) this.scopes = sides.map(() => new Scope(this.#rate));
+      sides.forEach((samples, i) => this.scopes[i]!.take(samples));
+    });
+  }
+
   /** Call it from a click: the page may sound only after one. */
   async play(): Promise<void> {
     this.#wanted = true;
     this.panic = undefined;
     this.#tell();
     try {
-      await this.#audio.start();
+      this.#rate = (await this.#audio.start()).sampleRate;
     } catch (e) {
       this.#wanted = false;
       this.problem = `音を出せません: ${text(e)}`;
@@ -163,6 +187,7 @@ export class FlowWindow {
     this.#wanted = false;
     this.#playing?.voice.stop();
     this.#playing = undefined;
+    this.scopes = [];
     this.#tell();
   }
 
@@ -252,9 +277,11 @@ export class FlowWindow {
     for (const knob of built.knobs) voice.set(knob.id, this.value(knob));
     for (const [input, signal] of this.#signals) voice.signal(input, signal);
     this.#playing = { voice, built };
+    if (this.#watched) this.#look(voice);
     void voice.ended.then((panic) => {
       if (this.#playing?.voice !== voice) return;
       this.#playing = undefined;
+      this.scopes = [];
       this.#wanted = false;
       this.panic = panic;
       this.#tell();

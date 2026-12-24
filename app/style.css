@@ -197,6 +197,15 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .cm-look pre { margin: 0; white-space: pre-wrap; font: 13px/20px var(--mono); }
 .cm-look p { white-space: pre-line; margin-top: 4px; font: 12px/18px system-ui, "Hiragino Sans", sans-serif; }
 .cm-look .how { color: var(--soft); }
+/* What goes out of a flow: how loud, beside its button, and its line, after the last letter of its code. */
+.meter { display: flex; align-items: center; gap: 6px; font-size: 11px; white-space: nowrap; }
+.meter .bars { display: flex; flex-direction: column; gap: 2px; width: 56px; }
+.meter .bars i { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.meter .bars b { display: block; height: 100%; background: var(--sample); transform-origin: 0 0; transform: scaleX(0); }
+.trace { color: var(--sample); }
+.cm-beside { pointer-events: none; user-select: none; }
+.cm-beside .trace { width: 120px; height: 18px; margin-left: 16px; vertical-align: top; }
+.gui-face .outgoing .trace { display: block; width: 100%; max-width: 640px; height: 96px; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
 /* The speed of a line, in the room beside its letters. What is slower than the sound has the colour of the sound in pieces. */
 .speed-sample { --speed: linear-gradient(var(--sample) 0 0); }
 .speed-slow { --speed: repeating-linear-gradient(var(--sample) 0 3px, transparent 3px 5px); }

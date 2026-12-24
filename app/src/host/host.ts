@@ -78,6 +78,8 @@ export interface Playing {
   swap(sound: Sound, along: Along | undefined): Promise<Swapped>;
   /** The same version, whose knobs have other names from now on. */
   rename(table: FlowTable): void;
+  /** Tells what it puts out, a few milliseconds at a time: one list for each side that is heard. Without `heard` it stops telling. */
+  watch(heard: ((sides: readonly Float32Array[]) => void) | undefined): void;
   /** Fades out, then ends. */
   stop(): void;
 }

@@ -39,6 +39,7 @@ const WAIT_KEY = 'onsa-kobo.wait';
 const VOLUME_KEY = 'onsa-kobo.volume';
 const VIM_KEY = 'onsa-kobo.vim';
 const KNOBS_KEY = 'onsa-kobo.number-knobs';
+const SCOPES_KEY = 'onsa-kobo.scopes';
 const SPEEDS_KEY = 'onsa-kobo.speed-colours';
 
 const LEGEND: [Speed, string, string][] = [
@@ -63,6 +64,7 @@ export class App {
   /** What is laid over the code can be turned off (KT-29). */
   #numberKnobs = kept(KNOBS_KEY) !== 0;
   #speedColours = kept(SPEEDS_KEY) !== 0;
+  #scopes = kept(SCOPES_KEY) !== 0;
 
   #project: Project | undefined;
   /** The checks and the sound. */
@@ -385,6 +387,7 @@ export class App {
     if (flow) {
       const model = this.#live.model(flow.path);
       if (placed?.face) model.setFace(placed.face);
+      model.watch(this.#scopes);
       const code = this.#pane(flow.file);
       this.#views.set(key, flowView(flow, model, code, new WiringFace(flow.path, model, code, this.#site(flow, code)), around));
     } else {
@@ -392,9 +395,17 @@ export class App {
     }
     this.#left.delete(key);
     const view = this.#views.get(key)!;
+    this.#drawOutput(view);
     this.#surface.add(key, view.element, placed);
     if (flow && codeShown(view)) view.code.revealFlow(flow.name);
     return true;
+  }
+
+  /** The line of its sound stands where the code says what goes out. */
+  #drawOutput({ target, flow }: WindowView): void {
+    const shape = this.#check.shapes.find((s) => s.path === target.flow);
+    // While the body cannot be read, it stays where it was.
+    if (shape?.read) flow?.shape(shape);
   }
 
   /** The flows that are on the screen, from the front to the back. */
@@ -559,6 +570,10 @@ export class App {
     });
     return h('span', { class: 'over', role: 'group', 'aria-label': 'コードに重ねる物' },
       switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る（⌘I / Ctrl+I でも）', this.#numberKnobs, (on) => { this.#numberKnobs = on; }),
+      switchOf(SCOPES_KEY, '波形', '鳴っている flow の音の大きさと波形を見せる', this.#scopes, (on) => {
+        this.#scopes = on;
+        for (const { flow } of this.#views.values()) flow?.model.watch(on);
+      }),
       speeds, legend);
   }
 
@@ -680,7 +695,10 @@ export class App {
       pane.mark(result.diagnostics);
       if (!result.failure) pane.colour(result, this.#speedColours);
     }
-    if (!result.failure) for (const { flow } of this.#views.values()) flow?.wiring.draw();
+    if (!result.failure) for (const view of this.#views.values()) {
+      view.flow?.wiring.draw();
+      this.#drawOutput(view);
+    }
     this.#drawErrors();
     if (result.flows !== before.flows) this.#drawFrame();
     this.#drawFamily();

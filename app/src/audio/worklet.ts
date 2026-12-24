@@ -24,10 +24,19 @@ const FADE = 0.01;
 /** Seconds of the fade from a version to the next: a step in the sound would click. */
 const SWAP = 0.01;
 
+/** Samples that are told at a time to who watches: more often than a screen draws. */
+const TOLD = FRAMES * Math.max(1, Math.ceil(512 / FRAMES));
+
 /** What an input of sound hears. It goes on when the version changes. */
 interface Heard {
   source: SignalSource;
   buffer: Float32Array;
+}
+
+interface Told {
+  left: Float32Array;
+  right: Float32Array;
+  count: number;
 }
 
 /** One version of the flow. */
@@ -90,6 +99,8 @@ class Voice extends AudioWorkletProcessor {
   #heard = new Map<string, Heard>();
   /** Not yet given to the flow. */
   #events: { input: string; value: number }[] = [];
+  /** While someone watches: what the flow put out since the last time it was told. */
+  #told: Told | undefined;
   #gain = 0;
   #goal = 1;
 
@@ -105,6 +116,7 @@ class Voice extends AudioWorkletProcessor {
       const newest = this.#next?.version ?? this.#now;
       if (data.type === 'set') newest?.set(data.id, data.value);
       else if (data.type === 'rename') newest?.rename(data.table);
+      else if (data.type === 'watch') this.#told = data.on ? { left: new Float32Array(TOLD), right: new Float32Array(TOLD), count: 0 } : undefined;
       else if (data.type === 'event') this.#events.push(data);
       else if (data.type === 'signal') {
         const heard = this.#heard.get(data.input);
@@ -162,8 +174,21 @@ class Voice extends AudioWorkletProcessor {
     left.set(now.left);
     right.set(now.right);
     if (this.#old) this.#under(this.#old, left, right, frames);
+    if (this.#told) this.#tell(this.#told, left, right, frames, now.runner.outputs.length);
     this.#lost = !Number.isFinite(left[frames - 1]!) || !Number.isFinite(right[frames - 1]!);
     return this.#fade(output, frames);
+  }
+
+  /** As the flow puts it out, before the fades of this processor and with what is no number. A message copies the lists. */
+  #tell(told: Told, left: Float32Array, right: Float32Array, frames: number, channels: number): void {
+    if (channels === 0) return;
+    if (told.count + frames > TOLD) told.count = 0;
+    told.left.set(left, told.count);
+    told.right.set(right, told.count);
+    told.count += frames;
+    if (told.count < TOLD) return;
+    told.count = 0;
+    this.port.postMessage({ type: 'heard', sides: channels === 1 ? [told.left] : [told.left, told.right] });
   }
 
   /** The old version goes on under the new one for a moment. Where both say the same, the sum is that to the bit. */

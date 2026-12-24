@@ -12,11 +12,13 @@ const window = new GlobalWindow({ url: 'http://localhost/' });
 Object.defineProperty(globalThis, 'window', { value: window });
 for (const name of [
   'document', 'getComputedStyle', 'localStorage', 'Node', 'Event', 'KeyboardEvent', 'PointerEvent', 'MouseEvent',
-  'MutationObserver', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'MutationObserver',
 ]) {
   Object.defineProperty(globalThis, name, { value: window[name as never], configurable: true, writable: true });
 }
 Object.assign(window.Element.prototype, { setPointerCapture() {} });
+// As often as a screen, and no reason for the tests to go on.
+Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16).unref(), cancelAnimationFrame: clearTimeout });
 
 // After the globals above: CodeMirror looks for them as it loads.
 const { EditorView } = await import('@codemirror/view');

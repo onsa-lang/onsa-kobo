@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, r
 import type { Extension, Range } from '@codemirror/state';
 import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
-import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
+import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin, WidgetType } from '@codemirror/view';
 import { changes } from '../project/changes.ts';
 import type { Project } from '../project/project.ts';
 import type { Around, Editor, Mark } from './editor.ts';
@@ -59,6 +59,35 @@ const speeds = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+const setBeside = StateEffect.define<{ element: HTMLElement; line: number | undefined }>();
+const besides = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(shown, transaction) {
+    let now = shown.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (!effect.is(setBeside)) continue;
+      const { element, line } = effect.value;
+      const { doc } = transaction.state;
+      const at = line === undefined || line > doc.lines ? undefined : doc.line(line).to;
+      now = now.update({ filter: (_a, _b, d) => (d.spec.widget as Beside).element !== element, add: at === undefined ? [] : [Decoration.widget({ widget: new Beside(element), side: 1 }).range(at)] });
+    }
+    return now;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/** The element is of someone else, who draws in it. */
+class Beside extends WidgetType {
+  readonly element: HTMLElement;
+  constructor(element: HTMLElement) {
+    super();
+    this.element = element;
+  }
+  override eq(other: Beside) { return other.element === this.element; }
+  toDOM() { return h('span', { class: 'cm-beside' }, this.element); }
+  override ignoreEvent() { return false; }
+}
 
 const colouring = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
@@ -142,7 +171,7 @@ export function codeEditor(project: Project, around: Around): Editor {
       // First, so that vim sees a key before the keymaps do.
       keysOf.of(keysNow), popups, numberKnobs(numbers), looks(asks), around.readonly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [], completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
       EditorState.languageData.of(() => [{ commentTokens: { line: '//' } }]),
-      lineNumbers(), drawSelection(), highlightActiveLine(), marks, speeds, colouring,
+      lineNumbers(), drawSelection(), highlightActiveLine(), marks, speeds, besides, colouring,
       EditorState.tabSize.of(2),
       EditorState.lineSeparator.of('\n'),
       EditorState.allowMultipleSelections.of(true),
@@ -182,6 +211,7 @@ export function codeEditor(project: Project, around: Around): Editor {
     redo: () => redo(view),
     mark,
     colour: (lines) => draw('speeds', () => view.dispatch({ effects: setSpeeds.of(lines) })),
+    beside: (element, line) => draw('beside', () => view.dispatch({ effects: setBeside.of({ element, line }) })),
     reveal(from, to) {
       // In vim a selection is a mode of its own.
       const head = view.state.facet(vimKeys) ? from : to;

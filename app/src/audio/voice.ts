@@ -24,9 +24,11 @@ export type ToVoice =
   | { type: 'signal'; input: string; signal: Signal }
   | { type: 'swap'; to: VoiceOptions; along: Along | undefined }
   | { type: 'rename'; table: FlowTable }
+  | { type: 'watch'; on: boolean }
   | { type: 'stop' };
 
 export type FromVoice =
+  | { type: 'heard'; sides: Float32Array[] }
   | { type: 'swapped'; moved: boolean }
   | { type: 'refused'; panic: RawPanic }
   | { type: 'ended'; panic?: RawPanic };
@@ -44,6 +46,7 @@ export async function openVoice(
   let { table } = sound;
   const { port, close } = connect(optionsOf(sound));
   let over = false;
+  let watcher: ((sides: readonly Float32Array[]) => void) | undefined;
   let swapped: ((done: Swapped) => void) | undefined;
   const answer = (done: Swapped) => {
     swapped?.(done);
@@ -51,6 +54,7 @@ export async function openVoice(
   };
   const ended = new Promise<Panic | undefined>((resolve) => {
     port.onmessage = ({ data }) => {
+      if (data.type === 'heard') return watcher?.(data.sides);
       if (data.type === 'swapped') return answer({ how: data.moved ? 'moved' : 'anew' });
       if (data.type === 'refused') return answer({ how: 'refused', panic: decode(data.panic) });
       over = true;
@@ -74,6 +78,10 @@ export async function openVoice(
       return { how, ...more } as Swapped;
     },
     rename: (next) => port.postMessage({ type: 'rename', table: table = next }),
+    watch(heard) {
+      watcher = heard;
+      port.postMessage({ type: 'watch', on: heard !== undefined });
+    },
     stop: () => port.postMessage({ type: 'stop' }),
   };
 }

@@ -118,3 +118,26 @@ test('the lines are coloured by their speed, and stay so while an error is typed
   assert.deepEqual(lines(), all);
   localStorage.clear();
 });
+
+test('what goes out is seen beside the last line, in the bar and in the GUI face, while it sounds', async () => {
+  const beside = () => page.find('.window.front').querySelector('.cm-beside .trace')?.closest('.cm-line')?.textContent;
+  assert.equal(beside(), '  (f1 + f2) * smooth~(gain, 0.01)');
+  const bars = page.find('.window.front .meter .bars');
+  assert.equal(bars.children.length, 0);
+  await page.click('.play');
+  await page.until(() => page.find('.play').classList.contains('on'));
+  await latest(100);
+  await page.until(() => bars.children.length === 1 && bars.title.endsWith('dB'), 'the bar');
+  assert.ok(Number(bars.getAttribute('aria-valuenow')) > -30);
+  assert.equal(page.find('.window.front .gui-face .outgoing').hidden, false);
+  // It goes along with the code, and stays while there is an error.
+  editor().replace('  let f2', '  // 音\n  let f2');
+  editor().replace('(f1 + f2) *', '((f1 + f2) *');
+  await page.until(() => page.root.querySelector('.cm-error, .cm-error-line') !== null, 'the error');
+  assert.equal(beside(), '  ((f1 + f2) * smooth~(gain, 0.01)');
+  await page.click('.play');
+  assert.equal(bars.children.length, 0);
+  (page.find('.scopes input') as HTMLInputElement).click();
+  assert.equal(page.find('.window.front .gui-face .outgoing').hidden, true);
+  localStorage.clear();
+});
