@@ -53,6 +53,45 @@ test('the copy for the ear has an input for each number of a part, on the same l
   for (const { path } of shapes(tree)) audition(heard(tree, path).files, path);
 });
 
+test('a flow that others call sounds alone, with the numbers of its parts', () => {
+  for (const name of ['first', 'song']) {
+    const tree = example(name);
+    for (const { path } of shapes(tree)) assert.ok(audition(heard(tree, path).files, path).length > 0, path);
+  }
+  const tree: Tree = { ...files(`use parts.part
+use inner
+use inner.{one, two}
+
+// one~() is in the words too
+pub flow m() -> F32 at sample {
+  let a = one~()
+  let b = two~(a) + 0.5 * inner.two~( 1.0 )
+  one~( ) + b
+}
+`), 'inner.onsa': `use parts.part
+
+pub flow one() -> F32 at sample {
+  let p = part~(1.0, 200.0, 3, false, 2.5)
+  p + 0.25
+}
+
+pub flow two(x: F32 at sample) -> F32 at sample {
+  let p = part~(x, 200.0, 3, false, 2.5)
+  p + one~()
+}
+` };
+  for (const path of ['inner.one', 'inner.two', 'main.m']) assert.ok(audition(heard(tree, path).files, path).length > 0);
+  // And while a hand has a number in it.
+  const all = shapes(tree);
+  const from = tree['inner.onsa']!.indexOf('0.25');
+  const held = { id: 'x', file: 'inner.onsa', from, to: from + 4, knob: heard(tree, 'inner.one').parts[0]!.knob, value: 0.25, refused: new Set<string>() };
+  for (const path of ['inner.one', 'inner.two', 'main.m']) {
+    const made = withKnobs(all.find((s) => s.path === path)!, all, tree, held);
+    assert.ok(made.held, path);
+    assert.ok(audition(made.files, path).length > 0);
+  }
+});
+
 test('a knob goes out into the heading, however it is laid out', () => {
   for (const [head, want] of [
     ['m() ->', /m\(@param\(min: 1\.0, max: 200\.0, default: 200\.0, unit: "a, \(b\)", scale: "log", label: "強さ", id: "p\.a"\) p_a: F32 at param\) ->/],

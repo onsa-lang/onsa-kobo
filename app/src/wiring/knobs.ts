@@ -4,6 +4,7 @@
 import type { Knob } from '../audio/table.ts';
 import { toRange } from '../compiler/places.ts';
 import type { At, FlowShape, Tree } from '../compiler/protocol.ts';
+import { namesOf } from '../compiler/names.ts';
 import { idsOf } from './diagram.ts';
 
 /** The knob of a part, by its box and input. With a dot in front: the flow may have a knob with the id `filter1.cutoff` itself. */
@@ -62,6 +63,8 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
   const parts: PartKnob[] = [];
   const edits: Edit[] = [];
   const inputs: string[] = [];
+  /** For who else calls it: a value for each input that it gets. */
+  const blank: string[] = [];
   const ids = idsOf(shape);
   const values = [...shape.lets.map((l, i) => [ids[i], l.value] as const), ...(shape.output ? [['_out', shape.output] as const] : [])];
   for (const [box, value] of values) {
@@ -78,6 +81,7 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
       while (new RegExp(`\\b${own}\\b`).test(source) || inputs.some((n) => n.includes(` ${own}:`))) own += '_x';
       inputs.push(`${written(widest(ty, built))} ${own}: ${ty} at param`);
       edits.push({ from, to, insert: own });
+      blank.push(widest(ty, built).default!);
       parts.push({ id, built, value: ty === 'Bool' ? Number(text === 'true') : Number(text.replaceAll('_', '')), knob: knobOf(id, name, ty, called && attributeOf(called, i, files)) });
     });
   }
@@ -86,10 +90,36 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
   const own = held && !edits.some((e) => held.file === shape.file && e.from <= held.from && held.to <= e.to) ? passHeld(shape, shapes, files, held, all) : undefined;
   if (held && own !== undefined) inputs.push(`${written(widest(held.knob.ty, built))} ${own}: ${held.knob.ty} at param`);
   if (inputs.length === 0) return { files, parts };
+  // After what `passHeld` put there, and so in front of it.
+  if (blank.length > 0) {
+    for (const { file, at, none } of callsOf(shape, shapes, files)) {
+      const list = all.get(file) ?? [];
+      all.set(file, list);
+      list.push({ from: at, to: at, insert: blank.join(', ') + (none && !list.some((e) => e.from === at && e.to === at) ? '' : ', ') });
+    }
+  }
   // On the line of the bracket, so that a panic tells the same lines.
   edits.push({ from: open, to: open, insert: inputs.join(', ') + (shape.inputs.length > 0 ? ', ' : '') });
   const changed = Object.fromEntries([...all].map(([file, list]) => [file, applied(files[file]!, list)]));
   return { files: { ...files, ...changed }, parts, ...(held && own !== undefined && { held: { built, of: held } }) };
+}
+
+/**
+ * Where the arguments of each call of the flow begin. `none`: it has none. What the compiler tells of a body has only
+ * the boxes, so the words are looked at.
+ */
+function callsOf(callee: FlowShape, shapes: readonly FlowShape[], files: Tree): { file: string; at: number; none: boolean }[] {
+  const module = callee.path.slice(0, -callee.name.length - 1);
+  return [...new Set(shapes.map((s) => s.file))].flatMap((file) => {
+    const text = files[file];
+    if (text === undefined) return [];
+    const plain = file === callee.file || namesOf(text).uses.some((u) => u.module === module && u.names.includes(callee.name));
+    return [...wordsOf(text).matchAll(new RegExp(`(?<![\\w.])((?:\\w+\\.)*)${callee.name}~\\s*\\(`, 'g'))].flatMap(([all, by], i, found) => {
+      if (by ? !`.${module}.`.endsWith(`.${by}`) : !plain) return [];
+      const at = found[i]!.index + all.length;
+      return [{ file, at, none: /^\s*\)/.test(wordsOf(text).slice(at)) }];
+    });
+  });
 }
 
 const rangesOf = (source: string) => ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });

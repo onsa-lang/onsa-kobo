@@ -34,6 +34,13 @@ test('the columns are the boxes whose sound goes out, in the order of the code',
   assert.match(made[1]!.joined!, /音を切る入力/);
 });
 
+test('what a part in a formula makes something else of is no column, unless it has a fader', () => {
+  assert.deepEqual(columns(song, 'synth.bass').map((c) => c.id), []);
+  assert.deepEqual(columns(song, 'synth.lead').map((c) => c.id), []);
+  const made = columns(within('  let a = strip~(noise~(), 0.0, 0.0, 0.0, on)\n  let b = noise~()\n  let c = noise~()\n  let sum = a.l + b\n  Stereo { l: 0.5 * strip~(sum, 0.0, 0.0, 0.0, true).l + c, r: c }\n'), 'main.main');
+  assert.deepEqual(made.map((c) => [c.id, c.level]), [['a', 'level'], ['c', undefined]]);
+});
+
 test('heard alone, the others are silent, but what the column goes into is not', () => {
   const all = columns(song);
   assert.deepEqual([...hushedBy(new Set(['lead_ch']), all)], [['.drums_ch.on', 0], ['.bass_ch.on', 0]]);

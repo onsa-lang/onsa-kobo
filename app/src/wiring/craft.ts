@@ -71,9 +71,15 @@ class Bench {
     return box ?? '';
   }
 
-  /** A part of Kobo's own in a new file. Returns its flow. */
-  async start(kind: Starter): Promise<FlowShape> {
-    const name = fresh(kind, (n) => this.files[`${n}.onsa`] !== undefined);
+  /**
+   * A part of Kobo's own, in a new file. One that is there and was not changed is taken again: a file stays when the
+   * step that made it is taken back. `once`: it is a part that each place has its own of.
+   */
+  async start(kind: Starter, once = false): Promise<FlowShape> {
+    const called = (flow: string) => this.shapes.some((s) => [...s.lets.map((l) => l.value), ...(s.output ? [s.output] : [])].some((v) => v.kind === 'flow' && v.flow === flow));
+    const free = (n: string) => this.files[`${n}.onsa`] === starterText(kind, n) && !(once && called(`${n}.${n}`));
+    const name = fresh(kind, (n) => this.files[`${n}.onsa`] !== undefined && !free(n));
+    if (free(name)) return this.of(`${name}.${name}`);
     await this.put({ [`${name}.onsa`]: starterText(kind, name) });
     return this.of(`${name}.${name}`);
   }
@@ -123,7 +129,7 @@ async function grid(bench: Bench, kind: 'steps' | 'melody', ready: Tree): Promis
     }
     now = await bench.step(bench.shape, { do: 'add', what: reader()!, as: { name: 'now' } });
   }
-  const part = await bench.start(kind);
+  const part = await bench.start(kind, true);
   return bench.step(bench.shape, { do: 'add', what: part, as: { given: { beat: `${now}.beat`, playing: `${now}.playing` } } });
 }
 

@@ -529,8 +529,15 @@ class Draft {
       });
       text = `let ${name} = ${this.#import(what)}~(${args.join(', ')})`;
     }
-    const at = above === undefined ? -1 : this.#lines.findIndex((l) => l.index === above);
-    this.#insert({ id: name, names: [name], slots: reads.map((read) => reading(read, false)), text, ...(at >= 0 && { leads: true }) }, at < 0 ? this.#lines.length : at);
+    const under = above === undefined ? undefined : this.#lines.find((l) => l.index === above);
+    for (const read of under ? reads : []) {
+      const source = this.#lines.find((l) => l.names.includes(read));
+      if (!source || this.#lines.indexOf(source) < this.#lines.indexOf(under!)) continue;
+      if (this.#needs(source, under!)) throw new Trouble(`${read} は ${under!.names[0]} を受けているので、その中には足せません`);
+      this.#reorder(source, under!);
+    }
+    const at = under ? this.#lines.indexOf(under) : -1;
+    this.#insert({ id: name, names: [name], slots: reads.map((read) => reading(read, false)), text, ...(under && !under.moved && { leads: true }) }, at < 0 ? this.#lines.length : at);
     return name;
   }
 

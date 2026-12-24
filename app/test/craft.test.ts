@@ -102,6 +102,15 @@ test('a column where the project has no part for it, and the sum has a name or g
   assert.ok(!last.files['main.onsa']!.includes('let _'));
 });
 
+test('what is below a sum with a name comes above it, and a part that was written before is taken again', async () => {
+  const text = 'use mix.{Stereo, strip}\nuse std.midi\nuse synth.lead\n\npub flow main(m: midi.Message at event) -> Stereo at sample {\n  let a = strip~(lead~(m, 900.0), 0.0, 0.0, 0.0, true)\n  let o = Stereo { l: a.l, r: a.r }\n  o\n}\n';
+  const one = await made({ ...song, 'main.onsa': text }, 'main.main', { do: 'grid', kind: 'melody' }, { do: 'source', from: 'melody1', into: null }, { do: 'column', box: 'tone1' });
+  assert.match(one.files['main.onsa']!, /let melody1 = [^]*let tone1 = [^]*let tone_ch = [^]*let o = Stereo \{ l: a\.l \+ tone_ch\.l, r: a\.r \+ tone_ch\.r \}/);
+  // As it is after a step back: the files are there, and nothing calls them.
+  const again = await made({ ...one.files, 'main.onsa': text }, 'main.main', { do: 'grid', kind: 'melody' }, { do: 'grid', kind: 'melody' }, { do: 'source', from: 'melody1', into: null });
+  assert.deepEqual(Object.keys(again.files).filter((f) => /^(?:melody|tone)/.test(f)), ['melody.onsa', 'tone.onsa', 'melody2.onsa']);
+});
+
 test('a part gets its switch, and all that call it say so', async () => {
   const { files } = await made({ ...song, 'main.onsa': 'use synth.lead\nuse std.midi\n\npub flow main(m: midi.Message at event) -> F32 at sample {\n  let a = lead~(m, 900.0)\n  a\n}\n' }, 'main.main', { do: 'mute', flow: 'synth.lead' });
   assert.match(files['main.onsa']!, /lead~\(m, 900\.0, true\)/);
