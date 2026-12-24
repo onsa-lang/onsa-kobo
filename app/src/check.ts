@@ -419,7 +419,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
         if (a.left < stage.left || a.top < stage.top || a.right > stage.right || a.bottom > stage.bottom) throw new Error(`${i + 1} 枚目がはみ出しています`);
         if (rects.some((b, k) => k < i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)) throw new Error(`${i + 1} 枚目が重なっています`);
       }
-      const line = find('.line.upright');
+      const line = find('.divider.upright');
       const { left, width } = line.getBoundingClientRect();
       if (document.elementsFromPoint(left + width / 2, stage.top + 20).find((e) => !e.closest('dialog')) !== line) throw new Error('間の線に手が届きません');
       drag(line, 40, 0);
@@ -427,6 +427,37 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       if (Math.abs(moved - 40) > 1) throw new Error(`線が 40 px でなく ${moved.toFixed(1)} px 動きました`);
       const wide = Math.max(...all().map((r) => r.width));
       return `${rects.length} 枚。一番広い物は ${wide.toFixed(0)} px`;
+    }],
+    ['上下に並べたウィンドウの、下のメニューに手が届く', async () => {
+      const windows = [...root.querySelectorAll<HTMLElement>('.window')];
+      const [above, below] = [windows[0]!, windows.at(-1)!];
+      const [bar, over] = [below.querySelector<HTMLElement>('.bar')!, above.getBoundingClientRect()];
+      const from = bar.getBoundingClientRect();
+      // `drag` starts at 0, 0, and a window is let go where the hand is.
+      const hand = (type: string, clientX: number, clientY: number) =>
+        bar.dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+      const to = [over.left + over.width / 2, over.top + over.height * 0.9] as const;
+      hand('pointerdown', from.left + 20, from.top + 4);
+      hand('pointermove', ...to);
+      hand('pointerup', ...to);
+      const [top, under] = [above.getBoundingClientRect(), below.getBoundingClientRect()];
+      if (Math.abs(under.left - top.left) > 1 || under.top < top.bottom) throw new Error('上下に並びません');
+      const line = [...root.querySelectorAll<HTMLElement>('.divider.flat')].find((d) => Math.abs(d.getBoundingClientRect().left - top.left) < 4);
+      if (!line) throw new Error('上下の間に線がありません');
+      const thick = () => line.getBoundingClientRect().height;
+      const was = thick();
+      if (was > 8) throw new Error(`間の線が ${was.toFixed(0)} px に広がっています`);
+      drag(line, 0, -30);
+      if (thick() !== was) throw new Error(`動かすと、線が ${thick().toFixed(0)} px になります`);
+      const hits = (e: Element) => {
+        const { left, top, width, height } = e.getBoundingClientRect();
+        const met = document.elementsFromPoint(left + width / 2, top + height / 2).find((o) => !o.closest('dialog'));
+        return met !== undefined && e.contains(met);
+      };
+      for (const e of [below.querySelector('.bar')!, ...below.querySelectorAll('.bar button, .bar [role=tab], .bar select')]) {
+        if (e.getBoundingClientRect().width > 0 && !hits(e)) throw new Error(`「${e.getAttribute('aria-label') ?? e.textContent}」に手が届きません`);
+      }
+      return `間の線は ${was.toFixed(0)} px`;
     }],
     ['好きな場所に置いたウィンドウを動かし、大きさを変える', async () => {
       find('header .tiled').click();

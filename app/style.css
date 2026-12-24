@@ -80,12 +80,12 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 /* Windows in the grid: they fill the stage, with a line between them that a hand can take. */
 .stage.grid { overflow: hidden; }
 .grid > .surface { position: absolute; inset: 0; }
-.line { position: absolute; z-index: 1000; touch-action: none; }
-.line.upright { cursor: col-resize; }
-.line.level { cursor: row-resize; }
-.line:hover, .line:active { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.divider { position: absolute; z-index: 1000; touch-action: none; }
+.divider.upright { cursor: col-resize; }
+.divider.flat { cursor: row-resize; }
+.divider:hover, .divider:active { background: color-mix(in srgb, var(--accent) 45%, transparent); }
 .drop { position: absolute; z-index: 1001; border: 2px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
-.grid .window > .corner, .filled .line { display: none; }
+.grid .window > .corner, .filled .divider { display: none; }
 [aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
 /* The diagram of a flow, in its window. */
 .wiring-face { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -103,7 +103,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .wire.slow { stroke-dasharray: 2 2; }
 .wire.back { stroke-dasharray: 6 4; }
 /* Only the wires take the hand, and not the room between them. */
-.grip { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+.wires .grip { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
 .wire.chosen { stroke: var(--accent); stroke-width: 3; }
 /* The colour of a group is on the head of its boxes, on its column of the mixer and on its row of the timeline. */
 .box.grouped .head { background: color-mix(in srgb, hsl(var(--group) 65% 50%) 26%, transparent); border-radius: 5px 5px 0 0; }
@@ -300,20 +300,20 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .column .dial { width: 40px; height: 40px; }
 .column .knob { width: 96px; font-size: 12px; }
 .column .knob code { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.switches { display: flex; gap: 6px; }
-.switches button { width: 32px; padding: 2px 0; font-weight: 600; }
-.switches .mute[aria-pressed=true] { background: var(--bad); border-color: var(--bad); color: var(--panel); }
-.switches .solo[aria-pressed=true] { background: var(--param); border-color: var(--param); color: var(--panel); }
-.level { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 160px; max-height: 420px; margin-top: 10px; }
-.level .reading { min-height: 1.8em; }
-.track { flex: 1; display: flex; align-items: stretch; gap: 12px; }
-.fader { position: relative; width: 28px; cursor: ns-resize; touch-action: none; border-radius: 4px; background: linear-gradient(var(--line), var(--line)) center / 4px 100% no-repeat; }
-.fader .grip { position: absolute; left: 0; right: 0; height: 14px; margin-bottom: -7px; border: 1px solid var(--soft); border-radius: 4px; background: linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat, var(--panel); }
-.fader .zero { position: absolute; left: -4px; right: -4px; height: 1px; background: var(--soft); }
-.bars.upright { display: flex; gap: 2px; min-width: 14px; }
-.bars.upright i { position: relative; width: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.bars.upright b { position: absolute; inset: 0; background: var(--sample); transform-origin: 50% 100%; transform: scaleY(0); }
-.bars.upright .over b { background: var(--bad); }
+.column .switches { display: flex; gap: 6px; }
+.column .switches button { width: 32px; padding: 2px 0; font-weight: 600; }
+.column .switches .mute[aria-pressed=true] { background: var(--bad); border-color: var(--bad); color: var(--panel); }
+.column .switches .solo[aria-pressed=true] { background: var(--param); border-color: var(--param); color: var(--panel); }
+.column .level { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 160px; max-height: 420px; margin-top: 10px; }
+.column .level .reading { min-height: 1.8em; }
+.column .slot { flex: 1; display: flex; align-items: stretch; gap: 12px; }
+.column .fader { position: relative; width: 28px; cursor: ns-resize; touch-action: none; border-radius: 4px; background: linear-gradient(var(--line), var(--line)) center / 4px 100% no-repeat; }
+.column .fader .grip { position: absolute; left: 0; right: 0; height: 14px; margin-bottom: -7px; border: 1px solid var(--soft); border-radius: 4px; background: linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat, var(--panel); }
+.column .fader .zero { position: absolute; left: -4px; right: -4px; height: 1px; background: var(--soft); }
+.column .bars { display: flex; gap: 2px; min-width: 14px; }
+.column .bars i { position: relative; width: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.column .bars b { position: absolute; inset: 0; background: var(--sample); transform-origin: 50% 100%; transform: scaleY(0); }
+.column .bars .loud b { background: var(--bad); }
 /* Notes that come from the code: they are seen, and no hand moves them. */
 .sheet.known .field, .sheet.known .strengths { cursor: default; }
 .sheet.known .placed { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--event) 55%, var(--panel)) 0 3px, color-mix(in srgb, var(--event) 22%, var(--panel)) 3px 6px); cursor: default; }
@@ -337,7 +337,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .tables .cell input { width: 100%; height: 100%; padding: 0; border: 0; font: inherit; text-align: center; }
 .lane.of-table[aria-pressed=true] { background: color-mix(in srgb, var(--event) 14%, transparent); }
 /* A knob that has a line. */
-.on-line > .name::after, .level.on-line .unit::after { content: ' ∿'; color: var(--param); font-weight: 700; }
+.on-line > .name::after, .column .level.on-line .unit::after { content: ' ∿'; color: var(--param); font-weight: 700; }
 /* The line of a knob, in the place of the keys and the notes. */
 .sheet.lined { grid-template-rows: 24px minmax(140px, 1fr); }
 .scale { position: sticky; left: 0; z-index: 2; display: flex; flex-direction: column; justify-content: space-between; padding: 6px 3px; background: var(--panel); border-right: 1px solid var(--line); font: 10px/12px var(--mono); color: var(--soft); text-align: right; overflow-wrap: anywhere; }
@@ -401,7 +401,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .name { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dial { width: 64px; height: 64px; cursor: ns-resize; touch-action: none; border-radius: 50%; }
 .dial circle { fill: none; stroke-width: 4; }
-.track { stroke: var(--line); }
+.dial .track { stroke: var(--line); }
 .travel, .needle { stroke: var(--accent); }
 .needle { stroke-width: 3; stroke-linecap: round; }
 .reading { display: flex; align-items: baseline; gap: 3px; font-size: 12px; }
@@ -410,8 +410,8 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .unit { color: var(--soft); }
 .number { gap: 18px; }
 .number input { width: 90px; }
-.switch { gap: 22px; cursor: pointer; }
-.switch input { width: 20px; height: 20px; accent-color: var(--accent); }
+.knob.switch { gap: 22px; cursor: pointer; }
+.knob.switch input { width: 20px; height: 20px; accent-color: var(--accent); }
 .gui-face .input { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .gui-face .input > .name { min-width: 48px; }
 .gui-face .input input { width: 100px; }

@@ -66,7 +66,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
       refreshes.push(view.refresh, () => lineMark(model, knob, view.element));
       return view.element;
     };
-    const bars = h('span', { class: 'bars upright', role: 'meter', 'aria-label': `${column.title} の大きさ`, 'aria-valuemin': -60, 'aria-valuemax': 0 });
+    const bars = h('span', { class: 'bars', role: 'meter', 'aria-label': `${column.title} の大きさ`, 'aria-valuemin': -60, 'aria-valuemax': 0 });
     const own = (name: string | undefined) => ports.find((p) => p.name === name && p.knob && p.part !== undefined) as (Port & { knob: Knob }) | undefined;
     const [loud, off] = [own(level), own(mute?.input)];
     const fader = loud && faderView(loud.knob, () => model.value(loud.knob), (v) => model.turn(loud.knob, v), turnTo(loud, loud.knob), bars);
@@ -98,7 +98,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
         h('span', { class: 'note', title: column.from }, column.from ?? ''),
         h('div', { class: 'knobs' }, ...ports.filter((p) => p !== loud && p !== off).map(control)),
         id !== MASTER && h('div', { class: 'switches' }, quiet, alone),
-        fader?.element ?? h('div', { class: 'level' }, h('div', { class: 'track' }, bars), h('span', { class: 'reading' }))),
+        fader?.element ?? h('div', { class: 'level' }, h('div', { class: 'slot' }, bars), h('span', { class: 'reading' }))),
       refresh,
       move,
       draw: () => drawBars(bars, scopes()),
@@ -154,7 +154,7 @@ function drawBars(bars: HTMLElement, scopes: readonly Scope[]): void {
   scopes.forEach((scope, i) => {
     const bar = bars.children[i] as HTMLElement;
     (bar.firstChild as HTMLElement).style.transform = `scaleY(${heightOf(scope.level).toFixed(3)})`;
-    bar.classList.toggle('over', scope.over || scope.broken);
+    bar.classList.toggle('loud', scope.over || scope.broken);
   });
   const most = Math.max(0, ...scopes.map((s) => s.level));
   const words = scopes.length > 0 ? decibels(most) : undefined;

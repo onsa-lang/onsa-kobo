@@ -130,7 +130,7 @@ export function faderView(k: Knob, get: () => number, turn: (value: number) => v
   });
   refresh();
   return {
-    element: h('div', { class: 'level', 'data-id': k.id }, h('div', { class: 'track' }, slot, beside), h('span', { class: 'reading' }, field, h('span', { class: 'unit' }, k.unit))),
+    element: h('div', { class: 'level', 'data-id': k.id }, h('div', { class: 'slot' }, slot, beside), h('span', { class: 'reading' }, field, h('span', { class: 'unit' }, k.unit))),
     refresh,
   };
 }

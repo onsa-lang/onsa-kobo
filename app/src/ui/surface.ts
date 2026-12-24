@@ -278,7 +278,7 @@ export class Surface {
     const upright = cell === undefined;
     let line = this.#lines.get(key);
     if (!line) {
-      line = h('div', { class: `line ${upright ? 'upright' : 'level'}`, title: '引いて大きさを変える。二度押すと、全てを同じ大きさにする', ondblclick: () => {
+      line = h('div', { class: `divider ${upright ? 'upright' : 'flat'}`, title: '引いて大きさを変える。二度押すと、全てを同じ大きさにする', ondblclick: () => {
         this.#grid = evened(this.#grid);
         this.#tile();
         this.#hands.moved();

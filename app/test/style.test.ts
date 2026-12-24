@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import './page.ts';
 
@@ -45,3 +45,22 @@ test('the list at the cursor can be read, light and dark, the chosen row too', (
     }
   }
 });
+
+// `.level` of the mixer once made the line between two windows 160 px high, over the menu of the window under it.
+test('a class with a rule of its own is of one part of the page, or is meant to be of many', () => {
+  const folder = new URL('../src/ui/', import.meta.url);
+  const makers = new Map<string, Set<string>>();
+  for (const file of readdirSync(folder)) {
+    const code = readFileSync(new URL(file, folder), 'utf8');
+    const said = [...code.matchAll(/\bclass: *(`[^`]*`|'[^']*'|[^,\n]*)|classList\.(?:add|toggle)\(([^\n;]*)|className = ([^\n;]*)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+    // In a template, only the words between quotes and those outside of `${}` are classes.
+    const words = said.flatMap((s) => [...s.matchAll(/'([^']*)'/g)].map((m) => m[1]!).concat([...s.matchAll(/`([^`]*)`/g)].map((m) => m[1]!.replace(/\$\{[^}]*\}/g, ' '))));
+    for (const name of words.flatMap((w) => w.split(/\s+/)).filter(Boolean)) makers.set(name, (makers.get(name) ?? new Set()).add(file));
+  }
+  const alone = new Set([...css.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].flatMap((m) => m[1]!.split(','))
+    .flatMap((s) => /^\.([\w-]+)(?:::?[\w-]+(?:\([^)]*\))?|\[[^\]]*\])*$/.exec(s.trim())?.[1] ?? []));
+  const shared = [...alone].filter((name) => (makers.get(name)?.size ?? 0) > 1).sort();
+  assert.deepEqual(shared, SHARED, 'say it under its parent, as in `.column .level`, or give it another name');
+});
+/** They look the same wherever they are. */
+const SHARED = ['bad', 'bar', 'corner', 'gui-face', 'knob', 'knobs', 'name', 'note', 'plain', 'play', 'playline', 'reading', 'trace'];

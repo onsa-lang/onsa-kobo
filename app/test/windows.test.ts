@@ -355,9 +355,9 @@ test('the windows fill the page as a grid, and are moved and sized in it', async
   assert.deepEqual([share('echo.echo'), share('voice.voice'), share('keys.keys')], [[0, 0, 50, 100], [50, 0, 50, 50], [50, 50, 50, 50]]);
 
   // The line between the columns, on a page of 1200 by 700.
-  drag(page.find('.line.upright'), 120, 0);
+  drag(page.find('.divider.upright'), 120, 0);
   assert.deepEqual([share('echo.echo'), share('voice.voice')], [[0, 0, 60, 100], [60, 0, 40, 50]]);
-  drag(page.find('.line.level'), 0, 9999);
+  drag(page.find('.divider.flat'), 0, 9999);
   assert.ok(share('keys.keys')[3]! > 10, 'never too small to take hold of');
   // Let go in the middle of another one: they change places.
   drag(at('echo.echo').querySelector('.bar')!, 800, 100);
@@ -371,11 +371,11 @@ test('the windows fill the page as a grid, and are moved and sized in it', async
   pages.push(page);
   await openAgain(folder);
   assert.deepEqual(labels().map((l) => share(l!)), before);
-  page.find('.line.upright').dispatchEvent(new MouseEvent('dblclick'));
+  page.find('.divider.upright').dispatchEvent(new MouseEvent('dblclick'));
   assert.deepEqual(share('keys.keys').map(Math.round), [0, 0, 33, 100]);
 
   await free();
-  assert.equal(page.root.querySelector('.line'), null);
+  assert.equal(page.root.querySelector('.divider'), null);
   assert.match(at('voice.voice').style.left, /^\d+px$/);
   await free();
   assert.deepEqual(share('keys.keys').map(Math.round), [0, 0, 33, 100]);
