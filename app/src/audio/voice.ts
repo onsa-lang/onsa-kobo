@@ -1,7 +1,8 @@
 // The page's half of one sounding flow. The other half is `worklet.ts`; what carries the messages between
 // them is given, so that the tests can put the other half in a Worker of Node.
 import type { Along, Panic, Playing, Sound, Swapped } from '../host/host.ts';
-import type { Note, Score } from './notes.ts';
+import type { Point } from './lines.ts';
+import type { Note } from './notes.ts';
 import type { RawPanic } from './runner.ts';
 import { FlowRunner, unplayable } from './runner.ts';
 import type { Signal } from './signals.ts';
@@ -19,13 +20,17 @@ export interface VoiceOptions {
   signals: [string, Signal][];
   /** The notes of each input, by its name. */
   score: [string, readonly Note[]][];
+  /** By the id of the knob. */
+  lines: [string, readonly Point[]][];
+  hands: [string, number][];
 }
 
 /** All by name: the version that sounds may be another one by the time a message comes. */
 export type ToVoice =
   | { type: 'set'; id: string; value: number }
   | { type: 'event'; input: string; value: number }
-  | { type: 'score'; score: [string, readonly Note[]][] }
+  | { type: 'score'; score: [string, readonly Note[]][]; lines: [string, readonly Point[]][] }
+  | { type: 'hands'; hands: [string, number][] }
   | { type: 'signal'; input: string; signal: Signal }
   | { type: 'swap'; to: VoiceOptions; along: Along | undefined }
   | { type: 'rename'; table: FlowTable }
@@ -78,7 +83,8 @@ export async function openVoice(
     ended,
     set: (id, value) => port.postMessage({ type: 'set', id, value }),
     send: (input, value) => port.postMessage({ type: 'event', input, value }),
-    compose: (score) => port.postMessage({ type: 'score', score: listOf(score) }),
+    compose: (score, lines = new Map()) => port.postMessage({ type: 'score', score: listOf(score), lines: listOf(lines) }),
+    hold: (hands) => port.postMessage({ type: 'hands', hands: [...hands] }),
     signal: (input, signal) => port.postMessage({ type: 'signal', input, signal }),
     async swap(next, along) {
       if (over) return { how: 'ended' };
@@ -101,13 +107,13 @@ export async function openVoice(
   };
 }
 
-const listOf = (score: Score): [string, readonly Note[]][] => [...score].filter(([, notes]) => notes.length > 0);
+const listOf = <T>(all: ReadonlyMap<string, readonly T[]>): [string, readonly T[]][] => [...all].filter(([, list]) => list.length > 0);
 
-function optionsOf({ module, table, values, signals, score = new Map() }: Sound): VoiceOptions {
+function optionsOf({ module, table, values, signals, score = new Map(), lines = new Map(), hands = new Map() }: Sound): VoiceOptions {
   const reason = unplayable(table);
   if (reason) throw new Error(reason);
   warm(module, table);
-  return { module, table, values: [...values], signals: (table.input?.signals ?? []).map((s) => [s.name, signals.get(s.name) ?? SILENCE]), score: listOf(score) };
+  return { module, table, values: [...values], signals: (table.input?.signals ?? []).map((s) => [s.name, signals.get(s.name) ?? SILENCE]), score: listOf(score), lines: listOf(lines), hands: [...hands] };
 }
 
 /**

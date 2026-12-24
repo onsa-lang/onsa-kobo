@@ -14,7 +14,7 @@ const pages: Page[] = [];
 beforeEach(async () => pages.push(page = await openPage()));
 after(() => Promise.all(pages.map((p) => p.audio.close())));
 
-const fileOf = (notes: readonly Note[], input = 'lead_notes') => writeSongFile(REST, { 'song.song': { notes: { [input]: notes } } }, {});
+const fileOf = (notes: readonly Note[], input = 'lead_notes') => writeSongFile(REST, { 'song.song': { notes: { [input]: notes }, points: {} } }, {});
 async function open(notes: readonly Note[] = []): Promise<MemoryFolder> {
   const folder = new MemoryFolder('p', { ...example('song'), ...(notes.length > 0 && { [SONG]: fileOf(notes) }) });
   await page.app.open(folder);
@@ -54,7 +54,7 @@ test('a press puts a note on the grid, a pull makes it longer, and the save keep
   assert.equal(folder.files.has(SONG), false, 'only a save writes');
   await page.app.save();
   assert.equal(folder.files.get(SONG), '{\n  "version": 1,\n  "flows": {\n    "song.song": {\n      "notes": {\n        "lead_notes": [\n          [1, 0.25, 60, 100],\n          [2, 1.5, 64, 100]\n        ]\n      }\n    }\n  }\n}\n');
-  assert.deepEqual(readSongFile(folder.files.get(SONG)!).flows, { 'song.song': { notes: { lead_notes: [[1, 0.25, 60, 100], [2, 1.5, 64, 100]] } } });
+  assert.deepEqual(readSongFile(folder.files.get(SONG)!).flows, { 'song.song': { notes: { lead_notes: [[1, 0.25, 60, 100], [2, 1.5, 64, 100]] }, points: {} } });
 });
 
 test('a hand moves a note, makes it longer and louder, and each is one step back', async () => {
@@ -147,4 +147,87 @@ test('another name of the input takes its notes along, and what has no input any
   assert.match(page.find('.timeline-face .none').textContent!, /ノートの入力がありません/);
   await page.click('.lane.lost button', '消す');
   assert.equal(kept('melody').length, 0);
+});
+
+// ---- the lines of the knobs (KT-38) ----
+
+const lineOf = (id: string) => readSongFile(page.app.source(SONG)!).flows['song.song']?.points[id];
+const addLine = async (id: string) => {
+  const choice = page.find('select[aria-label="つまみの線を足す"]') as HTMLSelectElement;
+  choice.value = id;
+  choice.dispatchEvent(new Event('change', { bubbles: true }));
+  await page.until(() => !page.find('.curve').hidden);
+};
+/** The way up is 100 high here. */
+const on = (place: number) => 100 * (1 - place);
+const pull = (from: string | Element, a: [number, number], b: [number, number] = a, more: PointerEventInit = {}) => {
+  const element = typeof from === 'string' ? page.find(from) : from;
+  const e = (type: string, [clientX, clientY]: [number, number]) => (type === 'pointerdown' ? element : page.find('.curve')).dispatchEvent(new PointerEvent(type, { clientX, clientY, pointerId: 1, button: 0, bubbles: true, cancelable: true, ...more }));
+  e('pointerdown', a);
+  if (b !== a) e('pointermove', b);
+  return () => e('pointerup', b);
+};
+
+test('a line is added to a knob, a hand puts points on it and moves them, and each is one step back', async () => {
+  const folder = await open();
+  await addLine('lead_cutoff');
+  assert.deepEqual(lineOf('lead_cutoff'), [[0, 1800]], 'it begins where the knob is');
+  assert.equal(page.find('.piano').hidden, true);
+  pull('.curve', [x(2.1), on(1)])();
+  assert.deepEqual(lineOf('lead_cutoff'), [[0, 1800], [2, 8000]]);
+  assert.equal(page.root.querySelectorAll('.point.chosen').length, 1);
+  assert.equal((page.find('input[aria-label="点の値"]') as HTMLInputElement).value, '8000');
+  // Half of the way down on a knob from 200 to 8000 that goes by octaves.
+  pull('.point[data-index="1"]', [x(2), on(1)], [x(3), on(0.5)])();
+  assert.deepEqual(lineOf('lead_cutoff'), [[0, 1800], [3, 1265]]);
+  press('z', { metaKey: true });
+  assert.deepEqual(lineOf('lead_cutoff'), [[0, 1800], [2, 8000]]);
+  press('z', { metaKey: true, shiftKey: true });
+  pull('.curve', [x(5), on(0)])();
+  press('ArrowRight');
+  assert.deepEqual(lineOf('lead_cutoff')!.at(-1), [5.25, 200]);
+  press('Backspace');
+  assert.equal(lineOf('lead_cutoff')!.length, 2);
+  await page.app.save();
+  assert.match(folder.files.get(SONG)!, /"points": \{\n {8}"lead_cutoff": \[\n {10}\[0, 1800\],\n {10}\[3, 1265\]\n {8}\]\n {6}\}/);
+  assert.equal(folder.files.has('onsa-kobo.knobs.json'), false);
+  // The rows: the notes are still there.
+  page.find('.lane', 'lead_notes').click();
+  assert.equal(page.find('.piano').hidden, false);
+  assert.equal(page.find('.curve').hidden, true);
+});
+
+test('a knob with a line follows the song, goes with the hand, and goes back; nothing is written into the code', async () => {
+  await open();
+  await addLine('.drums_ch.level');
+  pull('.curve', [x(4), on(0)])();
+  assert.deepEqual(lineOf('.drums_ch.level'), [[0, -5], [4, -60]]);
+  const code = page.app.source('song.onsa');
+  await page.click('.window.front .play');
+  await page.until(() => page.root.querySelector('.play.on') !== null);
+  assert.deepEqual([...page.audio.sounds[0]!.lines!.keys()], ['.drums_ch.level']);
+  await page.click('.window.front [role=tab]', 'ミキサー');
+  const level = () => page.find('.column[data-id=drums_ch] .level');
+  const slot = () => level().querySelector('.fader') as HTMLElement;
+  const value = () => Number(slot().getAttribute('aria-valuenow'));
+  assert.ok(level().classList.contains('on-line'));
+  assert.equal(value(), -5);
+  slot().dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+  assert.equal(value(), -60);
+  slot().dispatchEvent(new KeyboardEvent('keyup', { key: 'Home', bubbles: true }));
+  await page.until(() => value() === -5);
+  assert.equal(page.app.source('song.onsa'), code);
+});
+
+test('a line whose knob is gone is kept, and can go to another one', async () => {
+  const folder = new MemoryFolder('p', { ...example('song'), [SONG]: writeSongFile(REST, { 'song.song': { notes: {}, points: { gone: [[0, 300], [4, 4000]] } } }, {}) });
+  await page.app.open(folder);
+  await page.click('.window.front [role=tab]', '並び');
+  await page.until(() => page.root.querySelector('.lane.lost') !== null);
+  assert.match(page.find('.lane.lost').textContent!, /このつまみは、コードにありません（点 2 個）/);
+  const to = page.find('.lane.lost select') as HTMLSelectElement;
+  to.value = 'lead_cutoff';
+  to.dispatchEvent(new Event('change', { bubbles: true }));
+  assert.deepEqual(lineOf('lead_cutoff'), [[0, 300], [4, 4000]]);
+  assert.equal(page.root.querySelector('.lane.lost'), null);
 });

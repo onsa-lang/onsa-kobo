@@ -101,6 +101,11 @@ export class Clock {
     return Math.ceil((beat - head) / this.#step - NEAR) - run;
   }
 
+  /** Where the song is at a frame of a span of this block, while it plays. */
+  beatIn({ head, run }: Span, frame: number): number {
+    return head + (run + frame) * this.#step;
+  }
+
   /** Frames from the last place that was given to the first one at or after the end of the loop. */
   #end(): number {
     if (!this.#loop) return Infinity;

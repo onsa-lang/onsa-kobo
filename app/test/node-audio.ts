@@ -69,9 +69,9 @@ export class NodeAudio implements Audio {
     return {
       ...voice,
       get knobs() { return voice.knobs; },
-      compose: (score) => {
+      compose: (score, lines) => {
         this.composed.push(score);
-        voice.compose(score);
+        voice.compose(score, lines);
       },
       read: (readings, seen) => {
         this.looked = readings.length;

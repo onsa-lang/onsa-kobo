@@ -12,7 +12,7 @@ import type { Want } from '../wiring/probes.ts';
 import { keyOf } from '../wiring/probes.ts';
 import type { Port } from './box-face.ts';
 import type { KnobHands } from './flow-knob.ts';
-import { flowKnob } from './flow-knob.ts';
+import { alongLines, flowKnob, lineMark } from './flow-knob.ts';
 import { faderView, knobView } from './knob.ts';
 import { h, mark, put, set } from './dom.ts';
 import { eachFrame } from './scope-view.ts';
@@ -40,6 +40,8 @@ interface ColumnView {
   element: HTMLElement;
   refresh(column: Column): void;
   draw(): void;
+  /** The knobs go along their lines. */
+  move(): void;
 }
 
 export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
@@ -48,6 +50,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
   const element = h('div', { class: 'mixer-face' }, none, board);
   /** By box, with what it was made from: a fader that is held stays the same element. */
   const views = new Map<string, { form: string; view: ColumnView }>();
+  const along = alongLines(model, () => { for (const { view } of views.values()) view.move(); });
   const run = eachFrame(() => { for (const { view } of views.values()) view.draw(); });
 
   const knobIn = (p: Port): Knob | undefined => (p.part === undefined ? undefined : model.part(p.part)) ?? model.knobs.find((k) => k.input === p.input);
@@ -55,21 +58,22 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
   const make = (column: Column, ports: (Port & { knob?: Knob })[]): ColumnView => {
     const { id, level, mute } = column;
     const refreshes: (() => void)[] = [];
-    const turnTo = ({ index }: Port, knob: Knob) => () => hands.write(id, index, numberOf(model.value(knob), knob.ty));
+    const turnTo = ({ index }: Port, knob: Knob) => () => { if (!model.letGo(knob)) hands.write(id, index, numberOf(model.value(knob), knob.ty)); };
     const control = (p: Port & { knob?: Knob }) => {
       const { knob } = p;
       if (!knob) return h('div', { class: 'knob' }, h('span', { class: 'name', title: p.name }, p.name), h('code', { title: p.text }, p.text));
       const view = p.part === undefined ? flowKnob(model, knob, hands.knobs) : knobView(knob, () => model.value(knob), (v) => model.turn(knob, v), turnTo(p, knob));
-      refreshes.push(view.refresh);
+      refreshes.push(view.refresh, () => lineMark(model, knob, view.element));
       return view.element;
     };
     const bars = h('span', { class: 'bars upright', role: 'meter', 'aria-label': `${column.title} の大きさ`, 'aria-valuemin': -60, 'aria-valuemax': 0 });
     const own = (name: string | undefined) => ports.find((p) => p.name === name && p.knob && p.part !== undefined) as (Port & { knob: Knob }) | undefined;
     const [loud, off] = [own(level), own(mute?.input)];
     const fader = loud && faderView(loud.knob, () => model.value(loud.knob), (v) => model.turn(loud.knob, v), turnTo(loud, loud.knob), bars);
-    if (fader) refreshes.push(fader.refresh);
+    if (fader) refreshes.push(fader.refresh, () => lineMark(model, loud.knob, fader.element));
     const silent = () => off !== undefined && (model.value(off.knob) !== 0) === mute!.silent;
-    const quiet = off && h('button', { class: 'mute', title: 'この列を切る。コードの数になる', onclick: () => {
+    const quiet = off && h('button', { class: 'mute', onclick: () => {
+      if (model.lined(off.knob)) return;
       model.turn(off.knob, Number(silent() !== mute!.silent));
       hands.write(id, off.index, numberOf(model.value(off.knob), 'Bool'));
       refresh(column);
@@ -78,9 +82,12 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
       hands.alone(id, !model.alone.has(id));
       update();
     } }, 'S');
-    const refresh = (now: Column) => {
+    const move = () => {
       for (const one of refreshes) one();
-      if (quiet) set(quiet, { 'aria-pressed': silent() ? 'true' : 'false' });
+      if (quiet) set(quiet, { 'aria-pressed': silent() ? 'true' : 'false', disabled: model.lined(off.knob), title: model.lined(off.knob) ? '「並び」の線が動かしています' : 'この列を切る。コードの数になる' });
+    };
+    const refresh = (now: Column) => {
+      move();
       set(alone, { 'aria-pressed': model.alone.has(id) ? 'true' : 'false', disabled: now.joined !== undefined, title: now.joined ?? 'この列だけを聞く。保存しない' });
     };
     const wants = column.leaves.map((leaf) => keyOf({ path: '', signal: id, leaf }));
@@ -93,6 +100,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
         id !== MASTER && h('div', { class: 'switches' }, quiet, alone),
         fader?.element ?? h('div', { class: 'level' }, h('div', { class: 'track' }, bars), h('span', { class: 'reading' }))),
       refresh,
+      move,
       draw: () => drawBars(bars, scopes()),
     };
   };
@@ -102,6 +110,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
     const live = shown && model.sounding && model.watched;
     if (!shown) {
       model.look([], 'mixer');
+      along(false);
       return run(false);
     }
     const found = hands.columns();
@@ -128,11 +137,15 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
     model.look(live ? found.flatMap(({ id, leaves }) => leaves.map((leaf): Want => ({ path: '', signal: id, leaf }))) : [], 'mixer');
     if (!live) for (const { view } of views.values()) view.draw();
     run(live);
+    along(true);
   };
   return {
     element,
     update,
-    close: () => run(false),
+    close: () => {
+      run(false);
+      along(false);
+    },
   };
 }
 

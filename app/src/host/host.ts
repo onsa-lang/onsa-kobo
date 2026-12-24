@@ -1,6 +1,7 @@
 // The one port between Onsa Kobo and what holds it (KD-9). Files, the audio output and MIDI are reached
 // only through these types, so that an app can take the place of the page. `browser.ts` is the page's side.
 import type { Course, Moment } from '../audio/clock.ts';
+import type { Lines } from '../audio/lines.ts';
 import type { Score } from '../audio/notes.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
 import type { StateMap } from '../compiler/protocol.ts';
@@ -68,6 +69,9 @@ export interface Sound {
   signals: ReadonlyMap<string, Signal>;
   /** The notes that a hand has placed, by the input. */
   score?: Score;
+  /** The lines of the knobs, by their ids, and where a hand has some of these knobs now. */
+  lines?: Lines;
+  hands?: ReadonlyMap<string, number>;
 }
 
 /** One instance of a flow that sounds. There may be many at a time. */
@@ -80,8 +84,10 @@ export interface Playing {
   /** An event for the input of this name, at the next block. */
   send(input: string, value: number): void;
   signal(input: string, signal: Signal): void;
-  /** Other notes than those of now, from the next block on. */
-  compose(score: Score): void;
+  /** Other notes and lines than those of now, from the next block on. A knob whose line is gone stays where it was. */
+  compose(score: Score, lines?: Lines): void;
+  /** All the knobs with a line that a hand has now. The others follow theirs. */
+  hold(hands: ReadonlyMap<string, number>): void;
   /**
    * Goes on as another version of the flow, with the state that `along` takes over. Without it, it begins anew.
    * The old version goes on when the new one cannot begin.

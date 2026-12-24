@@ -9,6 +9,8 @@ import type { FlowTable, Knob } from '../audio/table.ts';
 import { fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
+import type { Lines } from '../audio/lines.ts';
+import { valueAt } from '../audio/lines.ts';
 import type { Score } from '../audio/notes.ts';
 import { renamed } from '../audio/notes.ts';
 import { Scope } from '../audio/scope.ts';
@@ -79,8 +81,14 @@ export class FlowWindow {
   #signals = new Map<string, Signal>();
   /** What is played into its inputs. */
   #score: Score = new Map();
-  /** Hears when the inputs of events have other names in the code, before the sound does. */
-  renamed: ((names: ReadonlyMap<string, string>) => void) | undefined;
+  /** By the id of the knob. One that is here follows its line, and the value that it was given waits for the line to go. */
+  #lines: Lines = new Map();
+  /** Where a hand has those knobs. The line has them back when the hand is off. */
+  #hands = new Map<string, number>();
+  /** Where the song is, for the eye. */
+  place: () => number = () => 0;
+  /** Hears when the inputs of events or the knobs have other names in the code, before the sound does. */
+  renamed: ((inputs: ReadonlyMap<string, string>, knobs: ReadonlyMap<string, string>) => void) | undefined;
   #built: Built | undefined;
   #playing: { voice: Playing; built: Built } | undefined;
   /** The user wants sound, also while it is being made. */
@@ -142,7 +150,30 @@ export class FlowWindow {
     this.#parts = new Map(parts.map((p) => [p.id, p]));
   }
 
+  /** The knobs of its parts that the code has a number for. */
+  get inner(): readonly Knob[] { return [...this.#parts.values()].map((p) => p.knob); }
+
+  /** Where the knob is now: in the hand, on its line, or where it was put. */
   value(knob: Knob): number {
+    const line = this.#lines.get(knob.id);
+    return line ? this.#hands.get(knob.id) ?? valueAt(line, knob, this.place()) : this.#own(knob);
+  }
+
+  get anyLine(): boolean { return this.#lines.size > 0; }
+
+  lined(knob: Knob): boolean {
+    return this.#lines.has(knob.id);
+  }
+
+  /** The hand is off the knob. True when it goes back to its line, and nothing is to be written. */
+  letGo(knob: Knob): boolean {
+    if (this.#hands.delete(knob.id)) this.#hold();
+    if (!this.lined(knob)) return false;
+    this.#tell();
+    return true;
+  }
+
+  #own(knob: Knob): number {
     if (this.#held?.id === knob.id) return this.#held.value;
     const kept = this.#values.get(knob.id);
     if (this.#parts.has(knob.id)) return kept ?? knob.initial;
@@ -152,19 +183,23 @@ export class FlowWindow {
   /** The knobs of the flow itself that do not stand at their `default`. */
   get turned(): Record<string, number> {
     // Seven figures are all that an F32 has.
-    return Object.fromEntries(this.knobs.filter((k) => this.value(k) !== k.initial).map((k) => [k.id, Number(this.value(k).toPrecision(7))]));
+    return Object.fromEntries(this.knobs.filter((k) => this.#own(k) !== k.initial).map((k) => [k.id, Number(this.#own(k).toPrecision(7))]));
   }
 
   /** The knobs stand as they were kept. */
   recall(values: Readonly<Record<string, number>>): void {
     for (const id of [...this.#values.keys()]) if (!this.#parts.has(id)) this.#values.delete(id);
     for (const [id, value] of Object.entries(values)) this.#values.set(id, value);
-    for (const knob of this.knobs) this.#sound(knob.id, this.value(knob));
+    for (const knob of this.knobs) this.#sound(knob.id, this.#own(knob));
     this.#tell();
   }
 
   turn(knob: Knob, value: number): void {
     const v = fit(knob, value);
+    if (this.lined(knob)) {
+      this.#hands.set(knob.id, v);
+      return this.#hold();
+    }
     this.#values.set(knob.id, v);
     this.#sound(knob.id, v);
   }
@@ -180,8 +215,9 @@ export class FlowWindow {
     this.#hushed = values;
     for (const id of new Set([...before.keys(), ...values.keys()])) {
       const knob = this.part(id) ?? this.knobs.find((k) => k.id === id);
-      if (knob && before.get(id) !== values.get(id)) this.#sound(id, this.value(knob));
+      if (knob && before.get(id) !== values.get(id)) this.#sound(id, this.#own(knob));
     }
+    this.#hold();
   }
 
   /** Another value of a number of the code. Nothing is heard of it while the build does not have it as an input. */
@@ -202,10 +238,25 @@ export class FlowWindow {
     this.#playing?.voice.send(input, value);
   }
 
-  /** The notes for its inputs of events, by their names. */
-  compose(score: Score): void {
+  /** The notes for its inputs of events, by their names, and the lines for its knobs, by their ids. */
+  compose(score: Score, lines: Lines = new Map()): void {
+    const before = this.#lines;
     this.#score = score;
-    this.#playing?.voice.compose(score);
+    this.#lines = new Map([...lines].filter(([, points]) => points.length > 0));
+    for (const id of this.#hands.keys()) if (!this.#lines.has(id)) this.#hands.delete(id);
+    if (!this.#playing) return;
+    this.#playing.voice.compose(score, this.#lines);
+    for (const knob of this.#playing.built.knobs) if (before.has(knob.id) && !this.#lines.has(knob.id)) this.#sound(knob.id, this.#own(knob));
+    if (before.size > 0 || this.#lines.size > 0) this.#hold();
+  }
+
+  /** The knobs with a line that are elsewhere for now: hushed, or in a hand. */
+  #elsewhere(): Map<string, number> {
+    return new Map([...this.#hands, ...this.#hushed].filter(([id]) => this.#lines.has(id)));
+  }
+
+  #hold(): void {
+    if (this.#lines.size > 0) this.#playing?.voice.hold(this.#elsewhere());
   }
 
   setFace(face: WindowFace): void {
@@ -364,17 +415,17 @@ export class FlowWindow {
       if (!table) throw new Error('この .wasm には flow がありません');
       for (const { param } of table.params?.fields ?? []) if (param) param.id = ids.get(param.id) ?? param.id;
       const playing = this.#playing;
-      const names = renamed(eventsOf(this.#built?.table), eventsOf(table));
+      const [names, others] = [renamed(eventsOf(this.#built?.table), eventsOf(table)), renamed(idsOf(this.#built?.table), idsOf(table))];
       this.#built = { wasm, module, table, knobs: readKnobs(table), plan, parts, inside };
       if (playing && sameCode(playing.built.wasm, wasm)) {
         // A box has another name, and its knobs with it. The sound itself need not hear of it.
         playing.built = this.#built;
         playing.voice.rename(table);
-        for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.#hushed.get(knob.id) ?? this.value(knob));
+        for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.#hushed.get(knob.id) ?? this.#own(knob));
       }
-      if (names.size > 0) this.renamed?.(names);
+      if (names.size + others.size > 0) this.renamed?.(names, others);
       // From here on it follows the `default` of the code again.
-      for (const k of this.knobs) if (this.#values.has(k.id) && this.value(k) === k.initial) this.#values.delete(k.id);
+      for (const k of this.knobs) if (this.#values.has(k.id) && this.#own(k) === k.initial) this.#values.delete(k.id);
     } else {
       // The same to the ear, but a box may have another name, by which the next version finds its state.
       this.#built.plan = plan;
@@ -395,7 +446,7 @@ export class FlowWindow {
     const voice = await this.#audio.play(this.#soundOf(built));
     // Stopped, or turned, while it was made.
     if (!this.#wanted) return voice.stop();
-    for (const knob of built.knobs) voice.set(knob.id, this.#hushed.get(knob.id) ?? this.value(knob));
+    for (const knob of built.knobs) voice.set(knob.id, this.#hushed.get(knob.id) ?? this.#own(knob));
     for (const [input, signal] of this.#signals) voice.signal(input, signal);
     this.#playing = { voice, built };
     if (this.#watched) this.#hearOut(voice);
@@ -411,7 +462,7 @@ export class FlowWindow {
   }
 
   #soundOf({ module, table, knobs }: Built): Sound {
-    return { module, table, values: new Map(knobs.map((k) => [k.id, this.#hushed.get(k.id) ?? this.value(k)])), signals: this.#signals, score: this.#score };
+    return { module, table, values: new Map(knobs.map((k) => [k.id, this.#hushed.get(k.id) ?? this.#own(k)])), signals: this.#signals, score: this.#score, lines: this.#lines, hands: this.#elsewhere() };
   }
 
   async #swap(playing: { voice: Playing; built: Built }, built: Built): Promise<void> {
@@ -442,6 +493,8 @@ export class FlowWindow {
 }
 
 const eventsOf = (table: FlowTable | undefined): string[] => (table?.events?.inputs ?? []).map((e) => e.name);
+
+const idsOf = (table: FlowTable | undefined): string[] => (table ? readKnobs(table).map((k) => k.id) : []);
 
 export function sameTree(a: Tree, b: Tree): boolean {
   const paths = Object.keys(a);

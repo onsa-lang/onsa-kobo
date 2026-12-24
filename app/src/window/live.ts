@@ -64,6 +64,7 @@ export class Live {
   /** By flow: the values of the knobs stay when a window is closed and opened again. */
   #models = new Map<string, FlowWindow>();
   #song: SongFile | undefined;
+  #place: () => number;
   /** The notes of each of them. */
   #composers = new Map<FlowWindow, Composer>();
   #held: Held | undefined;
@@ -76,7 +77,9 @@ export class Live {
   /** Counts the texts and their checks: what was begun for an older one is not gone on with. */
   #round = 0;
 
-  constructor(compiler: Pick<CompilerClient, 'request'>, audio: Audio, eye: Eye) {
+  /** `place`: where the song is, in quarter notes. */
+  constructor(compiler: Pick<CompilerClient, 'request'>, audio: Audio, eye: Eye, place: () => number = () => 0) {
+    this.#place = place;
     this.#compiler = compiler;
     this.#audio = audio;
     this.#eye = eye;
@@ -137,6 +140,7 @@ export class Live {
     if (!model) {
       const made: FlowWindow = new FlowWindow(flow, this.#compiler, this.#audio, () => this.#sourceOf(made.flow));
       this.#models.set(flow, model = made);
+      made.place = this.#place;
       made.recall(this.#knobs?.of(flow) ?? {});
       if (this.#song) this.#composers.set(made, new Composer(this.#song, made));
     }
@@ -281,11 +285,12 @@ export class Live {
         const model = own();
         if (kind === 'default') {
           const input = model?.knobs.find((k) => k.id === knob.id || k.input === knob.input);
-          if (input) model!.turn(input, value);
+          if (input && !model!.lined(input)) model!.turn(input, value);
           return;
         }
         const part = kind === 'part' ? model?.part(knob.id) : undefined;
-        if (part) model!.turn(part, value);
+        // What has a line is heard from the line, and the number of the code waits.
+        if (part && !model!.lined(part)) model!.turn(part, value);
         if (kind === 'other') return;
         if (!held) {
           held = { id: `.in_hand${this.#hands++}`, file: path, from: found.from, to: found.to, knob, value, refused: new Set() };

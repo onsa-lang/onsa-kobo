@@ -1147,6 +1147,39 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('.window.front > .bar [role=tab]', 'コード').click();
       return `フェーダーの高さ ${tall.toFixed(0)} px、鳴ってから棒が動くまで ${ms(moved)}、S からほかの棒が消えるまで ${ms(alone)}、下げてから棒が下がるまで ${ms(quiet)}`;
     }],
+    ['つまみの線のとおりに音が変わり、握ると手が勝ち、放すと線に戻る', async () => {
+      await discard(app, root);
+      await openSong(root);
+      const code = app.source('song.onsa');
+      find('.window.front > .bar [role=tab]', '並び').click();
+      const choice = find('select[aria-label="つまみの線を足す"]') as HTMLSelectElement;
+      await until('つまみが並びません', () => choice.querySelector('option[value=".drums_ch.level"]') !== null);
+      choice.value = '.drums_ch.level';
+      choice.dispatchEvent(new Event('change', { bubbles: true }));
+      await until('線の面が出ません', () => (front('.curve')?.getBoundingClientRect().height ?? 0) > 60);
+      const field = front('.curve')!;
+      const { left, bottom } = field.getBoundingClientRect();
+      // Down to nothing at the first quarter or so, and it stays there.
+      for (const type of ['pointerdown', 'pointerup']) field.dispatchEvent(new PointerEvent(type, { clientX: left + 48, clientY: bottom - 4, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+      if (root.querySelectorAll('.window.front .point').length !== 2) throw new Error('押した所に、点が出ません');
+      find('.window.front > .bar [role=tab]', 'ミキサー').click();
+      const slot = () => find('.column[data-id=drums_ch] .fader');
+      const drums = () => root.querySelector('.column[data-id=drums_ch] .bars b')?.getBoundingClientRect().height ?? 0;
+      const tall = slot().getBoundingClientRect().height;
+      find('.transport .go').click();
+      await until('音が出ません', () => loudness() > 0.02);
+      await until('フェーダーが、線の所まで下がりません', () => Number(slot().getAttribute('aria-valuenow')) < -59, 5000);
+      const quiet = await until('線が下がっても、音が下がりません', () => drums() < tall / 4, 5000);
+      slot().dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+      const held = await until('握っても、音が上がりません', () => drums() > tall / 2, 5000);
+      slot().dispatchEvent(new KeyboardEvent('keyup', { key: 'End', bubbles: true }));
+      await until('放しても、線に戻りません', () => Number(slot().getAttribute('aria-valuenow')) < -59 && drums() < tall / 4, 5000);
+      if (app.source('song.onsa') !== code) throw new Error('コードが変わりました');
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `下がってから棒が下がるまで ${ms(quiet)}、握ってから棒が上がるまで ${ms(held)}`;
+    }],
     ['図の組を畳み、開くと元の図に戻る', async () => {
       await discard(app, root);
       await openSong(root);

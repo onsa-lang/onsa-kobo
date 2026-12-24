@@ -1,6 +1,7 @@
 // The file of the song (KD-6): what is played over time and is no code. The time is one for the whole project
-// (KD-27), so its tempo, its bars and its loop are at the top. The notes are of the flow that hears them. Without the
-// file the flows are the same, and only what was played is gone.
+// (KD-27), so its tempo, its bars and its loop are at the top. The notes and the lines of the knobs are of the flow
+// that hears them. Without the file the flows are the same, and only what was played is gone.
+import type { Point } from '../audio/lines.ts';
 import type { Note } from '../audio/notes.ts';
 import { SONG } from '../host/paths.ts';
 import type { Project } from './project.ts';
@@ -25,10 +26,13 @@ export const UNITS = [1, 2, 4, 8, 16] as const;
 
 /** By the name of the input. */
 export type Notes = Readonly<Record<string, readonly Note[]>>;
+/** By the id of the knob. */
+export type Curves = Readonly<Record<string, readonly Point[]>>;
 
 /** What a hand has placed for one flow. */
 export interface Part {
   notes: Notes;
+  points: Curves;
   /** What this version does not know, which goes back as it was. */
   rest?: Record<string, unknown>;
 }
@@ -43,18 +47,26 @@ const isNote = (n: unknown): n is Note => {
   return at >= 0 && long > 0 && Number.isInteger(key) && key >= 0 && key <= 127 && Number.isInteger(velocity) && velocity >= 1 && velocity <= 127;
 };
 
+const isPoint = (p: unknown): p is Point => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && p[0] >= 0;
+
 /** In the order of the time, and of the keys at the same time. */
 export const inOrder = (notes: readonly Note[]): Note[] => [...notes].sort((a, b) => a[0] - b[0] || a[2] - b[2]);
 
 function readPart(flow: string, part: unknown): Part {
   if (!isTable(part)) throw new Error(`flows の ${flow} を読めません`);
-  const { notes = {}, ...rest } = part;
+  const { notes = {}, points = {}, ...rest } = part;
   if (!isTable(notes)) throw new Error(`${flow} の notes を読めません`);
+  if (!isTable(points)) throw new Error(`${flow} の points を読めません`);
   return {
     notes: Object.fromEntries(Object.entries(notes).map(([input, list]) => {
       const bad = Array.isArray(list) ? list.findIndex((n) => !isNote(n)) : 0;
       if (bad >= 0) throw new Error(`${flow} の ${input} の ${bad + 1} 番目のノートを読めません。[拍, 長さ, 鍵, 強さ] の形です`);
       return [input, inOrder(list as Note[])];
+    })),
+    points: Object.fromEntries(Object.entries(points).map(([knob, list]) => {
+      const bad = Array.isArray(list) ? list.findIndex((p) => !isPoint(p)) : 0;
+      if (bad >= 0) throw new Error(`${flow} の ${knob} の ${bad + 1} 番目の点を読めません。[拍, 値] の形です`);
+      return [knob, [...list as Point[]].sort((a, b) => a[0] - b[0])];
     })),
     ...(Object.keys(rest).length > 0 && { rest }),
   };
@@ -83,14 +95,18 @@ export function readSongFile(text: string): { timing: Timing; flows: Record<stri
   };
 }
 
-const empty = ({ notes, rest }: Part): boolean => rest === undefined && Object.values(notes).every((n) => n.length === 0);
+const empty = ({ notes, points, rest }: Part): boolean => rest === undefined && [...Object.values(notes), ...Object.values(points)].every((n) => n.length === 0);
 
-/** One line for each note, so that a merge of two of these files can work. */
-function writePart({ notes, rest = {} }: Part): string {
-  const inputs = Object.entries(notes).filter(([, list]) => list.length > 0).sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([input, list]) => `\n        ${JSON.stringify(input)}: [${inOrder(list).map((n) => `\n          [${n.join(', ')}]`).join(',')}\n        ]`);
+/** One line for each note and each point, so that a merge of two of these files can work. */
+function writePart({ notes, points, rest = {} }: Part): string {
+  const table = (name: string, lists: Readonly<Record<string, readonly (readonly number[])[]>>): string[] => {
+    const all = Object.entries(lists).filter(([, list]) => list.length > 0).sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, list]) => `\n        ${JSON.stringify(key)}: [${list.map((n) => `\n          [${n.join(', ')}]`).join(',')}\n        ]`);
+    return all.length > 0 ? [`"${name}": {${all.join(',')}\n      }`] : [];
+  };
   const parts = [
-    ...(inputs.length > 0 ? [`"notes": {${inputs.join(',')}\n      }`] : []),
+    ...table('notes', Object.fromEntries(Object.entries(notes).map(([input, list]) => [input, inOrder(list)]))),
+    ...table('points', points),
     ...Object.entries(rest).map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`),
   ];
   return `{\n      ${parts.join(',\n      ')}\n    }`;
@@ -136,13 +152,17 @@ export class SongFile {
     return this.#flows[flow]?.notes ?? {};
   }
 
+  points(flow: string): Curves {
+    return this.#flows[flow]?.points ?? {};
+  }
+
   setTiming(timing: Timing): void {
     this.timing = timing;
     this.#put();
   }
 
-  setNotes(flow: string, notes: Notes): void {
-    this.#flows = { ...this.#flows, [flow]: { ...this.#flows[flow], notes } };
+  set(flow: string, notes: Notes, points: Curves): void {
+    this.#flows = { ...this.#flows, [flow]: { ...this.#flows[flow], notes, points } };
     this.#put();
   }
 

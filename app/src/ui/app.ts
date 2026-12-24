@@ -137,7 +137,7 @@ export class App {
       shown: () => this.#shownModels().map((m) => m.flow),
       checked: (before) => this.#checked(before),
       recalled: () => this.#say(),
-    });
+    }, () => this.#time.beat);
     this.#live.wait = storedWait();
 
     const version = h('span', { class: 'version' }, 'コンパイラを読み込んでいます');

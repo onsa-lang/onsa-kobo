@@ -359,6 +359,7 @@ export class WiringFace {
       },
       close: () => {
         pane.close();
+        gui.close();
         this.#panes.delete(inside);
       },
     };

@@ -2,8 +2,10 @@
 // next version while the one goes over into the other. It only reads the tables it is given (onsalang spec §14.4),
 // so it plays any flow. All of them share the thread, and with it the one clock (KD-27).
 import type { Along } from '../host/host.ts';
-import type { Course, Moment } from './clock.ts';
+import type { Course, Moment, Span } from './clock.ts';
 import { Clock } from './clock.ts';
+import type { Lines } from './lines.ts';
+import { LineRunner } from './lines.ts';
 import type { Coming, Score } from './notes.ts';
 import { NotePlayer, renamed } from './notes.ts';
 import type { RawPanic } from './runner.ts';
@@ -82,14 +84,26 @@ class Version {
   playing = false;
   /** For each channel of the inputs. */
   #inputs: Heard[];
+  /** The knobs that go along a line. */
+  #lines: LineRunner[] = [];
+  /** The next of the events of this block. */
+  #next = 0;
 
-  constructor({ module, table, values }: VoiceOptions, heard: (input: string) => Heard) {
+  constructor({ module, table, values, lines }: VoiceOptions, heard: (input: string) => Heard) {
     this.rename(table);
     this.#transports = (table.events?.inputs ?? []).flatMap((e, i) => (e.ty === TRANSPORT_EVENT ? [i] : []));
     this.#hosts = (table.params?.fields ?? []).flatMap(({ ty, offset, host }) => (host === undefined ? [] : [{ ty, offset, kind: host, value: HOST_REST[host] ?? 0 }]));
     this.#inputs = (table.input?.signals ?? []).flatMap((s) => Array.from({ length: s.channels ?? 1 }, () => heard(s.name)));
     this.runner = new FlowRunner(module, table, sampleRate, FRAMES);
     for (const [knob, value] of values) this.set(knob, value);
+    this.follow(new Map(lines));
+  }
+
+  follow(lines: Lines): void {
+    this.#lines = [...lines].flatMap(([id, points]) => {
+      const knob = this.#knobs.get(id);
+      return knob && points.length > 0 ? [new LineRunner(knob, points)] : [];
+    });
   }
 
   rename(table: FlowTable): void {
@@ -99,7 +113,8 @@ class Version {
 
   set(id: string, value: number): void {
     const knob = this.#knobs.get(id);
-    if (knob) this.runner.set(knob.ty, knob.offset, fit(knob, value));
+    // One with a line hears of this when the line is gone.
+    if (knob && !this.#lines.some((l) => l.knob.id === id)) this.runner.set(knob.ty, knob.offset, fit(knob, value));
   }
 
   #send({ input, value }: Coming, frame: number): void {
@@ -119,7 +134,7 @@ class Version {
   }
 
   /** The events in the order of their frames. One channel goes to both sides. Of more than two, the first two are heard. False after a panic. */
-  process(frames: number, clock: Clock, events: readonly Coming[]): boolean {
+  process(frames: number, clock: Clock, events: readonly Coming[], hands: ReadonlyMap<string, number>): boolean {
     const { runner, left, right } = this;
     for (let c = 0; c < this.#inputs.length; c++) runner.writeInput(c, this.#inputs[c]!.buffer, frames);
     if (this.playing !== clock.playing) {
@@ -127,20 +142,14 @@ class Version {
       const value = !clock.playing ? STOP : clock.spans[0]!.beat === 0 ? START : CONTINUE;
       for (const input of this.#transports) runner.send({ input, value });
     }
-    let next = 0;
+    this.#next = 0;
     for (let k = 0; k < clock.count; k++) {
-      const { from, frames: long, beat, bar } = clock.spans[k]!;
-      this.#place(clock, beat, bar);
-      if (this.watching?.fine) {
-        // The same to the bit as in one piece (onsalang spec §11.6).
-        for (let i = from; i < from + long; i++) {
-          for (; next < events.length && events[next]!.frame <= i; next++) this.#send(events[next]!, 0);
-          if (!runner.process(1, i)) return false;
-          this.watching.sample(runner, i);
-        }
-      } else {
-        for (; next < events.length && events[next]!.frame < from + long; next++) this.#send(events[next]!, events[next]!.frame - from);
-        if (!runner.process(long, from)) return false;
+      const span = clock.spans[k]!;
+      this.#place(clock, span.beat, span.bar);
+      for (let at = 0; at < span.frames;) {
+        const to = Math.min(span.frames, this.#along(clock, span, at, hands));
+        if (!this.#piece(span.from + at, to - at, events)) return false;
+        at = to;
       }
     }
     const channels = runner.outputs.length;
@@ -149,6 +158,36 @@ class Version {
     if (channels === 1) right.set(left);
     else runner.readOutput(1, right, frames);
     return true;
+  }
+
+  /** The knobs that have a line are where it is, or where a hand holds them. Returns up to which frame of the span that is so. */
+  #along(clock: Clock, span: Span, frame: number, hands: ReadonlyMap<string, number>): number {
+    let until = Infinity;
+    for (const line of this.#lines) {
+      const { knob } = line;
+      const held = hands.get(knob.id);
+      const value = held === undefined ? line.at(clock, span, frame) : fit(knob, held);
+      if (held === undefined) until = Math.min(until, line.until);
+      if (value === line.value) continue;
+      line.value = value;
+      this.runner.set(knob.ty, knob.offset, value);
+    }
+    return until;
+  }
+
+  #piece(from: number, long: number, events: readonly Coming[]): boolean {
+    const { runner } = this;
+    if (this.watching?.fine) {
+      // The same to the bit as in one piece (onsalang spec §11.6).
+      for (let i = from; i < from + long; i++) {
+        for (; this.#next < events.length && events[this.#next]!.frame <= i; this.#next++) this.#send(events[this.#next]!, 0);
+        if (!runner.process(1, i)) return false;
+        this.watching.sample(runner, i);
+      }
+      return true;
+    }
+    for (; this.#next < events.length && events[this.#next]!.frame < from + long; this.#next++) this.#send(events[this.#next]!, events[this.#next]!.frame - from);
+    return runner.process(long, from);
   }
 }
 
@@ -189,6 +228,8 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   #block: Coming[] = [];
   /** Plays what a hand has placed. Both versions hear it while one goes over into the other. */
   #player = new NotePlayer();
+  /** Where a hand has the knobs that have a line. */
+  #hands: ReadonlyMap<string, number> = new Map();
   /** While someone watches: what the flow put out since the last time it was told. */
   #told: Told | undefined;
   /** What was asked for last, to begin it anew when it turns out to take too long. */
@@ -203,6 +244,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     try {
       this.#now = this.#make(processorOptions);
       this.#player.play(new Map(processorOptions.score));
+      this.#hands = new Map(processorOptions.hands);
     } catch (e) {
       this.port.postMessage({ type: 'ended', panic: panicOf(e) });
       return;
@@ -217,7 +259,8 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
       } else if (data.type === 'score') {
         if (this.#next) this.#next.score = new Map(data.score);
         else this.#player.play(new Map(data.score));
-      }
+        newest?.follow(new Map(data.lines));
+      } else if (data.type === 'hands') this.#hands = new Map(data.hands);
       else if (data.type === 'watch') this.#told = data.on ? { left: new Float32Array(TOLD), right: new Float32Array(TOLD), count: 0 } : undefined;
       else if (data.type === 'read') {
         this.#asked = data;
@@ -287,7 +330,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     if (this.#events.length > 0) events.push(...this.#events.splice(0, ROOM));
     this.#player.block(clock, events);
     const begun = Date.now();
-    if (!sounding.process(frames, clock, events)) {
+    if (!sounding.process(frames, clock, events, this.#hands)) {
       this.#now = undefined;
       this.port.postMessage({ type: 'ended', panic: sounding.runner.panic() });
       return false;
@@ -328,7 +371,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   #under(old: Version, left: Float32Array, right: Float32Array, frames: number, clock: Clock, events: readonly Coming[]): void {
     const step = 1 / (SWAP * sampleRate);
     // A panic in it is of no interest any more.
-    if (!old.process(frames, clock, events)) this.#rest = 0;
+    if (!old.process(frames, clock, events, this.#hands)) this.#rest = 0;
     for (let i = 0; i < frames && this.#rest > 0; i++) {
       this.#rest = Math.max(0, this.#rest - step);
       // Without a corner at either end.

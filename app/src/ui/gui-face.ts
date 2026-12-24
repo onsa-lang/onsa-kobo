@@ -7,7 +7,7 @@ import type { KeyboardView } from './keyboard.ts';
 import { keyboardView } from './keyboard.ts';
 import type { KnobView } from './knob.ts';
 import type { KnobHands } from './flow-knob.ts';
-import { flowKnob } from './flow-knob.ts';
+import { alongLines, flowKnob } from './flow-knob.ts';
 import { h, put, set } from './dom.ts';
 import { traceView } from './scope-view.ts';
 
@@ -59,6 +59,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice, level);
   };
 
+  const along = alongLines(window, () => { for (const k of knobs) k.refresh(); });
   const sections = { knobs: h('section', { class: 'knobs' }), sounds: h('section'), events: h('section') };
   /** Only while it sounds: at rest there is nothing to see of it. */
   const trace = traceView(() => window.scopes, 2048);
@@ -93,6 +94,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     const seen = window.watched && table?.output !== undefined;
     set(out, { hidden: !seen });
     trace.run(seen && window.sounding);
+    along(window.face === 'gui');
   };
 
   for (const s of Object.values(sections)) set(s, { hidden: true });
@@ -101,6 +103,9 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     update,
     key: (e) => keyboards[0]?.key(e) ?? false,
     release,
-    close: () => trace.run(false),
+    close: () => {
+      trace.run(false);
+      along(false);
+    },
   };
 }
