@@ -1,6 +1,6 @@
 # app の作り
 
-段 3（KT-28）までの作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
+段 4（KT-33）までの作り。行ごとの波形だけは、まだ設計（[`probes.md`](probes.md)）。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
 
 ## 分け方
 
@@ -27,6 +27,7 @@ main ──> 全部と host/browser
 | `src/audio/state.ts` | onsalang の `moveState`。音のスレッドで動く、ただ一つの onsalang の JavaScript |
 | `src/window/live.ts` | 打った字から音まで。いつ検査し、いつ、どの順に、どのコードから音を作り直すか。flow ごとの実体と、つまみのファイルを持つ。画面を知らない |
 | `src/window/flow-window.ts` | ウィンドウ一つ分の、音、つまみの値、入れる音。画面を持たない |
+| `src/audio/scope.ts` | 見るための音。最近のサンプルを覚え、止まって見える波形と、大きさを計算する。画面を知らない |
 | `src/ui/` | 画面。編集の部品は `editor.ts` の型だけで扱う。CodeMirror を知るのは `code-*.ts` のうち `code-pane.ts` のほかだけ |
 | `src/wiring/diagram.ts` | 図の箱と線を、コンパイラの答え（`FlowShape`）から作る。線の付く所の計算。画面を知らない |
 | `src/wiring/arrange.ts`、`route.ts` | 箱の並べ方と、線の通り道。並べ方は、音の進む列に分け、線の交差が減る順にし、線が水平に近づく高さに置く。線は、ほかの箱の下を通りそうなら上か下をよける |
@@ -40,6 +41,10 @@ main ──> 全部と host/browser
 | `src/ui/wiring-face.ts` | ウィンドウの図の面。箱の道具、見える大きさ、手の動きをコードに書く所。ページに頼む物は `Site` にまとめた |
 | `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、GUI の面）と、ファイルの物 |
 | `src/compiler/shapes.ts` | コンパイラの `flows` の答えを、図の使う形（`FlowShape`、`let` ごとに箱一つ）に直す。答えの形を知るのは、ここと `protocol.ts` だけ |
+| `src/wiring/numbers.ts` | コードのどの数を、どの範囲で回せるか。鳴らすための写しに入れるのは `knobs.ts` の `passHeld`、握ってから放すまでは `live.ts` の `number` |
+| `src/wiring/speeds.ts` | 行ごとの速さ（クロック）。画面を知らない |
+| `src/ui/code-number.ts` | 編集画面の側。数の上に浮くつまみ |
+| `src/ui/scope-view.ts` | 波形と大きさの棒。画面の一コマごとに描き、鳴っていない時は休む |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
 | `src/compiler/look.ts` | 名前の型とクロック、定義の場所。LSP のメッセージを作って読むのは、ここだけ。std のファイルの経路は `onsa:///` で始まる |
 | `src/window/trail.ts` | 定義へ飛ぶ前にいた所の並び |
@@ -71,7 +76,7 @@ main ──> 全部と host/browser
 | `wiring-face.ts` の `draw`・`#seen`・`#kept` | 箱の場所を、コードの変化に付いて行かせる | 図を直す時 |
 | `keyboard.ts` の `noteOn`・`noteOff`・`held` | MIDI の値の作り方と、どの鍵が押されているか | flow の GUI を替える時 |
 | `knob.ts` の `toPlace`・`fromPlace`・`show` | つまみの角度と値の換算、数の見せ方 | flow の GUI を替える時 |
-| `grid.ts`・`free-place.ts`・`highlight.ts` | 画面を知らない計算だけのファイル。置き場が `ui/` なだけ | 移すだけでよい |
+| `grid.ts`・`free-place.ts` | 画面を知らない計算だけのファイル。置き場が `ui/` なだけ | 移すだけでよい |
 
 `window/flow-window.ts`、`wiring/`、`project/`、`compiler/`、`audio/` は、今も画面を知らない。
 
@@ -99,6 +104,10 @@ main ──> 全部と host/browser
 - **図の場所は、いつも等倍の数で持つ。** 見える大きさは `transform` だけで変えるので、手の動きは `DiagramView` の `scale` で割る。
 - **一つの見た目の名前を、二つの所で使わない。** `.box.input` に GUI の面の `.input` が掛かり、入力の箱だけ線からずれた（2026-12-23）。
 - **手前は `z-index` で決め、要素は動かさない。** 要素を並べ替えると、編集画面がキーとスクロールの位置を失う。
+- **握っている数は、一つだけ。** 回した数は、放した後も写しの中で入力のまま残る。写しが同じ字なので、放しても作り直さない。ほかの所が書き換わったら忘れ、次に作る時にコードのままの形へ戻る（音はビットまで同じ）。
+- **コードに重ねる物は、字の間に入れない。** 浮かせる（つまみ）、空きに描く（色）、最後の字の後ろに置く（波形）のどれかにする。見る人が切れるようにする（KD-24）。
+- **日本語の変換の間は、重ねる物を変えない。** 変換が途切れるので、`code-editor.ts` の `draw` を通して、終わるまで待つ。
+- **音のスレッドからの知らせは、見ている時だけ。** 切れば `watch` で止まる。
 - **コンパイラは一つずつしか答えない。** 何枚分もの試聴を一度に頼むと、次の検査がその後になる。一つ終わるごとに、字が変わっていないかを見てから次を頼む（`Live` の `#rebuild`）。
 
 - **補完は、型を知らない。** `x.` の後は、`x` の型が書いてある所（入力、引数、型を書いた `let`、`self`）だけで候補を出す。誤りのある書きかけのコードで働くことを優先し、コンパイラには尋ねない。onsalang に口ができたら置き換える（[`onsalang.md`](onsalang.md)）。

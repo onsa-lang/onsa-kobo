@@ -1,4 +1,4 @@
-// The way through stages 1 to 3 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28). The tests
+// The way through stages 1 to 4 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -90,7 +90,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、最後にもう一度鍵盤の音が鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、最後に声のような音が 4 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -124,6 +124,34 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     hand('pointerup', x, y);
   };
   const ms = (n: number) => `${n.toFixed(0)} ms`;
+  const most = async (time: number) => {
+    let [peak, silent] = [0, false];
+    for (const end = performance.now() + time; performance.now() < end; await pause(2)) {
+      peak = Math.max(peak, loudness());
+      silent ||= loudness() < 0.01;
+    }
+    return { peak, silent };
+  };
+  /** The example from its beginning, with the code of voice in front. */
+  const reopen = async () => {
+    const old = root.querySelector('.window[aria-label="echo.echo"]');
+    find('header button', '見本').click();
+    await until('見本が開きません', () => ![null, old].includes(root.querySelector('.window[aria-label="echo.echo"]')));
+    find('.sidebar button', 'voice').click();
+    await until('コードが出ません', () => front('.cm-instance') !== null && front('.cm-speed, .cm-line') !== null);
+  };
+  /** Rests with the mouse on a number of the code in front, until its knob is there. */
+  const touch = async (words: string) => {
+    const number = find('.window.front .cm-number', words);
+    number.scrollIntoView({ block: 'center' });
+    await pause(100);
+    const { left, top, width, height } = number.getBoundingClientRect();
+    number.dispatchEvent(new MouseEvent('mousemove', { clientX: left + width / 2, clientY: top + height / 2, bubbles: true, cancelable: true }));
+    const shown = await until('つまみが出ません', () => root.querySelector('.cm-knob .dial') !== null);
+    return { shown, dial: find('.cm-knob .dial') };
+  };
+  const holding = (dial: HTMLElement) => (type: string, clientY: number) =>
+    dial.dispatchEvent(new PointerEvent(type, { clientY, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
   const waited = (time: number) => {
     const { took, wait } = app.checkTimes;
     return `打ってから ${ms(time)}。うち待ち時間が ${ms(wait)}、検査が ${ms(took)}`;
@@ -473,14 +501,6 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       play.click();
       await until('音が出ません', () => loudness() > 0.3);
       await pause(300);
-      const most = async (time: number) => {
-        let [peak, silent] = [0, false];
-        for (const end = performance.now() + time; performance.now() < end; await pause(2)) {
-          peak = Math.max(peak, loudness());
-          silent ||= loudness() < 0.01;
-        }
-        return { peak, silent };
-      };
       const was = await most(100);
       find('.box[data-id=f1] button').click();
       await until('つまみが出ません', () => root.querySelector('.box[data-id=f1] .knob[data-id=".f1.bw"] input') !== null);
@@ -685,6 +705,129 @@ ${more}  let osc = tone~(${hz} * 1.0)
         ? { key: '-', code: 'Minus', ctrlKey: true, bubbles: true, cancelable: true } : { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }));
       await until('戻りません', () => find('.window.front').getAttribute('aria-label') === 'voice.voice');
       return `触れてから ${ms(shown)}（うち待ち時間 400 ms）、飛ぶのに ${ms(gone)}`;
+    }],
+    ['行の速さの色が付き、字は動かない', async () => {
+      await reopen();
+      const box = find('.speed-colours input') as HTMLInputElement;
+      const was = box.checked;
+      if (!was) box.click();
+      // Asked for anew each time: the editor may draw a line again.
+      const word = () => find('.window.front .cm-instance', 'saw~');
+      const line = () => word().closest('.cm-line')!;
+      const letters = () => { const { left, top } = word().getBoundingClientRect(); return `${left}, ${top}`; };
+      const before = letters();
+      const image = () => getComputedStyle(line()).backgroundImage;
+      if (!line().matches('.speed-sample') || image() === 'none') throw new Error('let src の行に色がありません');
+      const kinds = new Set([...root.querySelectorAll('.window.front .cm-speed')].map((l) => getComputedStyle(l).backgroundImage));
+      box.click();
+      const off = [image(), letters()];
+      box.click();
+      if (!was) box.click();
+      if (off[0] !== 'none' && off[0] !== '') throw new Error('切っても色が残ります');
+      if (off[1] !== before) throw new Error(`字が ${before} から ${off[1]} に動きました`);
+      return `${kinds.size} 色`;
+    }],
+    ['コードの数に触れるとつまみが出て、回すとすぐ聞こえる', async () => {
+      await reopen();
+      const code = () => app.source('voice.onsa');
+      const before = code();
+      const play = find('.window.front .play');
+      play.click();
+      await until('音が出ません', () => loudness() > 0.3);
+      await pause(300);
+      const was = await most(100);
+      const after = () => find('.window.front .cm-number', '110.0').getBoundingClientRect().left;
+      const place = after();
+      const { shown, dial } = await touch('80.0');
+      const { width, height, bottom } = find('.cm-knob').getBoundingClientRect();
+      if (width < 60 || height < 40) throw new Error(`つまみの大きさが ${width} × ${height} です`);
+      const line = find('.window.front .cm-turning').getBoundingClientRect();
+      if (bottom > line.top + 2) throw new Error('つまみが、数の上に重なっています');
+      if (after() !== place) throw new Error('字が動きました');
+      const hand = holding(dial);
+      hand('pointerdown', 0);
+      hand('pointermove', -400);
+      const time = await until('音が変わりません', () => loudness() > 1.2 * was.peak);
+      const text = find('.window.front .cm-turning').textContent!;
+      if (code() !== before) throw new Error('放す前に、コードが変わりました');
+      hand('pointerup', -400);
+      if (code() !== before!.replace('80.0', text)) throw new Error('放しても、コードに数が入りません');
+      const now = await most(700);
+      if (was.silent || now.silent) throw new Error('音が途切れました');
+      const editor = find('.window.front .cm-content');
+      if (document.activeElement !== editor) throw new Error('放した後、キーが編集の画面に戻りません');
+      const mac = /Mac/.test(navigator.platform);
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+      await until('取り消しで戻りません', () => code() === before);
+      play.click();
+      await until('音が止まりません', () => loudness() === 0);
+      return `触れてから ${ms(shown)}（うち待ち時間 300 ms）、回してから ${ms(time)}、80.0 が ${text} に`;
+    }],
+    ['部品の中の数も、鳴らしたまま回せる', async () => {
+      await reopen();
+      const play = find('.window.front .play');
+      play.click();
+      await until('音が出ません', () => loudness() > 0.3);
+      await pause(300);
+      const was = await most(100);
+      const lost = late();
+      find('.sidebar button', 'parts.onsa').click();
+      await until('部品が開きません', () => front('')?.getAttribute('aria-label') === 'parts.onsa' && front('.cm-number') !== null);
+      const code = app.source('parts.onsa');
+      const { dial } = await touch('2.0');
+      const hand = holding(dial);
+      hand('pointerdown', 0);
+      hand('pointermove', -70);
+      const first = await until('音が変わりません', () => loudness() > 1.3 * was.peak);
+      hand('pointermove', 0);
+      const back = await until('音が戻りません', () => loudness() < 1.2 * was.peak);
+      const now = await most(300);
+      hand('pointerup', 0);
+      if (was.silent || now.silent) throw new Error('音が途切れました');
+      if (app.source('parts.onsa') !== code) throw new Error('元の数に戻して放したのに、コードが変わりました');
+      play.click();
+      await until('音が止まりません', () => loudness() === 0);
+      const [a, b] = [lost, late()];
+      return `始めの一回は ${ms(first)}（作り直しを含む）、その後は ${ms(back)}、音が間に合わなかったのは ${a === undefined || b === undefined ? 'ブラウザが値を返さず不明' : `${b - a} 回`}`;
+    }],
+    ['出る音の大きさと波形が見える', async () => {
+      await reopen();
+      const box = find('.scopes input') as HTMLInputElement;
+      const was = box.checked;
+      if (!was) box.click();
+      const play = find('.window.front .play');
+      play.click();
+      const bar = () => root.querySelector<HTMLElement>('.window.front .bars b');
+      const shown = await until('大きさの棒が動きません', () => (bar()?.getBoundingClientRect().width ?? 0) > 20);
+      const inked = (canvas: HTMLCanvasElement) => {
+        if (canvas.width === 0 || canvas.height === 0) return 0;
+        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+        const rows = new Set<number>();
+        for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) rows.add(Math.floor(i / 4 / canvas.width));
+        return rows.size / canvas.height;
+      };
+      await pause(200);
+      const small = find('.window.front .cm-beside .trace') as HTMLCanvasElement;
+      if (inked(small) < 0.2) throw new Error('コードの横の波形が描かれていません');
+      if (!small.closest('.cm-line')!.textContent!.includes('(f1 + f2)')) throw new Error('波形の行が違います');
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      await pause(200);
+      if (inked(find('.window.front .outgoing .trace') as HTMLCanvasElement) < 0.2) throw new Error('GUI の面の波形が描かれていません');
+      const times: number[] = [];
+      let last = performance.now();
+      for (let i = 0; i < 60; i++) {
+        await new Promise(requestAnimationFrame);
+        const now = performance.now();
+        times.push(now - last);
+        last = now;
+      }
+      times.sort((a, b) => a - b);
+      play.click();
+      await until('音が止まりません', () => loudness() === 0);
+      if (bar()) throw new Error('止めても、大きさの棒が残っています');
+      if (!was) box.click();
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `鳴らしてから棒が動くまで ${ms(shown)}、画面のコマの間隔は真ん中が ${times[30]!.toFixed(1)} ms、一番長い物が ${times[59]!.toFixed(1)} ms`;
     }],
   ];
 }
