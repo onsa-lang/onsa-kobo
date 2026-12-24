@@ -22,7 +22,7 @@ export type Step =
   | { do: 'write'; to: End; text: string }
   /** The number of a part becomes a knob of the flow itself. `called` is the flow of the part. */
   | { do: 'expose'; to: End; called: FlowShape }
-  | { do: 'add'; what: FlowShape | Delay | 'expr' }
+  | { do: 'add'; what: FlowShape | Delay | 'expr'; as?: As }
   /** A new input of the flow itself. */
   | { do: 'input'; kind: InputKind }
   /** What the `@param` of an input says, by its keys. */
@@ -30,7 +30,16 @@ export type Step =
   | { do: 'remove'; box: string }
   | { do: 'rename'; box: string; name: string };
 
-export type InputKind = 'knob' | 'switch' | 'sound' | 'keys' | 'trigger';
+/** How a new box of a flow begins, when not with the numbers of its knobs alone. */
+export interface As {
+  name?: string;
+  /** By the name of an input: the box or the input of this flow that goes in, or a field of it. */
+  given?: Readonly<Record<string, string>>;
+  /** It stands before the `let` with this number, and not after all. */
+  above?: number;
+}
+
+export type InputKind = 'knob' | 'switch' | 'on' | 'sound' | 'keys' | 'notes' | 'trigger';
 export type KnobKey = 'min' | 'max' | 'default' | 'unit';
 
 export type Delay = 'prev' | 'delay' | 'vdelay';
@@ -122,12 +131,16 @@ const DELAYS: Record<Delay, string> = { prev: 'prev~(0.0 at sample)', delay: 'de
 /** What the language takes as the name of a flow or of a value. */
 export const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
+/** Written as the file names it. */
+const MIDI = 'midi.Message';
 /** The names are no words of C, for an exported flow gets a field with each of them. */
 const INPUTS: Record<InputKind, { name: string; ty: string; clock: string; keys?: Record<string, string> }> = {
   knob: { name: 'knob', ty: 'F32', clock: 'param', keys: { min: '0.0', max: '1.0', default: '0.5' } },
   switch: { name: 'enabled', ty: 'Bool', clock: 'param', keys: { default: 'false' } },
+  on: { name: 'on', ty: 'Bool', clock: 'param', keys: { default: 'true' } },
   sound: { name: 'sound', ty: 'F32', clock: 'sample' },
-  keys: { name: 'm', ty: '', clock: 'event' },
+  keys: { name: 'm', ty: MIDI, clock: 'event' },
+  notes: { name: 'notes', ty: MIDI, clock: 'event' },
   trigger: { name: 'trigger', ty: '()', clock: 'event' },
 };
 const byLetters = (a: string, b: string) => (a < b ? -1 : 1);
@@ -244,7 +257,7 @@ class Draft {
       case 'cut': return this.#cut(step.from, step.to);
       case 'write': return this.#write(step.to, step.text);
       case 'expose': return this.#expose(step.to, step.called);
-      case 'add': return this.#add(step.what);
+      case 'add': return this.#add(step.what, step.as);
       case 'input': return this.#newInput(step.kind);
       case 'knob': return this.#setKnob(step.input, step.keys);
       case 'remove': return this.#remove(step.box);
@@ -412,7 +425,7 @@ class Draft {
   #newInput(kind: InputKind): string {
     const { name, ty, clock, keys } = INPUTS[kind];
     const fresh = this.#fresh(name);
-    this.#input(keys ? written(keys) : '', `${fresh}: ${kind === 'keys' ? `${this.#named('std', 'midi')}.Message` : ty} at ${clock}`);
+    this.#input(keys ? written(keys) : '', `${fresh}: ${ty === MIDI ? `${this.#named('std', 'midi')}.Message` : ty} at ${clock}`);
     if (keys?.default !== undefined) this.args = { add: keys.default };
     else this.args = { add: clock === 'sample' ? '0.0' : undefined };
     return fresh;
@@ -488,9 +501,10 @@ class Draft {
     }
   }
 
-  #add(what: FlowShape | Delay | 'expr'): string {
+  #add(what: FlowShape | Delay | 'expr', { name: wanted, given = {}, above }: As = {}): string {
     let name: string;
     let text: string;
+    const reads: string[] = [];
     if (what === 'expr') {
       name = this.#fresh('value', 1);
       text = `let ${name}: F32 = 0.0`;
@@ -498,8 +512,13 @@ class Draft {
       name = this.#fresh(what === 'prev' ? 'back' : 'echo', 1);
       text = `let ${name}: F32 = ${DELAYS[what]}`;
     } else {
-      name = this.#fresh(what.name, 1);
+      name = wanted === undefined ? this.#fresh(what.name, 1) : this.#fresh(wanted);
       const args = what.inputs.map((input, i) => {
+        const word = given[input.name];
+        if (word !== undefined) {
+          reads.push(/^\w+/.exec(word)![0]);
+          return word;
+        }
         // There is no empty event: it comes from the outside, as it does for the flow that is called (KD-22).
         if (input.clock === 'event') return this.#eventInput(what, i);
         const host = hostOf(what, i, this.#files);
@@ -510,7 +529,8 @@ class Draft {
       });
       text = `let ${name} = ${this.#import(what)}~(${args.join(', ')})`;
     }
-    this.#insert({ id: name, names: [name], slots: [], text }, this.#lines.length);
+    const at = above === undefined ? -1 : this.#lines.findIndex((l) => l.index === above);
+    this.#insert({ id: name, names: [name], slots: reads.map((read) => reading(read, false)), text, ...(at >= 0 && { leads: true }) }, at < 0 ? this.#lines.length : at);
     return name;
   }
 
@@ -1029,7 +1049,7 @@ class Draft {
 const reading = (name: string, back: boolean): Slot => ({ from: 0, to: 0, text: '', label: '', delayed: back, reads: [{ name, back, from: 0, to: 0 }] });
 
 /** Fit to stand before a `+`: in brackets when an operator in it binds less, or a block is in it. */
-function sum(text: string): string {
+export function sum(text: string): string {
   let inner = text;
   for (let last = ''; last !== inner;) inner = (last = inner).replace(/\([^(){}]*\)|\[[^[\]{}]*\]/g, '');
   return /^[\w.\s+\-*/^~]*$/.test(inner) && !/\b(?:if|match|as|at|in|par)\b/.test(inner) ? text : `(${text})`;

@@ -33,6 +33,11 @@ import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
 import { childrenIn, emptyFlow } from '../wiring/family.ts';
 import type { Speed } from '../wiring/speeds.ts';
+import type { Link, Seen } from '../wiring/links.ts';
+import type { TableSet } from '../wiring/tables.ts';
+import { nameOfTable, tablesOf } from '../wiring/tables.ts';
+import { Workshop } from '../window/workshop.ts';
+import { CodeLinks } from './code-links.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
 import { LineScopes } from './line-scopes.ts';
@@ -42,8 +47,7 @@ import { WiringFace } from './wiring-face.ts';
 import type { MakeEditor } from './editor.ts';
 import { h, mark, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
-import type { CodeHands } from './timeline-face.ts';
-import type { WindowView } from './window-view.ts';
+import type { Around, WindowView } from './window-view.ts';
 import { transportView } from './transport-view.ts';
 import { codeShown, fileView, flowView, focusOn } from './window-view.ts';
 
@@ -53,6 +57,7 @@ const VIM_KEY = 'onsa-kobo.vim';
 const KNOBS_KEY = 'onsa-kobo.number-knobs';
 const SCOPES_KEY = 'onsa-kobo.scopes';
 const SPEEDS_KEY = 'onsa-kobo.speed-colours';
+const LINKS_KEY = 'onsa-kobo.code-links';
 
 const LEGEND: [Speed, string, string][] = [
   ['sample', '音', 'サンプルごとに計算する行'], ['slow', '間引き', '決まった数のサンプルごとに一回計算する行（sample / N）'],
@@ -79,6 +84,7 @@ export class App {
   #numberKnobs = kept(KNOBS_KEY) !== 0;
   #speedColours = kept(SPEEDS_KEY) !== 0;
   #scopes = kept(SCOPES_KEY) !== 0;
+  #links = kept(LINKS_KEY) !== 0;
 
   #project: Project | undefined;
   /** The checks and the sound. */
@@ -86,6 +92,7 @@ export class App {
   /** The one time of all that sounds. */
   readonly #time: Transport;
   #lineScopes = new LineScopes(() => this.#check, () => this.#shownModels(), () => this.#scopes);
+  #codeLinks = new CodeLinks(() => this.#check, () => this.#seenInFaces(), () => this.#links, (link) => this.#goLink(link));
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
@@ -430,7 +437,7 @@ export class App {
       composer: () => this.#live.composer(this.#live.model(flow!.path)),
       time: this.#time,
       tables: (code: CodePane) => this.#codeHands(this.#live.model(flow!.path), code),
-      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); },
+      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); this.#codeLinks.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
@@ -543,7 +550,39 @@ export class App {
     return diagnostics?.[0]?.message ?? (diagnostics ? undefined : error ?? `終了コード ${exit}`);
   }
 
-  #codeHands(flow: FlowWindow, code: CodePane): CodeHands {
+  // ---- the lines of the code that are in other faces too (KT-45) ----
+
+  #seenInFaces(): Seen {
+    const { shapes, files, flows } = this.#check;
+    // The windows that are there, and then those of what is exported.
+    const order = [...new Set([...this.#shownModels().map((m) => m.flow), ...flows.filter((f) => f.exported).map((f) => f.path)])];
+    const known = new Map<string, TableSet[]>();
+    const setsOf = (flow: string) => {
+      if (!known.has(flow)) known.set(flow, tablesOf(flow, shapes, files));
+      return known.get(flow)!;
+    };
+    return {
+      lines: (flow) => this.#live.linesOf(flow),
+      reader: (table) => {
+        for (const flow of order) {
+          const set = setsOf(flow).find((one) => one.tables.some((t) => nameOfTable(t) === table));
+          if (set) return { flow, set };
+        }
+        return undefined;
+      },
+      unseen: this.#layout?.unseen ?? [],
+    };
+  }
+
+  #goLink({ flow, spot }: Link): void {
+    const view = this.#show({ flow })?.flow;
+    if (!view) return;
+    view.model.setFace(spot.face);
+    if (spot.face === 'mixer') view.mixer.show(spot.id);
+    else view.timeline.show(spot);
+  }
+
+  #codeHands(flow: FlowWindow, code: CodePane): ReturnType<Around['tables']> {
     const desk = new TableDesk(() => flow.flow, code, {
       files: () => this.#project?.tree() ?? {},
       shapes: () => this.#check.shapes,
@@ -552,31 +591,41 @@ export class App {
       hear: () => void this.#live.hear(),
     });
     const project = this.#project!;
-    const foresight = new Foresight(flow, this.#live.composer(flow), {
+    const paper = {
       compiler: this.#compiler,
       check: () => this.#check,
-      text: (file) => this.#project?.file(file)?.text,
+      text: (file: string) => this.#project?.file(file)?.text,
       recheck: () => this.#live.recheck(),
-      trial: (files) => this.#trial(files),
-      write: (file, text, others) => {
+      trial: (files: Tree) => this.#trial(files),
+      write: (file: string, text: string, others: Tree) => {
         for (const path of Object.keys(others)) if (!project.file(path)) project.put(path, '');
         this.#joint.add(project, file, text, others);
         desk.rewrite(file, text);
       },
-      put: (file, text) => project.put(file, text),
-      say: (trouble) => this.#say(trouble),
+      put: (file: string, text: string) => project.put(file, text),
+      say: (trouble: string | undefined) => this.#say(trouble),
       tempo: () => ({ tempo: this.#time.tempo, meter: this.#time.meter }),
-    });
+    };
+    const revealAt = (file: string, at: number) => {
+      const pane = file === code.path ? code : this.#showFile(file)?.code;
+      if (pane === code) flow.setFace('code');
+      pane?.go(at, at);
+    };
     return {
-      foresight,
+      foresight: new Foresight(flow, this.#live.composer(flow), paper),
+      workshop: new Workshop(() => flow.flow, {
+        ...paper,
+        ready: () => this.#ready,
+        hear: () => this.#live.hear(),
+        unseen: { all: () => this.#layout?.unseen ?? [], set: (all) => { this.#layout?.setUnseen(all); this.#codeLinks.update(); this.#drawSaved(); } },
+      }),
+      revealAt,
+      next: (again) => desk.next(again),
+      undoIfLast: (again) => desk.undoIfLast(again),
       tables: () => desk.tables(),
       write: (table, row, changes) => desk.write(table, row, changes),
       undo: (again) => desk.undo(again),
-      reveal: (table) => {
-        const pane = table.file === code.path ? code : this.#showFile(table.file)?.code;
-        if (pane === code) flow.setFace('code');
-        pane?.go(table.from, table.from);
-      },
+      reveal: (table) => revealAt(table.file, table.from),
       close: () => desk.close(),
     };
   }
@@ -685,6 +734,7 @@ export class App {
     pane.mark(this.#check.diagnostics);
     pane.colour(this.#check, this.#speedColours);
     this.#lineScopes.add(pane, whose);
+    this.#codeLinks.add(pane);
     if (this.#vim) this.#setVim(pane);
     return pane;
   }
@@ -717,6 +767,10 @@ export class App {
         this.#scopes = on;
         for (const { flow } of this.#views.values()) flow?.model.watch(on);
         this.#lineScopes.update();
+      }),
+      switchOf(LINKS_KEY, 'つながり', '「並び」や「ミキサー」にも出ている行の後ろに、印を付ける。押すと、そこへ飛ぶ', this.#links, (on) => {
+        this.#links = on;
+        this.#codeLinks.update();
       }),
       speeds);
   }
@@ -876,7 +930,7 @@ export class App {
       if (model) void (model.wanted ? model.stop() : model.play());
     } else if (e.type === 'keydown' && command && e.code === 'KeyZ' && here?.flow?.model.face === 'mixer' && !(e.target as Element).closest?.('input:not([type=range])')) {
       e.preventDefault();
-      void here.flow.wiring.undo(e.shiftKey);
+      if (!here.flow.undoIfLast(e.shiftKey)) void here.flow.wiring.undo(e.shiftKey);
     } else if (e.type === 'keydown' && command && e.code === 'Period') {
       if (!pane) return;
       e.preventDefault();
@@ -919,6 +973,7 @@ export class App {
     if (result.flows !== before.flows) this.#drawFrame();
     this.#drawFamily();
     this.#lineScopes.update();
+    this.#codeLinks.update();
   }
 
   #drawAll(): void {

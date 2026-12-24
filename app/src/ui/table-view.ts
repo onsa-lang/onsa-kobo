@@ -8,6 +8,8 @@ import { h, put, set } from './dom.ts';
 export interface TableHands {
   /** Other values for some cells of a row, by their places. */
   write(table: Table, row: number, changes: ReadonlyMap<number, number>): void;
+  /** Out of sight, until it is asked for again. */
+  hide(table: Table): void;
   /** To where the table is in the code. */
   reveal(table: Table): void;
 }
@@ -86,7 +88,8 @@ export function tableView(hands: TableHands): TableView {
         const head = count === long ? [] : [h('div', { class: 'steps', 'aria-hidden': 'true' }, h('span', { class: 'name' }), ...Array.from({ length: count }, (_, k) => h('span', {}, k % 4 === 0 && String(k + 1))))];
         long = count;
         return [...head, h('div', { class: 'row', role: 'group', 'aria-label': table.name },
-          h('button', { class: 'plain name', title: 'コードのその行を見る', onclick: () => hands.reveal(table) }, `${table.name}${table.rows.length > 1 ? `[${row}]` : ''}`), ...line.cells)];
+          h('button', { class: 'plain name', title: 'コードのその行を見る', onclick: () => hands.reveal(table) }, `${table.name}${table.rows.length > 1 ? `[${row}]` : ''}`), ...line.cells,
+          row === 0 && h('button', { class: 'plain hide', 'aria-label': `${table.name} を出さない`, title: 'この表を、升目に出さない。コードは変わらず、「ここに出る物」から戻せます', onclick: () => hands.hide(table) }, '出さない'))];
       }));
     }
     lines.forEach((_, i) => drawLine(i));

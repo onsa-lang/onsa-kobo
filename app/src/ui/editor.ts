@@ -12,7 +12,8 @@ export interface Mark {
   message: string;
 }
 
-export type Beside = readonly [HTMLElement, line: number | undefined];
+/** `first`: before the others of its line. */
+export type Beside = readonly [HTMLElement, line: number | undefined, first?: boolean];
 
 export interface Editor {
   readonly element: HTMLElement;

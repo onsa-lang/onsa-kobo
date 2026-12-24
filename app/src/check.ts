@@ -1364,5 +1364,90 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('header button', '全て止める').click();
       return `1 秒ごとのノートのずれは ${ms(1000 * off)} まで（画面から測った値）、止めてから消えるまで ${ms(gone)}`;
     }],
+    ['「＋」で、空の flow に入力と升目と列ができ、鳴り、取り消すと元に戻る', async () => {
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', { 'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n', 'main.onsa': '@export\npub flow main() -> F32 at sample {\n  0.0\n}\n' }));
+      const code = () => app.source('main.onsa')!;
+      const before = code();
+      const wait = async (what: string, words: string) => {
+        const time = await until(`${what}が書かれません`, () => code().includes(words));
+        await until(`${what}の後の検査が終わりません`, () => find('.errors h2').textContent === '誤りはありません');
+        return time;
+      };
+      const pick = async (label: string, value: string) => {
+        const choice = () => front(`select[aria-label="${label}"]`) as HTMLSelectElement | null;
+        await until(`「${label}」に、選ぶ物が出ません`, () => choice()?.offsetParent != null && [...choice()!.options].some((o) => o.value === value));
+        choice()!.value = value;
+        choice()!.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      await until('flow が開きません', () => front('.adds') !== null);
+      find('.window.front > .bar [role=tab]', '並び').click();
+      find('.adds button', '＋ ノートの入力').click();
+      const input = await wait('入力', 'notes: midi.Message at event');
+      await pick('音源をつなぐ', '+');
+      await wait('音源', 'tone1 = tone~(notes)');
+      find('.transport .go').click();
+      await pick('升目を足す', 'steps');
+      const table = await wait('升目', 'steps1 = steps~(');
+      await pick('音源をつなぐ', '+');
+      await wait('打楽器', 'tone1 + hit1');
+      await until('音が出ません', () => loudness() > 0.05);
+      const lost = late();
+      find('.window.front > .bar [role=tab]', 'ミキサー').click();
+      await pick('ミキサーの列を足す', 'hit1');
+      const column = await wait('列', 'hit_ch = strip~(hit1');
+      await until('フェーダーが出ません', () => (front('.column[data-id=hit_ch] .fader')?.getBoundingClientRect().height ?? 0) > 60);
+      await pause(800);
+      if (loudness() === 0 && (await most(1500)).peak === 0) throw new Error('音が止まりました');
+      const after = late();
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('.window.front > .bar [role=tab]', '並び').click();
+      for (let i = 0; i < 5; i++) {
+        const was = code();
+        find('.window.front .timeline-face').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+        await until('取り消せません', () => code() !== was);
+      }
+      if (code() !== before) throw new Error('5 回取り消しても、元に戻りません');
+      return `書かれるまで、入力は ${ms(input)}、升目は ${ms(table)}、列は ${ms(column)}。音が間に合わなかったのは ${times(lost, after)}`;
+    }],
+    ['コードの行の印から面へ飛び、面から行へ戻る', async () => {
+      await discard(app, root);
+      await openSong(root);
+      const line = (words: string) => find('.window.front .cm-line', words);
+      await until('印が出ません', () => line('lead_notes:').querySelector('.seen-in') !== null);
+      const mark = line('lead_notes:').querySelector<HTMLElement>('.seen-in')!;
+      const { left, top, width, height } = mark.getBoundingClientRect();
+      const met = document.elementsFromPoint(left + width / 2, top + height / 2).find((e) => !e.closest('dialog'));
+      if (met !== mark) throw new Error('印に手が届きません');
+      const tall = line('lead_notes:').getBoundingClientRect().height;
+      const plain = line('beat: F64').getBoundingClientRect().height;
+      if (Math.abs(tall - plain) > 0.5) throw new Error(`印で、行の高さが ${plain} から ${tall} px になりました`);
+      line('let line =').querySelector<HTMLElement>('.seen-in')!.click();
+      await until('「並び」のその行が出ません', () => front('.lane.of-rule[aria-pressed=true]') !== null);
+      find('.window.front .roll-tools button', 'コードの行').click();
+      await until('コードに戻りません', () => (front('.code-editor')?.offsetHeight ?? 0) > 0);
+      line('let bass_ch').querySelector<HTMLElement>('.seen-in')!.click();
+      await until('「ミキサー」のその列が出ません', () => (front('.column[data-id=bass_ch]')?.offsetHeight ?? 0) > 0);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `${root.querySelectorAll('.window.front .seen-in').length} 行に印`;
+    }],
+    ['列に足りない物が分かり、押すと足せる', async () => {
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', { 'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n', 'main.onsa': '@export\npub flow main() -> F32 at sample {\n  let a = loud~(0.1 at sample, -6.0)\n  a\n}\n\nflow loud(x: F32 at sample, @param(min: -60.0, max: 6.0, default: 0.0) level: F32 at param) -> F32 at sample {\n  x * level\n}\n' }));
+      await until('flow が開きません', () => front('.adds') !== null);
+      find('.window.front > .bar [role=tab]', 'ミキサー').click();
+      const press = async (label: string) => {
+        await until(`「${label}」が出ません`, () => front('.hint button')?.textContent === label);
+        front('.hint button')!.click();
+      };
+      await press('単位を dB にする');
+      await until('フェーダーが出ません', () => (front('.column[data-id=a] .fader')?.getBoundingClientRect().height ?? 0) > 60);
+      await press('loud に on を足す');
+      const time = await until('M が出ません', () => front('.column[data-id=a] .mute') !== null);
+      const code = app.source('main.onsa')!;
+      if (!code.includes('loud~(0.1 at sample, -6.0, true)')) throw new Error('呼ぶ所に true が入りません');
+      return `押してから M が出るまで ${ms(time)}`;
+    }],
   ];
 }

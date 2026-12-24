@@ -4,6 +4,7 @@ import type { Point } from '../audio/lines.ts';
 import type { Note } from '../audio/notes.ts';
 import type { Curves, Notes, SongFile } from '../project/song-file.ts';
 import type { FlowWindow } from './flow-window.ts';
+import { nextTurn } from './turns.ts';
 
 /** The steps that can be taken back. */
 const STEPS = 200;
@@ -22,8 +23,9 @@ function given<T extends readonly number[]>(lists: Readonly<Record<string, reado
 export class Composer {
   #file: SongFile;
   #model: FlowWindow;
-  #past: Placed[] = [];
-  #ahead: Placed[] = [];
+  /** `at`: when, among the steps of all kinds. */
+  #past: (Placed & { at: number })[] = [];
+  #ahead: (Placed & { at: number })[] = [];
   #heard = new Set<() => void>();
 
   constructor(file: SongFile, model: FlowWindow) {
@@ -90,12 +92,17 @@ export class Composer {
     this.#step({ ...this.#now, notes });
   }
 
+  /** When the step was made that is taken back, or made again, next. */
+  next(again: boolean): number | undefined {
+    return (again ? this.#ahead : this.#past).at(-1)?.at;
+  }
+
   /** False when there is nothing to take back. */
   undo(again: boolean): boolean {
     const [from, to] = again ? [this.#ahead, this.#past] : [this.#past, this.#ahead];
     const placed = from.pop();
     if (!placed) return false;
-    to.push(this.#now);
+    to.push({ ...this.#now, at: placed.at });
     this.#put(placed);
     return true;
   }
@@ -108,7 +115,7 @@ export class Composer {
   }
 
   #step(placed: Placed): void {
-    this.#past.push(this.#now);
+    this.#past.push({ ...this.#now, at: nextTurn() });
     if (this.#past.length > STEPS) this.#past.shift();
     this.#ahead = [];
     this.#put(placed);
@@ -127,7 +134,7 @@ export class Composer {
   /** The inputs and the knobs have other names in the code. The steps back are of the same ones. */
   #rename(inputs: ReadonlyMap<string, string>, knobs: ReadonlyMap<string, string>): void {
     const other = <T>(lists: Readonly<Record<string, T>>, names: ReadonlyMap<string, string>) => Object.fromEntries(Object.entries(lists).map(([name, list]) => [names.get(name) ?? name, list]));
-    const both = ({ notes, points }: Placed): Placed => ({ notes: other(notes, inputs), points: other(points, knobs) });
+    const both = <P extends Placed>({ notes, points, ...rest }: P) => ({ ...rest, notes: other(notes, inputs), points: other(points, knobs) });
     this.#past = this.#past.map(both);
     this.#ahead = this.#ahead.map(both);
     if (Object.keys(this.notes).some((name) => inputs.has(name)) || Object.keys(this.points).some((id) => knobs.has(id))) this.#put(both(this.#now));

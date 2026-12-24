@@ -336,6 +336,30 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .tables .cell.fixed { color: var(--soft); cursor: default; }
 .tables .cell input { width: 100%; height: 100%; padding: 0; border: 0; font: inherit; text-align: center; }
 .lane.of-table[aria-pressed=true] { background: color-mix(in srgb, var(--event) 14%, transparent); }
+/* What Kobo writes into the code, what is seen in a face, and what is nearly seen there. */
+.adds { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.adds button, .adds select, .new-column select { font-size: 12px; padding: 2px 6px; }
+.about { color: var(--soft); font-size: 12px; line-height: 1.6; }
+.about summary { cursor: pointer; padding: 1px 4px; }
+.about[open] { flex: 1 1 100%; max-height: 30vh; overflow: auto; }
+.about ul { margin: 2px 0 6px; padding-left: 22px; list-style: disc; }
+.about h3 { font-size: 12px; margin: 4px; }
+.about code { font: 11px var(--mono); color: var(--text); }
+.about button { padding: 0 6px; font-size: 12px; }
+.silent-row { display: flex; align-items: center; gap: 6px; color: var(--accent); }
+.tables .hide { flex: none; margin-left: 8px; font-size: 11px; color: var(--soft); opacity: 0; }
+.tables .row:hover .hide, .tables .hide:focus-visible { opacity: 1; }
+.new-column { display: flex; flex-direction: column; gap: 8px; width: 200px; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.new-column > .note { font: 12px/1.6 system-ui, "Hiragino Sans", sans-serif; white-space: normal; }
+.new-column select { max-width: 100%; }
+.hint { width: 100%; padding: 4px 2px; border-top: 1px dashed var(--line); font-size: 11px; line-height: 1.5; color: var(--soft); text-align: center; }
+.hint button { width: 100%; margin-top: 4px; padding: 1px 0; font-size: 11px; }
+/* Behind the last letter of a line. */
+.seen-in { pointer-events: auto; margin-left: 14px; padding: 0 6px; height: 16px; border-radius: 8px; border-color: color-mix(in srgb, var(--event) 45%, var(--line)); background: none; color: var(--soft); font: 10px/14px system-ui, "Hiragino Sans", sans-serif; vertical-align: 1px; }
+.seen-in[data-face=mixer] { border-color: color-mix(in srgb, var(--sample) 45%, var(--line)); }
+.seen-in:hover { color: var(--text); border-color: var(--accent); }
+@keyframes sought { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
+.sought { animation: sought 1.2s ease-out; }
 /* A knob that has a line. */
 .on-line > .name::after, .column .level.on-line .unit::after { content: ' ∿'; color: var(--param); font-weight: 700; }
 /* The line of a knob, in the place of the keys and the notes. */

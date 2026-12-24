@@ -69,7 +69,7 @@ const besides = StateField.define<DecorationSet>({
       if (!effect.is(setBeside)) continue;
       const { doc } = transaction.state;
       const moved = new Set(effect.value.map(([element]) => element));
-      const add = effect.value.flatMap(([element, line]) => (line === undefined || line > doc.lines ? [] : [Decoration.widget({ widget: new BesideWidget(element), side: 1 }).range(doc.line(line).to)]));
+      const add = effect.value.flatMap(([element, line, first]) => (line === undefined || line > doc.lines ? [] : [Decoration.widget({ widget: new BesideWidget(element), side: first ? 1 : 2 }).range(doc.line(line).to)]));
       now = now.update({ filter: (_a, _b, d) => !moved.has((d.spec.widget as BesideWidget).element), add, sort: true });
     }
     return now;

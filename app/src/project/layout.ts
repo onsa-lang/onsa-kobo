@@ -40,12 +40,14 @@ export interface Layout {
   boxes: Record<string, Places>;
   /** By the path of the flow: how its boxes go together, once a hand has changed it (KD-26). */
   groups?: Record<string, readonly KeptGroup[]>;
+  /** The tables of the code that a hand does not want to see in the grids, as `seq.ROOTS`. */
+  unseen?: readonly string[];
   /** What this version does not know, which goes back as it was. */
   rest: Record<string, unknown>;
 }
 
 export function readLayout(text: string): Layout {
-  const { version, windows, free, grid, diagram, boxes = {}, groups, ...rest } = JSON.parse(text) as Record<string, unknown>;
+  const { version, windows, free, grid, diagram, boxes = {}, groups, unseen, ...rest } = JSON.parse(text) as Record<string, unknown>;
   if (version !== VERSION) throw new Error(`version が ${String(version)} です。この版が読めるのは ${VERSION} です`);
   if (!Array.isArray(windows)) throw new Error('windows の並びがありません');
   for (const [i, w] of windows.entries()) {
@@ -67,18 +69,19 @@ export function readLayout(text: string): Layout {
   }
   const isGroup = (g: Partial<KeptGroup> | null) => typeof g === 'object' && g !== null && ['string', 'undefined'].includes(typeof g.name) && (g.hue === undefined || Number.isFinite(g.hue)) && Array.isArray(g.boxes) && g.boxes.every((b) => typeof b === 'string');
   if (groups !== undefined && !(typeof groups === 'object' && groups !== null && Object.values(groups).every((list) => Array.isArray(list) && list.every(isGroup)))) throw new Error('groups を読めません');
-  return { windows, ...(groups !== undefined && { groups: groups as Record<string, KeptGroup[]> }), ...(free && { free }), ...(grid !== undefined && { grid: grid as GridColumn[] }), boxes: boxes as Record<string, Places>, rest };
+  if (unseen !== undefined && !(Array.isArray(unseen) && unseen.every((name) => typeof name === 'string'))) throw new Error('unseen を読めません');
+  return { windows, ...(unseen !== undefined && { unseen: unseen as string[] }), ...(groups !== undefined && { groups: groups as Record<string, KeptGroup[]> }), ...(free && { free }), ...(grid !== undefined && { grid: grid as GridColumn[] }), boxes: boxes as Record<string, Places>, rest };
 }
 
 /** One line for each window, column and box, so that a merge of two of these files can work. */
-export function writeLayout({ windows, free, grid = [], boxes, groups = {}, rest }: Layout): string {
+export function writeLayout({ windows, free, grid = [], boxes, groups = {}, unseen = [], rest }: Layout): string {
   const line = (w: object) => Object.entries(w).filter(([, v]) => v !== undefined).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
   const lines = windows.map((w) => `\n    { ${line(w).join(', ')} }`);
   const drawn = Object.entries(boxes).filter(([, places]) => Object.keys(places).length > 0).map(([flow, places]) =>
     `\n    ${JSON.stringify(flow)}: {${Object.entries(places).map(([id, p]) => `\n      ${JSON.stringify(id)}: { ${line(p).join(', ')} }`).join(',')}\n    }`);
   const columns = grid.map((c) => `\n    { "width": ${c.width}, "cells": [${c.cells.map((e) => `{ ${line(e).join(', ')} }`).join(', ')}] }`);
   const bound = Object.entries(groups).map(([flow, list]) => `\n    ${JSON.stringify(flow)}: [${list.map((g) => `\n      { ${line(g).join(', ')} }`).join(',')}\n    ]`);
-  const more = (free ? ',\n  "free": true' : '') + (columns.length ? `,\n  "grid": [${columns.join(',')}\n  ]` : '') + (drawn.length ? `,\n  "boxes": {${drawn.join(',')}\n  }` : '') + (bound.length ? `,\n  "groups": {${bound.join(',')}\n  }` : '');
+  const more = (free ? ',\n  "free": true' : '') + (columns.length ? `,\n  "grid": [${columns.join(',')}\n  ]` : '') + (drawn.length ? `,\n  "boxes": {${drawn.join(',')}\n  }` : '') + (bound.length ? `,\n  "groups": {${bound.join(',')}\n  }` : '') + (unseen.length ? `,\n  "unseen": ${JSON.stringify(unseen)}` : '');
   const others = Object.entries(rest).map(([k, v]) => `,\n  ${JSON.stringify(k)}: ${JSON.stringify(v, null, 2).replaceAll('\n', '\n  ')}`);
   return `{\n  "version": ${VERSION},\n  "windows": [${lines.join(',')}${lines.length ? '\n  ' : ''}]${more}${others.join('')}\n}\n`;
 }
@@ -118,7 +121,7 @@ export class LayoutFile {
     if (this.trouble !== undefined) return;
     const kept = Object.entries(this.#layout.boxes).filter(([flow]) => is(flow));
     const groups = Object.entries(this.#layout.groups ?? {}).filter(([flow]) => is(flow));
-    this.#layout = { ...now, boxes: { ...Object.fromEntries(kept), ...boxes }, ...(groups.length > 0 && { groups: Object.fromEntries(groups) }), rest: this.#layout.rest };
+    this.#layout = { ...now, boxes: { ...Object.fromEntries(kept), ...boxes }, ...(groups.length > 0 && { groups: Object.fromEntries(groups) }), ...(this.#layout.unseen && { unseen: this.#layout.unseen }), rest: this.#layout.rest };
     this.#put();
   }
 
@@ -131,6 +134,16 @@ export class LayoutFile {
     if (this.trouble !== undefined) return;
     const { [flow]: _, ...others } = this.#layout.groups ?? {};
     this.#layout = { ...this.#layout, groups: { ...others, ...(groups && { [flow]: groups }) } };
+    this.#put();
+  }
+
+  get unseen(): readonly string[] {
+    return this.#layout.unseen ?? [];
+  }
+
+  setUnseen(unseen: readonly string[]): void {
+    if (this.trouble !== undefined) return;
+    this.#layout = { ...this.#layout, unseen };
     this.#put();
   }
 

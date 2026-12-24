@@ -141,5 +141,5 @@ test('a flow with nothing of a mixer in it has columns too, and its window says 
   await page.click('.sidebar button', 'none');
   await page.click('.window.front [role=tab]', 'ミキサー');
   assert.equal(page.root.querySelectorAll('.window.front .column').length, 0);
-  assert.match(page.find('.window.front .mixer-face .note').textContent!, /出力へ直接/);
+  assert.match(page.find('.window.front .mixer-face .note').textContent!, /列がありません/);
 });

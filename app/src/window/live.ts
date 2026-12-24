@@ -152,6 +152,11 @@ export class Live {
     return this.#composers.get(model)!;
   }
 
+  /** The ids of the knobs of a flow that a line moves. */
+  linesOf(flow: string): string[] {
+    return Object.entries(this.#song?.points(flow) ?? {}).filter(([, points]) => points.length > 0).map(([id]) => id);
+  }
+
   /** The file of the flows has another name: they go on, with their knobs and notes. */
   move(moved: (flow: string) => string): void {
     const models = [...this.#models.values()];

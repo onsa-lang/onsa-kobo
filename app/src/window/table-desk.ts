@@ -4,6 +4,7 @@ import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import type { Table, TableSet } from '../wiring/tables.ts';
 import { tablesOf, withCells } from '../wiring/tables.ts';
 import { sameTree } from './flow-window.ts';
+import { nextTurn } from './turns.ts';
 
 /** An editor of a file, for its steps back. */
 export interface Writer {
@@ -21,6 +22,9 @@ export interface Papers {
   hear(): void;
 }
 
+/** `before`, `after`: the text of the file of the window, which may be another file. */
+interface Made { file: string; at: number; before: string | undefined; after: string | undefined; texts: { before: string | undefined; after: string } }
+
 export class TableDesk {
   #flow: () => string;
   #papers: Papers;
@@ -29,8 +33,8 @@ export class TableDesk {
   #writers = new Map<string, Writer>();
   #last: { files: Tree; shapes: readonly FlowShape[]; sets: TableSet[] } | undefined;
   /** The files in which the steps were made, the newest one last. */
-  #past: string[] = [];
-  #ahead: string[] = [];
+  #past: Made[] = [];
+  #ahead: Made[] = [];
 
   constructor(flow: () => string, own: Writer & { path: string }, papers: Papers) {
     this.#flow = flow;
@@ -55,19 +59,39 @@ export class TableDesk {
 
   /** One step: another text. */
   rewrite(file: string, text: string): void {
+    const before = this.#ownText;
+    const texts = { before: this.#papers.files()[file], after: text };
     this.#writer(file).replace(text);
-    this.#past.push(file);
+    this.#past.push({ file, at: nextTurn(), before, after: this.#ownText, texts });
     this.#ahead = [];
     this.#papers.hear();
   }
 
+  get #ownText(): string | undefined { return this.#papers.files()[this.#own.path]; }
+
+  next(again: boolean): number | undefined {
+    return (again ? this.#ahead : this.#past).at(-1)?.at;
+  }
+
+  /** Only while the file of the window is as the step left it: what was done there since goes first. */
+  undoIfLast(again: boolean): boolean {
+    const last = (again ? this.#ahead : this.#past).at(-1);
+    if (!last || (again ? last.before : last.after) !== this.#ownText) return false;
+    this.undo(again);
+    return true;
+  }
+
   undo(again: boolean): void {
     const [from, to] = again ? [this.#ahead, this.#past] : [this.#past, this.#ahead];
-    const file = from.pop();
-    if (file === undefined) return;
+    const step = from.pop();
+    if (!step) return;
+    const { file, texts } = step;
     const writer = this.#writer(file);
-    if (!(again ? writer.redo() : writer.undo())) return;
-    to.push(file);
+    const [is, was] = again ? [texts.before, texts.after] : [texts.after, texts.before];
+    // The editor of another file has seen changes that came along with others, and its own steps are not these.
+    if (file !== this.#own.path && was !== undefined && this.#papers.files()[file] === is) writer.replace(was);
+    else if (!(again ? writer.redo() : writer.undo())) return;
+    to.push(step);
     this.#papers.hear();
   }
 

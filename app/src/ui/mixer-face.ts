@@ -10,17 +10,21 @@ import type { Column } from '../wiring/mixer.ts';
 import { MASTER } from '../wiring/mixer.ts';
 import type { Want } from '../wiring/probes.ts';
 import { keyOf } from '../wiring/probes.ts';
+import type { Workshop } from '../window/workshop.ts';
+import type { Hint } from '../wiring/near.ts';
 import type { Port } from './box-face.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { alongLines, flowKnob, lineMark } from './flow-knob.ts';
 import { faderView, knobView } from './knob.ts';
-import { h, mark, put, set } from './dom.ts';
+import { h, mark, put, seek, set } from './dom.ts';
 import { eachFrame } from './scope-view.ts';
 
 export interface MixerFace {
   element: HTMLElement;
   /** The code, the build or the face is another. */
   update(): void;
+  /** Brings a column under the eyes. */
+  show(box: string): void;
   close(): void;
 }
 
@@ -34,6 +38,7 @@ export interface MixerHands {
   /** The colour of the group that a box is in. */
   group(box: string): number | undefined;
   knobs: KnobHands;
+  workshop: Workshop;
 }
 
 interface ColumnView {
@@ -46,8 +51,22 @@ interface ColumnView {
 
 export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
   const board = h('div', { class: 'columns' });
-  const none = h('p', { class: 'note' }, '出力へ直接入る箱が、ここに並びます');
-  const element = h('div', { class: 'mixer-face' }, none, board);
+  /** The last place: one more column, and what makes one. */
+  const choice: HTMLSelectElement = h('select', { 'aria-label': 'ミキサーの列を足す', title: '音を出す箱を選ぶと、フェーダーの付いた部品を通して、出力につなぐ', onchange: () => {
+    const box = choice.value;
+    choice.value = '';
+    if (box) void hands.workshop.make({ do: 'column', box }).then((made) => { if (made !== undefined) wanted = made; update(); });
+  } });
+  const none = h('p', { class: 'note' }, 'まだ、列がありません');
+  const rules = h('details', { class: 'about' }, h('summary', {}, 'ここに出る物'),
+    h('ul', {},
+      h('li', {}, 'flow の出力へ、直接入る箱が列になります'),
+      h('li', {}, '単位が "dB" の数が、フェーダーになります'),
+      h('li', {}, h('code', {}, 'on: Bool'), ' の入力が、M と S になります')));
+  const adds = h('section', { class: 'new-column', 'aria-label': '列を足す' }, none, choice, rules);
+  const element = h('div', { class: 'mixer-face' }, board);
+  /** A column that is to be seen once it is there. */
+  let wanted: string | undefined;
   /** By box, with what it was made from: a fader that is held stays the same element. */
   const views = new Map<string, { form: string; view: ColumnView }>();
   const along = alongLines(model, () => { for (const { view } of views.values()) view.move(); });
@@ -55,7 +74,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
 
   const knobIn = (p: Port): Knob | undefined => (p.part === undefined ? undefined : model.part(p.part)) ?? model.knobs.find((k) => k.input === p.input);
 
-  const make = (column: Column, ports: (Port & { knob?: Knob })[]): ColumnView => {
+  const make = (column: Column, ports: (Port & { knob?: Knob })[], hint: Hint | undefined): ColumnView => {
     const { id, level, mute } = column;
     const refreshes: (() => void)[] = [];
     const turnTo = ({ index }: Port, knob: Knob) => () => { if (!model.letGo(knob)) hands.write(id, index, numberOf(model.value(knob), knob.ty)); };
@@ -98,6 +117,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
         h('span', { class: 'note', title: column.from }, column.from ?? ''),
         h('div', { class: 'knobs' }, ...ports.filter((p) => p !== loud && p !== off).map(control)),
         id !== MASTER && h('div', { class: 'switches' }, quiet, alone),
+        hint && h('div', { class: 'hint' }, h('p', {}, hint.text), hint.fix && h('button', { onclick: () => void hands.workshop.make(hint.fix!.craft).then((made) => { if (hint.fix!.craft.do === 'column') wanted = made; update(); }) }, hint.fix.label)),
         fader?.element ?? h('div', { class: 'level' }, h('div', { class: 'slot' }, bars), h('span', { class: 'reading' }))),
       refresh,
       move,
@@ -115,6 +135,13 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
     }
     const found = hands.columns();
     set(none, { hidden: found.length > 0 });
+    const sounds = hands.workshop.sounds();
+    const offers = JSON.stringify(sounds);
+    if (offers !== offered) {
+      offered = offers;
+      put(choice, h('option', { value: '' }, '＋ ミキサーの列'), ...sounds.map((box) => h('option', { value: box }, `${box} を列にする`)));
+    }
+    set(choice, { hidden: sounds.length === 0 });
     const master: Column = { id: MASTER, title: '出力', leaves: [] };
     const all = found.length > 0 ? [...found, master] : [];
     for (const id of [...views.keys()]) if (!all.some((c) => c.id === id)) views.delete(id);
@@ -124,24 +151,33 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
         return knob ? { ...p, knob } : p;
       });
       // The numbers are not in it, and neither is where a knob is in the memory of a build.
-      const form = JSON.stringify([{ ...column, joined: undefined }, ports.map((p) => ('knob' in p ? { ...p, text: '', knob: { ...p.knob, offset: 0 } } : p)), column.flow !== undefined && hands.hue(column.flow)]);
-      if (views.get(column.id)?.form !== form) views.set(column.id, { form, view: make(column, ports) });
+      const hint = column.id === MASTER ? undefined : hands.workshop.hint(column);
+      const form = JSON.stringify([hint, { ...column, joined: undefined }, ports.map((p) => ('knob' in p ? { ...p, text: '', knob: { ...p.knob, offset: 0 } } : p)), column.flow !== undefined && hands.hue(column.flow)]);
+      if (views.get(column.id)?.form !== form) views.set(column.id, { form, view: make(column, ports, hint) });
       const { view } = views.get(column.id)!;
       view.refresh(column);
       const group = hands.group(column.id);
       view.element.classList.toggle('grouped', group !== undefined);
       if (group !== undefined) view.element.style.setProperty('--group', String(group));
     }
-    const elements = all.map((c) => views.get(c.id)!.view.element);
+    const elements = [...all.map((c) => views.get(c.id)!.view.element), adds];
     if (elements.length !== board.children.length || elements.some((e, i) => board.children[i] !== e)) put(board, ...elements);
     model.look(live ? found.flatMap(({ id, leaves }) => leaves.map((leaf): Want => ({ path: '', signal: id, leaf }))) : [], 'mixer');
     if (!live) for (const { view } of views.values()) view.draw();
     run(live);
     along(true);
+    if (wanted !== undefined && all.some((c) => c.id === wanted)) show(wanted);
+  };
+  let offered = '';
+  const show = (box: string) => {
+    const column = views.get(box)?.view.element;
+    wanted = column ? undefined : box;
+    if (column) seek(column);
   };
   return {
     element,
     update,
+    show,
     close: () => {
       run(false);
       along(false);

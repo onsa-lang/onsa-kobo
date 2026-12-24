@@ -144,7 +144,7 @@ test('another name of the input takes its notes along, and what has no input any
   await page.click('.window.front [role=tab]', '並び');
   await page.until(() => page.root.querySelector('.lane.lost') !== null);
   assert.equal(kept('melody').length, 1);
-  assert.match(page.find('.timeline-face .none').textContent!, /ノートの入力がありません/);
+  assert.match(page.find('.timeline-face .none').textContent!, /並べる物がまだありません/);
   await page.click('.lane.lost button', '消す');
   assert.equal(kept('melody').length, 0);
 });

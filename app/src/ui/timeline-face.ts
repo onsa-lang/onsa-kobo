@@ -15,17 +15,23 @@ import type { Transport } from '../window/transport.ts';
 import { placeOf } from '../window/transport.ts';
 import type { Hold } from './drag.ts';
 import { drag } from './drag.ts';
-import { h, put, set, svg } from './dom.ts';
+import { h, put, seek, set, svg } from './dom.ts';
 import { cornersOf, lineView } from './line-view.ts';
 import { eachFrame } from './scope-view.ts';
 import type { TableHands } from './table-view.ts';
 import { smallOf, tableView } from './table-view.ts';
 import type { TableSet } from '../wiring/tables.ts';
+import { nameOfTable } from '../wiring/tables.ts';
+import type { Spot } from '../wiring/links.ts';
+import type { Workshop } from '../window/workshop.ts';
+import { undoIn } from '../window/turns.ts';
 
 export interface TimelineFace {
   element: HTMLElement;
   /** The build, the notes, the time or the face is another. */
   update(): void;
+  /** Another row is the one that is seen. */
+  show(spot: Extract<Spot, { face: 'timeline' }>): void;
   /** True when the key was one of this face. */
   key(e: KeyboardEvent, command: boolean): boolean;
   focus(): void;
@@ -33,13 +39,21 @@ export interface TimelineFace {
 }
 
 /** The tables are in the code, and so is what a hand does to them. */
-export interface CodeHands extends TableHands {
+export interface CodeHands extends Omit<TableHands, 'hide'> {
   tables(): TableSet[];
   foresight: Foresight;
+  workshop: Workshop;
+  /** To the line of a box or of an input. */
+  revealBox(id: string): void;
+  /** The place in a file, which may be another one. */
+  revealAt(file: string, at: number): void;
+  next(again: boolean): number | undefined;
   undo(again: boolean): void;
   close(): void;
 }
 
+/** Of the parts that play: one that is not there yet. */
+const NEW = '+';
 /** Pixels. */
 const ROW = 14;
 const STRENGTHS = 56;
@@ -101,8 +115,69 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   } }, 'コードにする');
   const line = lineView(model, composer, time, { width: () => width, grid: () => grid, beats: () => long() });
   rolls.push(h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)));
-  const table = tableView({ reveal: (one) => code.reveal(one), write(...what) { code.write(...what); update(); } });
-  const tools = h('div', { class: 'roll-tools' }, ...rolls, fresh, line.typed, turned, bake, hint);
+  const table = tableView({ reveal: (one) => code.reveal(one), hide(one) { code.workshop.hide(one); update(); }, write(...what) { code.write(...what); update(); } });
+  /** The name that the row on the screen has in the code. */
+  const named = (): string | undefined => (reads !== undefined ? code.workshop.boxOf(reads) : curve !== undefined ? /^\.(\w+)\./.exec(curve)?.[1] ?? knobOf(curve)?.input : rule ?? input);
+  const toCode = h('button', { title: 'この行の元になった、コードの行を見る', onclick: () => {
+    const name = named();
+    if (name !== undefined) code.revealBox(name);
+  } }, 'コードの行');
+
+  // ---- what Kobo writes into the code (KT-44) ----
+
+  const make = async (...what: Parameters<Workshop['make']>) => {
+    const made = await code.workshop.make(...what);
+    if (made === undefined) return;
+    // The sound of it comes later, and with it the row.
+    if (what[0].do === 'notes') follows = { name: made, as: 'notes' };
+    const flow = what[0].do === 'grid' ? code.tables().find((s) => code.workshop.boxOf(s.flow) === made)?.flow : undefined;
+    if (flow !== undefined) chooseTables(flow);
+    update();
+  };
+  const grid2: HTMLSelectElement = h('select', { 'aria-label': '升目を足す', title: '数の表と、それを拍に合わせて読む部品を、新しいファイルに書く', onchange: () => {
+    const kind = grid2.value as 'steps' | 'melody';
+    grid2.value = '';
+    void make({ do: 'grid', kind });
+  } }, h('option', { value: '' }, '＋ 升目'), h('option', { value: 'steps' }, '入り切りの列（ドラムなど）'), h('option', { value: 'melody' }, '音の高さの列（メロディなど）'));
+  const nearly = h('div', {});
+  const about = h('details', { class: 'about' }, h('summary', {}, 'ここに出る物'), h('ul', {},
+    h('li', {}, h('code', {}, 'midi.Message at event'), ' の入力は、手でノートを置く行になります'),
+    h('li', {}, h('code', {}, 'midi.Message'), ' を出す箱は、鳴らす前からノートが見えます'),
+    h('li', {}, 'flow が読む、数か Bool の並び（', h('code', {}, 'const'), '）は、升目になります')), nearly);
+  const adds = h('div', { class: 'adds' }, h('button', { title: 'この flow に、midi.Message の入力を書き足す', onclick: () => void make({ do: 'notes' }) }, '＋ ノートの入力'), grid2, about);
+  /** What the row on the screen plays is heard by nobody yet. */
+  const source: HTMLSelectElement = h('select', { 'aria-label': '音源をつなぐ', onchange: () => {
+    const name = named();
+    const into = source.value;
+    source.value = '';
+    if (name !== undefined && into) void make({ do: 'source', from: name, into: into === NEW ? null : into });
+  } });
+  const silent = h('span', { class: 'silent-row', hidden: true }, 'まだ、どこにもつながっていません', source);
+  let offeredSources = '';
+  const drawSource = () => {
+    const flows = code.workshop.sounders(named());
+    set(silent, { hidden: !flows });
+    const form = JSON.stringify(flows?.map((f) => f.path));
+    if (!flows || form === offeredSources) return;
+    offeredSources = form;
+    put(source, h('option', { value: '' }, '音源をつなぐ'), ...flows.map((f) => h('option', { value: f.path }, f.name)), h('option', { value: NEW }, '簡単な音源を書いて、つなぐ'));
+  };
+  let nearForm = '';
+  const drawNear = () => {
+    const { events, tables } = code.workshop.others();
+    const { unseen } = code.workshop;
+    const form = JSON.stringify([events, tables, unseen]);
+    if (form === nearForm) return;
+    nearForm = form;
+    put(nearly,
+      events.length + tables.length > 0 && h('h3', {}, '出ていない物'),
+      events.length + tables.length > 0 && h('ul', {}, ...events.map(({ name, text }) => h('li', {}, h('button', { class: 'plain', title: 'コードのその行を見る', onclick: () => code.revealBox(name) }, name), ` ${text}`)),
+        ...tables.map((t) => h('li', {}, h('button', { class: 'plain', title: 'コードのその行を見る', onclick: () => code.revealAt(t.file, t.from) }, t.name), ` ${t.why}`))),
+      unseen.length > 0 && h('h3', {}, '出さないと決めた表'),
+      unseen.length > 0 && h('ul', {}, ...unseen.map((name) => h('li', {}, name, ' ', h('button', { onclick: () => { code.workshop.show(name); update(); } }, '戻す')))));
+  };
+
+  const tools = h('div', { class: 'roll-tools' }, ...rolls, fresh, line.typed, turned, bake, toCode, silent, hint);
   const none = h('p', { class: 'note none' });
 
   const bars = h('div', { class: 'bars-of' });
@@ -117,7 +192,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   const low = h('div', { class: 'nook low' }, '強さ');
   const sheet = h('div', { class: 'sheet' },
     h('div', { class: 'nook' }), ruler, keys, field, low, strengths, line.scale, line.field);
-  const element = h('div', { class: 'timeline-face' }, lanes, tools, none, table.element, sheet);
+  const element = h('div', { class: 'timeline-face' }, lanes, adds, tools, none, table.element, sheet);
   for (let key = 127; key >= 0; key--) keys.append(h('div', { class: BLACK.has(key % 12) ? 'black' : '', 'data-key': key }, key % 12 === 0 && nameOf(key)));
 
   /** By note: one that stays the same keeps its elements, and the hand that is on it. */
@@ -257,11 +332,12 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
       return run(false);
     }
     const has = inputs();
-    const sets = code.tables();
+    const { unseen } = code.workshop;
+    const sets = code.tables().map((s) => ({ ...s, tables: s.tables.filter((t) => !unseen.includes(nameOfTable(t))) })).filter((s) => s.tables.length > 0);
     const rules = code.foresight.rules();
     code.foresight.look(long());
     if (rule !== undefined && !rules.includes(rule)) [rule, asked] = [undefined, false];
-    if (follows?.as === 'notes' && has.includes(follows.name)) [input, rule, follows, asked] = [follows.name, undefined, undefined, false];
+    if (follows?.as === 'notes' && has.includes(follows.name)) [input, rule, curve, reads, follows, asked, chosen] = [follows.name, undefined, undefined, undefined, undefined, false, new Set()];
     if (follows?.as === 'rule' && rules.includes(follows.name)) [rule, follows, asked] = [follows.name, undefined, false];
     if (!sets.some((s) => s.flow === reads)) reads = undefined;
     if (input === undefined || !has.includes(input)) [input, asked] = [has[0], false];
@@ -287,7 +363,10 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     set(bake, { hidden: !some || rule !== undefined || curve !== undefined || now().length === 0 });
     put(hint, reads !== undefined ? 'コードの表です。押すと入り切り、数は上下に引くか、二度押して書きます' : curve !== undefined ? '空いた所を押すと点を足し、引くと動きます。⌫ で消します' : rule !== undefined ? 'コードが出すノートで、手では動かせません' : some && '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
     set(none, { hidden: some || reads !== undefined });
-    put(none, model.table ? 'この flow には、ノートの入力がありません。入力に「notes: midi.Message at event」を足すと、ここに並べられます' : 'flow を読み込んでいます');
+    put(none, model.table ? 'この flow には、並べる物がまだありません。上の「＋」で足すか、コードに書くと、ここに出ます' : 'flow を読み込んでいます');
+    set(toCode, { hidden: named() === undefined });
+    drawSource();
+    drawNear();
     if (some) draw();
     if (some && (input !== undefined || rule !== undefined) && curve === undefined && !asked && !(rule !== undefined && now().length === 0)) {
       asked = true;
@@ -523,16 +602,23 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     return true;
   };
 
+  const show: TimelineFace['show'] = ({ what, id }) => {
+    ({ input: choose, rule: chooseRule, curve: chooseLine, tables: chooseTables })[what](id);
+    const row = lanes.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (row) seek(row);
+  };
+
   const stops = [composer.listen(update), time.listen(update), code.foresight.listen(() => { if (model.face === 'timeline') update(); })];
   return {
     element,
     update,
+    show,
     focus: () => (reads !== undefined ? table.focus() : (curve === undefined ? field : line.field).focus({ preventScroll: true })),
     key(e, command) {
       if ((e.target as Element).closest?.('input, select')) return false;
       if (command && e.code === 'KeyZ') {
-        if (reads !== undefined) code.undo(e.shiftKey), update();
-        else if (!composer.undo(e.shiftKey)) code.undo(e.shiftKey);
+        undoIn([composer, code], e.shiftKey);
+        update();
         return true;
       }
       if (reads !== undefined) return table.key(e, command);

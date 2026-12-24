@@ -103,8 +103,32 @@ export function tablesIn(file: string, text: string): Table[] {
 
 const moduleOf = (file: string): string => file.replace(/\.onsa$/, '').replaceAll('/', '.');
 
+/** A list in the code that is no grid, and why. */
+export interface OddTable { file: string; name: string; from: number; why: string }
+
+const LIST = /^(?:pub |priv )?const[ \t]+(\w+)\s*:\s*(\[[^=\n]*\])\s*=\s*/gm;
+
+export function oddTablesIn(file: string, text: string): OddTable[] {
+  const fine = new Set(tablesIn(file, text).map((t) => t.name));
+  return [...wordsOf(text).matchAll(LIST)].filter((m) => !fine.has(m[1]!)).map((found) => {
+    const [, name, type] = found;
+    const inner = /^\[\s*(?:\[\s*(\w+)\s*;[^\];]*\]|([\w.]+))\s*;/.exec(type!);
+    const ty = inner?.[1] ?? inner?.[2];
+    const why = !ty || !TYPES.test(ty) ? '升目になるのは、数か Bool の並びです' : `数がそのまま書いてあり、${MOST} 個までの並びが升目になります`;
+    return { file, name: name!, from: found.index, why };
+  });
+}
+
+/** `seq.ROOTS`. */
+export const nameOfTable = ({ file, name }: { file: string; name: string }): string => `${moduleOf(file)}.${name}`;
+
 /** The tables that a flow and all in it read, by the flow that reads them. */
-export function tablesOf(flow: string, shapes: readonly FlowShape[], files: Tree): TableSet[] {
+export const tablesOf = (flow: string, shapes: readonly FlowShape[], files: Tree): TableSet[] => readIn(flow, shapes, files, tablesIn);
+/** The other lists that they read. */
+export const oddTablesOf = (flow: string, shapes: readonly FlowShape[], files: Tree): OddTable[] => readIn(flow, shapes, files, oddTablesIn).flatMap((s) => s.tables);
+
+/** What a flow and all in it read of what `find` finds in the files, by the flow that reads it. */
+function readIn<T extends { file: string; name: string; from: number }>(flow: string, shapes: readonly FlowShape[], files: Tree, find: (file: string, text: string) => T[]): { flow: string; name: string; tables: T[] }[] {
   const children = childrenIn(shapes);
   const order: string[] = [];
   const go = (path: string) => {
@@ -113,7 +137,7 @@ export function tablesOf(flow: string, shapes: readonly FlowShape[], files: Tree
     for (const child of children.get(path) ?? []) go(child);
   };
   go(flow);
-  const read = new Map<string, { tables: Table[]; pieces: Map<string, string>; from: Map<string, string> }>();
+  const read = new Map<string, { tables: T[]; pieces: Map<string, string>; from: Map<string, string> }>();
   const sourceOf = (file: string) => {
     let source = read.get(file);
     if (!source) {
@@ -122,7 +146,7 @@ export function tablesOf(flow: string, shapes: readonly FlowShape[], files: Tree
       // From the head of each declaration to that of the next one.
       const heads = [...words.matchAll(/^(?:(?:pub|priv|unsafe|target|blocking|rt) )*(?:fn|flow|struct|enum|trait|effect|handler|const|type|impl)\b[ \t]*(\w*)/gm)];
       source = {
-        tables: tablesIn(file, text),
+        tables: find(file, text),
         pieces: new Map(heads.map((m, i) => [m[1]!, words.slice(m.index + m[0].length, heads[i + 1]?.index)])),
         from: new Map(namesOf(text).uses.flatMap((u) => u.names.map((n) => [n, `${u.module.replaceAll('.', '/')}.onsa`] as const))),
       };
@@ -130,11 +154,11 @@ export function tablesOf(flow: string, shapes: readonly FlowShape[], files: Tree
     }
     return source;
   };
-  const shown = new Set<Table>();
+  const shown = new Set<T>();
   return order.flatMap((path) => {
     const shape = shapes.find((s) => s.path === path);
     if (!shape || files[shape.file] === undefined) return [];
-    const tables: Table[] = [];
+    const tables: T[] = [];
     const seen = new Set<string>();
     const look = (file: string, name: string) => {
       if (seen.has(`${file} ${name}`)) return;

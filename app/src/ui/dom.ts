@@ -34,3 +34,12 @@ export function set(element: Element, props: Record<string, unknown>): void {
     else element.setAttribute(name, value === true ? '' : String(value));
   }
 }
+
+/** Brings it under the eyes, and has it stand out for a moment (style.css). */
+export function seek(element: HTMLElement): void {
+  element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  element.classList.remove('sought');
+  // Read, so that it begins anew.
+  void element.offsetWidth;
+  element.classList.add('sought');
+}

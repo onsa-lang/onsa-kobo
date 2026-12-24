@@ -4,32 +4,21 @@ import type { Ahead } from '../audio/ahead.ts';
 import { lookAhead } from '../audio/ahead.ts';
 import type { Note } from '../audio/notes.ts';
 import { readTable } from '../audio/table.ts';
+import { SONG } from '../host/paths.ts';
 import type { CompilerClient } from '../compiler/client.ts';
-import type { CheckResult } from '../compiler/checker.ts';
-import { flowAt } from '../compiler/protocol.ts';
 import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import { shapesOf } from '../compiler/shapes.ts';
-import { SONG } from '../host/paths.ts';
 import { Trouble } from '../wiring/edit.ts';
 import { withKnobs } from '../wiring/knobs.ts';
 import { aheadOf, ruleBoxes, toCode, toInput } from '../wiring/turn.ts';
 import type { Composer } from './composer.ts';
 import type { FlowWindow } from './flow-window.ts';
 import { sameTree } from './flow-window.ts';
+import type { Desk, Written } from './pen.ts';
+import { rewrite } from './pen.ts';
 
-export interface Pages {
+export interface Pages extends Desk {
   compiler: Pick<CompilerClient, 'request'>;
-  check(): CheckResult;
-  text(file: string): string | undefined;
-  /** Resolves when the text of now has been checked. */
-  recheck(): Promise<void>;
-  /** Why the project would be no program with these texts. */
-  trial(files: Tree): Promise<string | undefined>;
-  /** One step: the file gets another text, and the others go along with it, back and forth. */
-  write(file: string, text: string, others: Tree): void;
-  /** A file that may not be there yet. */
-  put(file: string, text: string): void;
-  say(trouble: string | undefined): void;
   tempo(): { tempo: number; meter: readonly [number, number] };
 }
 
@@ -132,7 +121,7 @@ export class Foresight {
       const known = await this.#ahead(shape, files, box, beats, this.#pages.tempo(), () => true);
       if (!known || known.notes.length === 0) throw new Trouble(`${box} は、この間に一音も出しません`);
       const others = { [SONG]: this.#composer.textWith({ ...this.#composer.notes, [box]: known.notes }) };
-      return { text: toInput(shape, files, box, shapes), others, ...(known.others > 0 && { told: `ノートでない物（ペダルなど）が ${known.others} 個あり、写していません` }) };
+      return { files: { [shape.file]: toInput(shape, files, box, shapes) }, along: others, ...(known.others > 0 && { told: `ノートでない物（ペダルなど）が ${known.others} 個あり、写していません` }) };
     });
   }
 
@@ -141,30 +130,11 @@ export class Foresight {
     return this.#turn('コードにできません', async (shape, files, shapes) => {
       const made = toCode(shape, files, input, this.#composer.of(input), shapes);
       const { [input]: _, ...notes } = this.#composer.notes;
-      return { text: made.text, more: { [made.file]: made.clip }, others: { [SONG]: this.#composer.textWith(notes) } };
+      return { files: { [shape.file]: made.text, [made.file]: made.clip }, along: { [SONG]: this.#composer.textWith(notes) } };
     });
   }
 
-  async #turn(what: string, make: (shape: FlowShape, files: Tree, shapes: readonly FlowShape[]) => Promise<{ text: string; more?: Tree; others: Tree; told?: string }>): Promise<void> {
-    const { file } = flowAt(this.#model.flow);
-    const { text, check, recheck, trial, write, put, say } = this.#pages;
-    const whole = () => text(file) === check().files[file];
-    if (!whole()) await recheck();
-    const shape = this.#shape;
-    if (!shape || !whole()) return say(`${what}。先に、コードの誤りを直してください`);
-    try {
-      const { files, shapes } = check();
-      const done = await make(shape, files, shapes);
-      const why = await trial({ [file]: done.text, ...done.more });
-      if (why !== undefined) throw new Trouble(why);
-      if (!whole()) return;
-      say(done.told);
-      // It stays when the step is taken back: no one calls it then.
-      for (const [path, own] of Object.entries(done.more ?? {})) put(path, own);
-      write(file, done.text, done.others);
-    } catch (e) {
-      if (!(e instanceof Trouble)) throw e;
-      say(`${what}。${e.message}`);
-    }
+  async #turn(what: string, make: (shape: FlowShape, files: Tree, shapes: readonly FlowShape[]) => Promise<Written>): Promise<void> {
+    await rewrite(this.#pages, this.#model.flow, what, make);
   }
 }
