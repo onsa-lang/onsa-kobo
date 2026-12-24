@@ -4,6 +4,7 @@ import type { Box, BoxPlace, Diagram, Face, Places, Wire } from '../wiring/diagr
 import { BOX, inletAt, inletNear, outletAt, outletNear, sizeOf } from '../wiring/diagram.ts';
 import type { End, Step } from '../wiring/edit.ts';
 import { Router, pathOf } from '../wiring/route.ts';
+import { speedOf } from '../wiring/speeds.ts';
 import { h, mark, put, set, svg } from './dom.ts';
 import { drag } from './drag.ts';
 
@@ -320,7 +321,7 @@ export class DiagramView {
     this.#wires.replaceChildren(...this.#diagram.wires.flatMap((w) => {
       const from = outletAt(boxes.get(w.from)!, this.places[w.from]!, w.outlet);
       const to = inletAt(this.places[w.to]!, w.inlet);
-      const kind = ['wire', w.back && 'back', w.clock === 'param' && 'param', w.clock === 'event' && 'event'].filter((c) => c).join(' ');
+      const kind = ['wire', speedOf(w.clock), w.back && 'back'].filter((c) => c).join(' ');
       const d = pathOf(router.route(from, to, `${w.from} ${w.outlet}`));
       const chosen = this.#chosen && 'wire' in this.#chosen && same(w, this.#chosen.wire);
       return [

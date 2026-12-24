@@ -210,6 +210,10 @@ test('the diagram of a flow is a face of its window, follows the code and is kep
   assert.equal(ids().length, 10);
   assert.equal(page.root.querySelectorAll('.wire').length, 11);
   assert.equal(page.root.querySelectorAll('.wire.back').length, 1);
+  // In the colours of the lines, whose words are in the bar below.
+  assert.ok([...page.root.querySelectorAll('.wire')].every((w) => /^wire (?:sample|param|event|slow|fixed)/.test(w.getAttribute('class')!)));
+  assert.ok(page.root.querySelector('.wire.param') && page.root.querySelector('.wire.sample'));
+  assert.equal(page.find('.errors .legend').hidden, false);
   assert.deepEqual(['コード', '図', 'GUI'].map((t) => page.find('.window.front > .bar [role=tab]', t).getAttribute('aria-selected')), ['false', 'true', 'false']);
   assert.ok(page.find('.window.front').contains(page.find('.diagram')));
 

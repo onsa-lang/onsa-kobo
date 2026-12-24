@@ -83,13 +83,16 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .diagram { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .diagram.old { opacity: .55; }
 .wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.wire { fill: none; stroke: var(--text); stroke-width: 1.6; opacity: .65; }
-.wire.param { stroke: var(--soft); stroke-width: 1.2; }
-.wire.event { stroke: var(--accent); }
+/* The colours are those of the lines of the code (KD-24). */
+.wire { fill: none; stroke: var(--sample); stroke-width: 1.6; }
+.wire.param { stroke: var(--param); }
+.wire.event { stroke: var(--event); }
+.wire.fixed { stroke: var(--soft); }
+.wire.slow { stroke-dasharray: 2 2; }
 .wire.back { stroke-dasharray: 6 4; }
 /* Only the wires take the hand, and not the room between them. */
 .grip { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
-.wire.chosen { stroke: var(--accent); stroke-width: 2.6; opacity: 1; }
+.wire.chosen { stroke: var(--accent); stroke-width: 3; }
 .loose { fill: none; stroke-width: 1.6; stroke: var(--accent); opacity: 1; }
 .diagram:focus { outline: none; }
 .box.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
