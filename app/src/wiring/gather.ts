@@ -18,15 +18,15 @@ export interface Gathered {
 
 interface Edit { from: number; to: number; insert: string }
 
-const cut = (path: string): [string, string] => [path.slice(0, Math.max(0, path.lastIndexOf('.'))), path.slice(path.lastIndexOf('.') + 1)];
+export const cut = (path: string): [string, string] => [path.slice(0, Math.max(0, path.lastIndexOf('.'))), path.slice(path.lastIndexOf('.') + 1)];
 const SCALAR = /^(?:F32|F64|Bool|[IU](?:8|16|32|64)|\(\))$/;
 const camel = (name: string) => name.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
 
-const readsOf = (value: ValueShape): ReadShape[] =>
+export const readsOf = (value: ValueShape): ReadShape[] =>
   value.kind === 'expr' ? value.reads : [...value.args, ...value.modifiers.flatMap((m) => m.args)].flatMap((a) => a.reads);
 
 /** One file and the flows in it, as text. */
-class Page {
+export class Page {
   readonly source: string;
   readonly shape: FlowShape;
   constructor(shape: FlowShape, files: Tree) {
@@ -85,7 +85,7 @@ class Page {
 }
 
 /** The text between two places, with the changes that are in it. */
-function apply(source: string, edits: readonly Edit[], from: number, to: number): string {
+export function apply(source: string, edits: readonly Edit[], from: number, to: number): string {
   let text = '';
   let at = from;
   for (const e of edits.filter((x) => x.from >= from && x.to <= to).sort((a, b) => a.from - b.from)) {
@@ -95,7 +95,7 @@ function apply(source: string, edits: readonly Edit[], from: number, to: number)
   return text + source.slice(at, to);
 }
 
-const fresh = (base: string, taken: (name: string) => boolean): string => {
+export const fresh = (base: string, taken: (name: string) => boolean): string => {
   for (let i = 1; ; i++) {
     const name = i === 1 ? base : /\d$/.test(base) ? `${base}_${i}` : `${base}${i}`;
     if (!taken(name)) return name;
@@ -243,13 +243,13 @@ export function gather(shape: FlowShape, files: Tree, ids: readonly string[], na
   return { text: withUses(apply(source, changes, 0, source.length), uses), box, path: [cut(shape.path)[0], name].filter((w) => w).join('.') };
 }
 
-interface Named { module: string; name: string }
+export interface Named { module: string; name: string }
 
 const byLetters = (a: string, b: string) => (a < b ? -1 : 1);
 const useOf = (module: string, names: readonly string[]) => `use ${module === '' ? '' : `${module}.`}${names.length === 1 ? names[0] : `{${names.join(', ')}}`}`;
 
 /** Into the line of the same module when there is one. */
-function withUses(text: string, wanted: readonly Named[]): string {
+export function withUses(text: string, wanted: readonly Named[]): string {
   for (const { module, name } of wanted) {
     const { uses } = namesOf(text);
     const known = uses.find((u) => u.module === module && module !== '' && !/\n|\/\//.test(text.slice(u.from, u.to)));
@@ -268,7 +268,7 @@ function withUses(text: string, wanted: readonly Named[]): string {
 }
 
 /** Takes the names out of the `use`s that `before` had a word for and this text has none any more. */
-function tidied(text: string, before: string): string {
+export function tidied(text: string, before: string): string {
   const rest = (t: string) => t.replace(/^use .*$/gm, '').replace(/\/\/.*/g, '');
   const [now, old] = [rest(text), rest(before)];
   const gone = (name: string) => !new RegExp(`\\b${name}\\b`).test(now) && new RegExp(`\\b${name}\\b`).test(old);

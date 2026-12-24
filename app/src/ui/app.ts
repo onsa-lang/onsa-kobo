@@ -21,6 +21,7 @@ import { Project } from '../project/project.ts';
 import { SongFile } from '../project/song-file.ts';
 import { hearsTime } from '../audio/table.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
+import { Foresight } from '../window/foresight.ts';
 import { Live } from '../window/live.ts';
 import { STEPS, heirOf, windowAt } from '../window/steps.ts';
 import type { Step } from '../window/steps.ts';
@@ -428,7 +429,7 @@ export class App {
       hue: (of: string) => this.#hues.get(of),
       composer: () => this.#live.composer(this.#live.model(flow!.path)),
       time: this.#time,
-      tables: (code: CodePane) => this.#tableHands(this.#live.model(flow!.path), code),
+      tables: (code: CodePane) => this.#codeHands(this.#live.model(flow!.path), code),
       changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
@@ -516,10 +517,7 @@ export class App {
       get check() { return app.#check; },
       text: (of) => this.#project?.file(of)?.text,
       recheck: () => this.#live.recheck(),
-      trial: async (of, text) => {
-        const { diagnostics, error, exit } = await this.#compiler.request({ cmd: 'check', files: { ...this.#project!.tree(), [of]: text } });
-        return diagnostics?.[0]?.message ?? (diagnostics ? undefined : error ?? `終了コード ${exit}`);
-      },
+      trial: (of, text) => this.#trial({ [of]: text }),
       hear: () => this.#live.hear(),
       say: (trouble) => this.#say(trouble),
       pane: (of, whose) => this.#pane(of, whose),
@@ -539,7 +537,13 @@ export class App {
     };
   }
 
-  #tableHands(flow: FlowWindow, code: CodePane): CodeHands {
+  /** Why the project would be no program with these texts. */
+  async #trial(files: Tree): Promise<string | undefined> {
+    const { diagnostics, error, exit } = await this.#compiler.request({ cmd: 'check', files: { ...this.#project!.tree(), ...files } });
+    return diagnostics?.[0]?.message ?? (diagnostics ? undefined : error ?? `終了コード ${exit}`);
+  }
+
+  #codeHands(flow: FlowWindow, code: CodePane): CodeHands {
     const desk = new TableDesk(() => flow.flow, code, {
       files: () => this.#project?.tree() ?? {},
       shapes: () => this.#check.shapes,
@@ -547,7 +551,24 @@ export class App {
       writer: (file) => this.#pane(file, {}),
       hear: () => void this.#live.hear(),
     });
+    const project = this.#project!;
+    const foresight = new Foresight(flow, this.#live.composer(flow), {
+      compiler: this.#compiler,
+      check: () => this.#check,
+      text: (file) => this.#project?.file(file)?.text,
+      recheck: () => this.#live.recheck(),
+      trial: (files) => this.#trial(files),
+      write: (file, text, others) => {
+        for (const path of Object.keys(others)) if (!project.file(path)) project.put(path, '');
+        this.#joint.add(project, file, text, others);
+        desk.rewrite(file, text);
+      },
+      put: (file, text) => project.put(file, text),
+      say: (trouble) => this.#say(trouble),
+      tempo: () => ({ tempo: this.#time.tempo, meter: this.#time.meter }),
+    });
     return {
+      foresight,
       tables: () => desk.tables(),
       write: (table, row, changes) => desk.write(table, row, changes),
       undo: (again) => desk.undo(again),

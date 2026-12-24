@@ -49,7 +49,7 @@ export class Checker {
   now(): Promise<void> {
     clearTimeout(this.#timer);
     this.#again = true;
-    return this.#running ??= this.#run().finally(() => { this.#running = undefined; });
+    return this.#running ??= this.#run();
   }
 
   /** Another project: nothing of the old one stays. */
@@ -60,16 +60,22 @@ export class Checker {
   }
 
   async #run(): Promise<void> {
-    while (this.#again) {
-      this.#again = false;
-      const generation = this.#generation;
-      const files = this.#tree();
-      const from = performance.now();
-      const result = { ...await this.#check(files), took: performance.now() - from };
-      // Overtaken: the places of these diagnostics are of an older text. Its own check is on the way.
-      if (generation !== this.#generation) continue;
-      this.#told(this.#result = result);
+    try {
+      while (this.#again) await this.#one();
+    } finally {
+      // At once: who asks between the last look at `#again` and here would never be answered.
+      this.#running = undefined;
     }
+  }
+
+  async #one(): Promise<void> {
+    this.#again = false;
+    const generation = this.#generation;
+    const files = this.#tree();
+    const from = performance.now();
+    const result = { ...await this.#check(files), took: performance.now() - from };
+    // Overtaken: the places of these diagnostics are of an older text. Its own check is on the way.
+    if (generation === this.#generation) this.#told(this.#result = result);
   }
 
   async #check(files: Tree): Promise<Omit<CheckResult, 'took'>> {

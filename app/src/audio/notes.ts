@@ -11,6 +11,10 @@ export type Score = ReadonlyMap<string, readonly Note[]>;
 export const noteOn = (key: number, velocity = 100): number => (0x90 << 16) | (key << 8) | velocity;
 export const noteOff = (key: number): number => (0x80 << 16) | (key << 8);
 
+export const isOn = (message: number): boolean => message >> 20 === 9 && (message & 127) > 0;
+export const isOff = (message: number): boolean => message >> 20 === 8 || (message >> 20 === 9 && (message & 127) === 0);
+export const keyOf = (message: number): number => (message >> 8) & 127;
+
 /** What comes to an input of events in this block. */
 export interface Coming {
   frame: number;
@@ -30,7 +34,14 @@ export class NotePlayer {
   #held: Held[] = [];
 
   /** Other notes. One that sounds goes on when it is still there, and may have another end now. */
-  play(score: Score): void {
+  play(score: Score, clock?: Clock): void {
+    // An input that had no notes may have been played by the code until now: what it struck is let go in its time too.
+    if (clock?.playing) {
+      for (const [input, notes] of score) {
+        if (this.#score.has(input)) continue;
+        for (const [at, long, key] of notes) if (at < clock.beat && clock.beat < at + long) this.#held.push({ input, key, at, end: at + long });
+      }
+    }
     this.#score = score;
     for (const held of this.#held) {
       const same = score.get(held.input)?.find(([at, , key]) => at === held.at && key === held.key);

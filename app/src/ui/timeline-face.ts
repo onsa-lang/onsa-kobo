@@ -10,6 +10,7 @@ import { MIDI_MESSAGE } from '../audio/table.ts';
 import { LEAST, endOf, louder, onLine, shifted, stretched, together } from '../project/note-edit.ts';
 import type { Composer } from '../window/composer.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
+import type { Foresight } from '../window/foresight.ts';
 import type { Transport } from '../window/transport.ts';
 import { placeOf } from '../window/transport.ts';
 import type { Hold } from './drag.ts';
@@ -34,6 +35,7 @@ export interface TimelineFace {
 /** The tables are in the code, and so is what a hand does to them. */
 export interface CodeHands extends TableHands {
   tables(): TableSet[];
+  foresight: Foresight;
   undo(again: boolean): void;
   close(): void;
 }
@@ -57,6 +59,10 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   let input: string | undefined;
   /** The id of the knob whose line is shown in the place of the notes. */
   let curve: string | undefined;
+  /** The box whose notes are shown: they come from the code, and no hand moves them. */
+  let rule: string | undefined;
+  /** The name of what is turned from code into notes or back: it is shown again as what it has become. */
+  let follows: { name: string; as: 'notes' | 'rule' } | undefined;
   /** The flow whose tables are shown in the place of both. */
   let reads: string | undefined;
   let chosen = new Set<Note>();
@@ -84,10 +90,19 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     if (!composer.points[knob.id]) composer.setLine(knob.id, [[0, Number(model.value(knob).toPrecision(7))]]);
     chooseLine(knob.id);
   } });
+  const count: HTMLInputElement = h('input', { type: 'number', min: 1, step: 1, 'aria-label': '写す小節の数' });
+  const turned = h('span', { class: 'turn', hidden: true }, '頭から', count, '小節を', h('button', { title: 'この箱をコードから外し、出すはずのノートを、手で直せる並びにする。音は変わらない', onclick: () => {
+    if (rule !== undefined) follows = { name: rule, as: 'notes' };
+    if (rule !== undefined) void code.foresight.toNotes(rule, Math.max(1, Math.round(count.valueAsNumber || 1)) * time.bar);
+  } }, 'ノートに写す'));
+  const bake = h('button', { hidden: true, title: '並びを、別のファイルの部品にする。書き出す C や WASM にも入る。音は変わらない', onclick: () => {
+    if (input !== undefined) follows = { name: input, as: 'rule' };
+    if (input !== undefined) void code.foresight.toCode(input);
+  } }, 'コードにする');
   const line = lineView(model, composer, time, { width: () => width, grid: () => grid, beats: () => long() });
   rolls.push(h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)));
   const table = tableView({ reveal: (one) => code.reveal(one), write(...what) { code.write(...what); update(); } });
-  const tools = h('div', { class: 'roll-tools' }, ...rolls, fresh, line.typed, hint);
+  const tools = h('div', { class: 'roll-tools' }, ...rolls, fresh, line.typed, turned, bake, hint);
   const none = h('p', { class: 'note none' });
 
   const bars = h('div', { class: 'bars-of' });
@@ -117,11 +132,11 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   const knobOf = (id: string): Knob | undefined => knobs().find((k) => k.id === id);
   /** `drums_ch.level` for a number of a part. */
   const nameOfKnob = (id: string) => id.replace(/^\./, '');
-  const now = (): readonly Note[] => (input === undefined ? [] : composer.of(input));
-  /** The beats that there is room for: some empty bars after the last note. */
+  const now = (): readonly Note[] => (rule !== undefined ? code.foresight.notes(rule) : input === undefined ? [] : composer.of(input));
+  /** The beats that there is room for: some empty bars after the last note. A rule has no last one. */
   const long = (): number => {
     const { bar } = time;
-    const last = Math.max(0, time.loop.to, ...[...now(), ...draft?.moved ?? []].map(endOf), ...Object.values(composer.points).map((points) => points.at(-1)?.[0] ?? 0));
+    const last = Math.max(0, time.loop.to, ...[...Object.values(composer.notes).flat(), ...draft?.moved ?? []].map(endOf), ...Object.values(composer.points).map((points) => points.at(-1)?.[0] ?? 0));
     return Math.max(16, Math.ceil(last / bar - 1e-6) + 4) * bar;
   };
 
@@ -163,7 +178,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     put(bars, ...Array.from({ length: Math.ceil(beats / bar / every) }, (_, i) => h('span', { style: `left: ${i * every * bar * width}px` }, String(i * every + 1))));
     showLoop(time.loop.from, time.loop.to, time.loop.on);
     line.draw(curve === undefined ? undefined : knobOf(curve));
-    set(field, { 'aria-label': `${input ?? ''} のノート。${now().length} 個` });
+    set(field, { 'aria-label': `${rule ?? input ?? ''} のノート。${now().length} 個` });
     drawNotes();
     drawHead();
   };
@@ -186,7 +201,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   const run = eachFrame(drawHead);
 
   /** A row for each input, also for one that the code has no more. */
-  const drawLanes = (has: readonly string[], sets: readonly TableSet[]) => {
+  const drawLanes = (has: readonly string[], rules: readonly string[], sets: readonly TableSet[]) => {
     const all = Object.entries(composer.notes);
     const lost = all.filter(([name, list]) => list.length > 0 && !has.includes(name));
     const lines = Object.entries(composer.points).filter(([, points]) => points.length > 0);
@@ -201,8 +216,10 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
         ...list.map(([at, length, key]) => svg('rect', { x: at, width: length, y: high === low ? 11 : 2 + 18 * (high - key) / (high - low), height: 2 })));
     };
     put(lanes,
-      ...has.map((name) => h('button', { class: `lane${groupOf(name) ? ' grouped' : ''}`, style: `--group: ${groupOf(name)?.hue ?? 0}`, 'aria-pressed': reads === undefined && curve === undefined && name === input ? 'true' : 'false', onclick: () => choose(name) },
+      ...has.map((name) => h('button', { class: `lane${groupOf(name) ? ' grouped' : ''}`, style: `--group: ${groupOf(name)?.hue ?? 0}`, 'aria-pressed': reads === undefined && curve === undefined && rule === undefined && name === input ? 'true' : 'false', onclick: () => choose(name) },
         h('span', { class: 'name', title: name }, name), h('span', { class: 'picture' }, picture(composer.of(name)), h('i', { class: 'playline' })))),
+      ...rules.map((box) => h('button', { class: `lane of-rule${groupOf(box) ? ' grouped' : ''}`, style: `--group: ${groupOf(box)?.hue ?? 0}`, 'aria-pressed': box === rule ? 'true' : 'false', title: 'コードが出すノート。鳴る前に計算した物', onclick: () => chooseRule(box) },
+        h('span', { class: 'name' }, box), h('span', { class: 'picture' }, picture(code.foresight.notes(box)), h('i', { class: 'playline' })))),
       ...lines.filter(([id]) => knobOf(id)).map(([id, points]) => {
         const group = groupOf(knobOf(id)!.input ?? '') ?? groupOf(nameOfKnob(id).split('.')[0]!);
         return h('button', { class: `lane of-knob${group ? ' grouped' : ''}`, style: `--group: ${group?.hue ?? 0}`, 'aria-pressed': reads === undefined && id === curve ? 'true' : 'false', onclick: () => chooseLine(id) },
@@ -220,7 +237,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
           h('option', { value: '' }, '別の入力へ移す'), ...has.map((other) => h('option', { value: other }, other)));
         return h('div', { class: 'lane lost' }, h('span', { class: 'name', title: name }, name), h('span', { class: 'note' }, `この入力は、コードにありません（ノート ${list.length} 個）`), has.length > 0 && to, h('button', { onclick: () => composer.drop(name) }, '消す'));
       }));
-    set(lanes, { hidden: has.length + lines.length + sets.length < 2 && lost.length + gone.length === 0 });
+    set(lanes, { hidden: has.length + rules.length + lines.length + sets.length < 2 && lost.length + gone.length === 0 });
     const form = JSON.stringify([model.knobs, model.inner].map((all) => all.map((k) => [k.id, k.ranged, composer.points[k.id] !== undefined])));
     if (form === offered) return;
     offered = form;
@@ -240,16 +257,22 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
       return run(false);
     }
     const has = inputs();
-    if (input === undefined || !has.includes(input)) [input, asked] = [has[0], false];
     const sets = code.tables();
+    const rules = code.foresight.rules();
+    code.foresight.look(long());
+    if (rule !== undefined && !rules.includes(rule)) [rule, asked] = [undefined, false];
+    if (follows?.as === 'notes' && has.includes(follows.name)) [input, rule, follows, asked] = [follows.name, undefined, undefined, false];
+    if (follows?.as === 'rule' && rules.includes(follows.name)) [rule, follows, asked] = [follows.name, undefined, false];
     if (!sets.some((s) => s.flow === reads)) reads = undefined;
+    if (input === undefined || !has.includes(input)) [input, asked] = [has[0], false];
     if (curve !== undefined && (!composer.points[curve] || !knobOf(curve))) curve = undefined;
     if (curve === undefined && input === undefined) curve = Object.keys(composer.points).find(knobOf);
-    if (model.table && curve === undefined && input === undefined) reads ??= sets[0]?.flow;
+    if (model.table && curve === undefined && input === undefined && reads === undefined) rule ??= rules[0];
+    if (model.table && curve === undefined && input === undefined && rule === undefined) reads ??= sets[0]?.flow;
     const list = new Set(now());
     chosen = new Set([...chosen].filter((n) => list.has(n)));
-    drawLanes(has, sets);
-    const some = reads === undefined && (input !== undefined || curve !== undefined);
+    drawLanes(has, rules, sets);
+    const some = reads === undefined && (input !== undefined || curve !== undefined || rule !== undefined);
     table.draw(sets.find((s) => s.flow === reads));
     set(sheet, { hidden: !some });
     set(tools, { hidden: !some && reads === undefined && knobs().length === 0 });
@@ -258,11 +281,15 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     for (const part of [keys, field, strengths, low]) set(part, { hidden: curve !== undefined });
     for (const part of [line.scale, line.field]) set(part, { hidden: curve === undefined });
     sheet.classList.toggle('lined', curve !== undefined);
-    put(hint, reads !== undefined ? 'コードの表です。押すと入り切り、数は上下に引くか、二度押して書きます' : curve !== undefined ? '空いた所を押すと点を足し、引くと動きます。⌫ で消します' : some && '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
+    sheet.classList.toggle('known', rule !== undefined);
+    set(turned, { hidden: !some || rule === undefined });
+    if (document.activeElement !== count && rule !== undefined && !asked) count.value = String(Math.max(1, Math.round(time.loop.to / time.bar)));
+    set(bake, { hidden: !some || rule !== undefined || curve !== undefined || now().length === 0 });
+    put(hint, reads !== undefined ? 'コードの表です。押すと入り切り、数は上下に引くか、二度押して書きます' : curve !== undefined ? '空いた所を押すと点を足し、引くと動きます。⌫ で消します' : rule !== undefined ? 'コードが出すノートで、手では動かせません' : some && '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
     set(none, { hidden: some || reads !== undefined });
     put(none, model.table ? 'この flow には、ノートの入力がありません。入力に「notes: midi.Message at event」を足すと、ここに並べられます' : 'flow を読み込んでいます');
     if (some) draw();
-    if (some && input !== undefined && curve === undefined && !asked) {
+    if (some && (input !== undefined || rule !== undefined) && curve === undefined && !asked && !(rule !== undefined && now().length === 0)) {
       asked = true;
       // To where the notes are.
       const middle = list.size > 0 ? [...list].reduce((sum, n) => sum + n[2], 0) / list.size : 64;
@@ -271,16 +298,21 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     run(time.playing);
   };
   const choose = (name: string) => {
-    [input, curve, reads, asked, chosen] = [name, undefined, undefined, false, new Set()];
+    follows = undefined;
+    [input, curve, reads, rule, asked, chosen] = [name, undefined, undefined, undefined, false, new Set()];
+    update();
+  };
+  const chooseRule = (box: string) => {
+    [rule, curve, reads, asked, chosen] = [box, undefined, undefined, false, new Set()];
     update();
   };
   const chooseTables = (flow: string) => {
-    reads = flow;
+    [reads, curve, rule] = [flow, undefined, undefined];
     update();
     table.focus();
   };
   const chooseLine = (id: string) => {
-    [curve, reads] = [id, undefined];
+    [curve, reads, rule] = [id, undefined, undefined];
     update();
     line.field.focus({ preventScroll: true });
   };
@@ -300,7 +332,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     if (trying === key) return;
     if (trying !== undefined && input !== undefined) model.send(input, noteOff(trying));
     trying = undefined;
-    if (key === undefined || input === undefined || !model.sounding || time.playing) return;
+    if (rule !== undefined || key === undefined || input === undefined || !model.sounding || time.playing) return;
     model.send(input, noteOn(key, strength));
     trying = key;
   };
@@ -343,7 +375,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   /** When a note was made: the second press of a double click on it does not take it away again. */
   let made = -Infinity;
   drag(field, (e) => {
-    if (input === undefined) return undefined;
+    if (input === undefined || rule !== undefined) return undefined;
     field.focus({ preventScroll: true });
     const at = (e.target as Element).closest('.placed');
     const note = at ? under.get(at) : undefined;
@@ -415,7 +447,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   });
   field.addEventListener('dblclick', (e) => {
     const note = under.get((e.target as Element).closest('.placed') ?? field);
-    if (!note || performance.now() - made < 600) return;
+    if (!note || rule !== undefined || performance.now() - made < 600) return;
     chosen = new Set([note]);
     remove();
   });
@@ -423,7 +455,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   drag(strengths, (e) => {
     const at = (e.target as Element).closest('.strength');
     const note = at ? under.get(at) : undefined;
-    if (!note) return undefined;
+    if (!note || rule !== undefined) return undefined;
     field.focus({ preventScroll: true });
     if (!chosen.has(note)) chosen = new Set([note]);
     const from = [...chosen];
@@ -491,7 +523,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     return true;
   };
 
-  const stops = [composer.listen(update), time.listen(update)];
+  const stops = [composer.listen(update), time.listen(update), code.foresight.listen(() => { if (model.face === 'timeline') update(); })];
   return {
     element,
     update,
@@ -500,12 +532,12 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
       if ((e.target as Element).closest?.('input, select')) return false;
       if (command && e.code === 'KeyZ') {
         if (reads !== undefined) code.undo(e.shiftKey), update();
-        else composer.undo(e.shiftKey);
+        else if (!composer.undo(e.shiftKey)) code.undo(e.shiftKey);
         return true;
       }
       if (reads !== undefined) return table.key(e, command);
       if (curve !== undefined) return !line.held() && line.key(e, command);
-      if (input === undefined || draft) return false;
+      if (input === undefined || rule !== undefined || draft) return false;
       if (command) {
         if (e.code === 'KeyA') chosen = new Set(now());
         else if (e.code === 'KeyC') copy();

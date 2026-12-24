@@ -29,6 +29,10 @@ main ──> 全部と host/browser
 | `src/project/song-file.ts` | 曲のファイル（KD-6）。扱いは配置のファイルと同じ |
 | `src/audio/notes.ts` | 手で置いたノートを、一サンプルの正しさでイベントにする。押したままの鍵を覚える。flow もブラウザも知らない |
 | `src/audio/lines.ts` | つまみの線。曲のある位置で、つまみがどこにあるか。flow もブラウザも知らない |
+| `src/audio/version.ts` | flow の版一つを、曲の時間に沿って進める。つまみ、線、イベント、拍を、それぞれのサンプルで渡す。音のスレッドと、先を見る所の両方が使う |
+| `src/audio/ahead.ts` | イベントを出す flow を、音を出さずに先へ走らせ、ノートを読む |
+| `src/wiring/turn.ts` | イベントを出す箱を入力に、入力のノートをコードに替える。書き出すファイルの形もここ |
+| `src/window/foresight.ts` | 先の並びをいつ計算し直すか、写す時の確かめと書き込み。画面を知らない |
 | `src/project/line-edit.ts` | 線の点を動かした後の並び。同じ拍に来た点は、そこで飛ぶ形にする |
 | `src/project/note-edit.ts` | ノートを動かす、伸ばす、重ならないようにする。どれも新しい並びを返す |
 | `src/window/composer.ts` | flow 一つのノートとつまみの線。取り消しの列、保存と音への知らせ。画面を知らない |

@@ -50,8 +50,13 @@ export class TableDesk {
     const text = this.#papers.files()[table.file];
     // The table is of the text that was read last.
     if (text === undefined || text !== this.#last?.files[table.file]) return;
-    this.#writer(table.file).replace(withCells(text, table, (r, k) => (r === row ? changes.get(k) : undefined)));
-    this.#past.push(table.file);
+    this.rewrite(table.file, withCells(text, table, (r, k) => (r === row ? changes.get(k) : undefined)));
+  }
+
+  /** One step: another text. */
+  rewrite(file: string, text: string): void {
+    this.#writer(file).replace(text);
+    this.#past.push(file);
     this.#ahead = [];
     this.#papers.hear();
   }

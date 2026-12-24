@@ -314,6 +314,14 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .bars.upright i { position: relative; width: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bars.upright b { position: absolute; inset: 0; background: var(--sample); transform-origin: 50% 100%; transform: scaleY(0); }
 .bars.upright .over b { background: var(--bad); }
+/* Notes that come from the code: they are seen, and no hand moves them. */
+.sheet.known .field, .sheet.known .strengths { cursor: default; }
+.sheet.known .placed { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--event) 55%, var(--panel)) 0 3px, color-mix(in srgb, var(--event) 22%, var(--panel)) 3px 6px); cursor: default; }
+.sheet.known .placed::after { content: none; }
+.lane.of-rule .picture svg { opacity: .55; }
+.lane.of-rule[aria-pressed=true] { background: color-mix(in srgb, var(--event) 14%, transparent); }
+.roll-tools .turn { display: flex; align-items: center; gap: 5px; }
+.roll-tools .turn input { width: 52px; }
 /* The tables of the code. */
 .tables { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; }
 .tables .row, .tables .steps { display: flex; gap: 2px; margin-bottom: 3px; width: max-content; }

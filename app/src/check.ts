@@ -71,10 +71,13 @@ async function silence(root: HTMLElement): Promise<void> {
 async function discard(app: App, root: HTMLElement): Promise<void> {
   if (!app.unsaved) return;
   const ask = globalThis.confirm;
+  const echo = () => root.querySelector('.window[aria-label="echo.echo"] .cm-instance');
+  const was = echo();
   try {
     globalThis.confirm = () => true;
     for (const button of root.querySelectorAll<HTMLButtonElement>('header button')) if (button.textContent === '見本を開く') button.click();
-    await until('見本が開きません', () => !app.unsaved, 5000).catch(() => {});
+    // Its windows come after the project. Who opens another one before that would find these over its own.
+    await until('見本が開きません', () => !app.unsaved && echo() !== null && echo() !== was, 5000).catch(() => {});
   } finally {
     globalThis.confirm = ask;
   }
@@ -330,7 +333,9 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       await turn(true);
       const loaded = performance.now() - from - 50;
       const editor = find('.window.front .cm-content');
-      const before = editor.textContent;
+      // Of the code alone: what stands beside the lines moves with the sound.
+      const text = () => app.source('voice.onsa');
+      const before = text();
       const press = async (key: string) => {
         editor.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode: key === 'Escape' ? 27 : 0, bubbles: true, cancelable: true }));
         await pause(50);
@@ -340,14 +345,14 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
         editor.focus();
         await press('Escape');
         document.execCommand('insertText', false, 'x');
-        if (editor.textContent !== before) throw new Error('命令の間に、字が入りました');
+        if (text() !== before) throw new Error('命令の間に、字が入りました');
         await press('i');
         document.execCommand('insertText', false, '音');
         await pause(50);
-        if (editor.textContent === before) throw new Error('i の後で、字が入りません');
+        if (text() === before) throw new Error('i の後で、字が入りません');
         await press('Escape');
         await press('u');
-        if (editor.textContent !== before) throw new Error('u で戻りません');
+        if (text() !== before) throw new Error('u で戻りません');
       } finally {
         await turn(was);
       }
@@ -1208,6 +1213,37 @@ ${more}  let osc = tone~(${hz} * 1.0)
       await until('音が止まりません', () => loudness() === 0);
       find('.window.front > .bar [role=tab]', 'コード').click();
       return `押してからコードが変わるまで ${ms(changed)}、音が間に合わなかったのは ${times(lost, late())}`;
+    }],
+    ['コードの並びが鳴る前に見え、ノートに写し、コードに戻しても鳴る', async () => {
+      await discard(app, root);
+      await openSong(root);
+      const code = () => app.source('song.onsa')!;
+      const before = code();
+      find('.window.front > .bar [role=tab]', '並び').click();
+      const seen = await until('コードの並びが出ません', () => root.querySelectorAll('.window.front .lane.of-rule rect').length > 10);
+      find('.window.front .lane.of-rule').click();
+      if (root.querySelectorAll('.window.front .placed').length < 10) throw new Error('ノートが並びません');
+      find('.transport .go').click();
+      await until('音が出ません', () => loudness() > 0.02);
+      find('.roll-tools button', 'ノートに写す').click();
+      const placed = await until('ノートになりません', () => /line: midi\.Message at event/.test(code()));
+      await until('写したノートの行が出ません', () => root.querySelector('.window.front .lane.of-rule') === null && find('.window.front .lane[aria-pressed=true]').textContent!.includes('line'));
+      if (loudness() === 0) throw new Error('音が止まりました');
+      find('.roll-tools button', 'コードにする').click();
+      const written = await until('コードになりません', () => code().includes('line_clip~(now.beat, now.playing)'));
+      await until('コードの並びが戻りません', () => root.querySelectorAll('.window.front .lane.of-rule rect').length > 10);
+      await until('写した後、鳴りません', () => loudness() > 0.02);
+      const field = front('.field')!;
+      for (let i = 0; i < 2; i++) {
+        const was = code();
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+        await until('取り消せません', () => code() !== was);
+      }
+      if (code() !== before) throw new Error('取り消した後のコードが、元と違います');
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `開いてから見えるまで ${ms(seen)}、ノートに写すのに ${ms(placed)}、コードにするのに ${ms(written)}`;
     }],
     ['図の組を畳み、開くと元の図に戻る', async () => {
       await discard(app, root);

@@ -164,3 +164,19 @@ test('the code changes under notes that are held, and another name of the input 
   const at = plain.out.findIndex((v, i) => i < n && v !== other.out[i]);
   assert.equal(at, -1);
 });
+
+test('notes that take over from the code in the middle of one let its key go in time', () => {
+  const clock = new Clock(48000);
+  clock.tell({ playing: true, tempo: 120 });
+  const player = new NotePlayer();
+  const all: Coming[] = [];
+  for (let at = 0; at < 48000; at += 128) {
+    // The key was struck by the code, at 0.
+    if (at === 12800) player.play(new Map([['n', [[0, 1, 60, 90], [1.5, 0.25, 62, 90]]]]), clock);
+    clock.advance(128);
+    const some: Coming[] = [];
+    player.block(clock, some);
+    all.push(...some.map((e) => ({ ...e, frame: e.frame + at })));
+  }
+  assert.deepEqual(words(all), ['-60@24000', '+62@36000', '-62@42000']);
+});

@@ -250,6 +250,11 @@ export class FlowWindow {
     if (before.size > 0 || this.#lines.size > 0) this.#hold();
   }
 
+  /** All that is played and turned, for who looks ahead. */
+  get standing(): { score: Score; lines: Lines; values: [string, number][] } {
+    return { score: this.#score, lines: this.#lines, values: [...this.knobs, ...this.inner].map((k) => [k.id, this.#own(k)]) };
+  }
+
   /** The knobs with a line that are elsewhere for now: hushed, or in a hand. */
   #elsewhere(): Map<string, number> {
     return new Map([...this.#hands, ...this.#hushed].filter(([id]) => this.#lines.has(id)));
@@ -351,12 +356,21 @@ export class FlowWindow {
    */
   rebuild(): Promise<void> {
     this.#stale = true;
-    return this.#building ??= this.#build().finally(() => { this.#building = undefined; });
+    return this.#building ??= this.#builds();
   }
 
   /** Whether a build of these sources is to be looked into: only while it sounds and is watched. */
   #opens(files: Tree): boolean {
     return this.#watched && this.#wanted && !(this.#shut && sameTree(this.#shut, files));
+  }
+
+  async #builds(): Promise<void> {
+    try {
+      while (this.#stale) await this.#build();
+    } finally {
+      // At once: who asks between the last look at `#stale` and here would be forgotten.
+      this.#building = undefined;
+    }
   }
 
   async #build(): Promise<void> {

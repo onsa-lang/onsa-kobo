@@ -166,6 +166,11 @@ export class SongFile {
     this.#put();
   }
 
+  /** What the file would be with other notes, to be written together with the code (joint.ts). */
+  textWith(flow: string, notes: Notes): string {
+    return writeSongFile(this.timing, { ...this.#flows, [flow]: { ...this.#flows[flow], notes, points: this.points(flow) } }, this.#rest);
+  }
+
   /** The file of the flows has another name. */
   move(moved: (flow: string) => string): void {
     if (Object.keys(this.#flows).length === 0) return;

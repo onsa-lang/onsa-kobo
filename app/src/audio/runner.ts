@@ -192,6 +192,14 @@ export class FlowRunner {
     }
   }
 
+  /** The events that the last call of `process` put out, in their order. */
+  readEvents(heard: (frame: number, value: number) => void): void {
+    const out = this.#table.events_out;
+    if (!out || out.value === undefined) return;
+    const [at, count] = [this.#view.getUint32(this.#eventsOut, true), this.#view.getUint32(this.#eventsOut + 8, true)];
+    for (let i = 0; i < count; i++) heard(this.#view.getUint32(at + out.size * i, true), read(this.#view, out.ty, at + out.size * i + out.value));
+  }
+
   /**
    * Computes one block. False after a panic: the outputs are then 0. A block may be computed in pieces, for who looks
    * into the state between them: `from` is the frame of the block where this one begins.

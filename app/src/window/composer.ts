@@ -46,6 +46,11 @@ export class Composer {
     return { notes: this.notes, points: this.points };
   }
 
+  /** The file of the song with other notes for this flow. */
+  textWith(notes: Notes): string {
+    return this.#file.textWith(this.#model.flow, notes);
+  }
+
   /** In the order of the time. */
   of(input: string): readonly Note[] {
     return this.notes[input] ?? [];
