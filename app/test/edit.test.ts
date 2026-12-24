@@ -5,7 +5,7 @@ import { diagramOf } from '../src/wiring/diagram.ts';
 import type { Step } from '../src/wiring/edit.ts';
 import { Trouble, edit } from '../src/wiring/edit.ts';
 import { emptyFlow } from '../src/wiring/family.ts';
-import { example, request } from './compiler.ts';
+import { check as checked, example } from './compiler.ts';
 
 const files = {
   'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n',
@@ -85,8 +85,8 @@ const RICH = `  let hit = n.level at sample
 const tree = (body = BODY, head = HEAD): Tree => ({ ...files, 'main.onsa': head + body });
 
 function check(t: Tree): { shapes: FlowShape[]; codes: string[] } {
-  const answer = request({ cmd: 'check', files: t, flows: true });
-  return { shapes: answer.flows!, codes: answer.diagnostics!.map((d) => `${d.code} ${d.message} ${d.span.line}`) };
+  const { shapes, diagnostics } = checked(t);
+  return { shapes, codes: diagnostics.map((d) => `${d.code} ${d.message} ${d.span.line}`) };
 }
 const shapeOf = (t: Tree, path = 'main.patch') => check(t).shapes.find((s) => s.path === path)!;
 const drawn = (t: Tree) => diagramOf(shapeOf(t), t['main.onsa']!);

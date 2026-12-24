@@ -2,6 +2,7 @@
 // what changes while it runs is checked once after it, with the text of that moment.
 import type { CompilerClient } from './client.ts';
 import type { Diagnostic, FlowName, FlowShape, Tree } from './protocol.ts';
+import { shapesOf } from './shapes.ts';
 
 export interface CheckResult {
   diagnostics: readonly Diagnostic[];
@@ -75,13 +76,16 @@ export class Checker {
     const old = this.#result;
     const checked = await this.#compiler.request({ cmd: 'check', files, flows: true });
     if (!checked.diagnostics) {
-      const before = checked.exit === 2 && checked.error?.includes('unknown field `flows`');
-      const failure = before ? 'コンパイラが前の版です。`npm run compiler` で作り直し、読み直してください' : checked.error ?? `終了コード ${checked.exit}`;
-      return { ...old, failure };
+      return { ...old, failure: checked.error ?? `終了コード ${checked.exit}` };
     }
-    const { diagnostics, flows: shapes } = checked;
+    const { diagnostics, flows: answer } = checked;
     // An error in onsa.toml stops the compiler before the sources.
-    if (!shapes) return { ...old, diagnostics, failure: undefined, files };
+    if (!answer) return { ...old, diagnostics, failure: undefined, files };
+    // The patch that stood in for it until onsalang had `flows` gave one value where the list of boxes is now.
+    if (answer.some((f) => f.lets.some((l) => !Array.isArray(l.value)) || f.output && !Array.isArray(f.output))) {
+      return { ...old, failure: 'コンパイラが前の版です。`npm run compiler` で作り直し、読み直してください' };
+    }
+    const shapes = shapesOf(answer, files);
     const flows = shapes.map((f) => ({ path: f.path, name: f.name, file: f.file, exported: f.export }));
     return { diagnostics, flows: JSON.stringify(flows) === JSON.stringify(old.flows) ? old.flows : flows, shapes, failure: undefined, files };
   }

@@ -5,7 +5,7 @@
 import { toRange } from '../compiler/places.ts';
 import { namesOf } from '../compiler/names.ts';
 import type { ArgShape, At, FlowShape, PortShape, ReadShape, Tree, ValueShape } from '../compiler/protocol.ts';
-import { DELAY_INLETS, diagramOf, idsOf, outletOf, typeOf } from './diagram.ts';
+import { DELAY_INLETS, diagramOf, idsOf, outletOf } from './diagram.ts';
 import type { Box } from './diagram.ts';
 import { attributeOf, headOf, numberOf, written } from './knobs.ts';
 
@@ -195,7 +195,7 @@ class Draft {
     if (!shape.read) throw new Trouble('構文の誤りを直してから、もう一度してください');
     this.#boxes = new Map(diagramOf(shape, this.#source).boxes.map((b) => [b.id, b]));
     const ids = idsOf(shape);
-    this.#lines = shape.lets.map((l, index) => ({ id: ids[index], names: [...l.names], slots: this.#slots(l.value, typeOf(l)), index }));
+    this.#lines = shape.lets.map((l, index) => ({ id: ids[index], names: [...l.names], slots: this.#slots(l.value, l), index }));
     this.#out = shape.output ? this.#slots(shape.output, shape.out) : [];
     this.#before = this.#reached();
     this.#keepers = new Set(this.#lines.filter((l) => l.id === undefined && this.#reached(l).size < this.#before.size));
@@ -332,7 +332,7 @@ class Draft {
     const ty = slot.port?.ty ?? '';
     if (slot.port?.clock !== 'param' || slot.reads.length > 0 || !/^(?:-?\d[\d_]*(?:\.[\d_]+)?|true|false)$/.test(slot.text) || !(ty in ZERO)) throw new Trouble('数だけが書いてあるつまみを、外に出せます');
     // The id stays with what was recorded for it, so another knob does not get it (E0809).
-    const taken = this.#source.slice(this.#range(this.#shape.name_span).to, this.#range(this.#shape.body_span).from);
+    const taken = this.#source.slice(this.#range(this.#shape.name_span).to, this.#range(this.#shape.body_span!).from);
     let id = `${to.box}.${slot.label}`;
     for (let n = 2; taken.includes(`"${id}"`); n++) id = `${to.box}.${slot.label}${n}`;
     const name = this.#fresh(`${to.box}_${slot.label}`.replace(/^_+/, '').replace(/_+/g, '_').replace(/_$/, ''));
@@ -558,7 +558,7 @@ class Draft {
     };
     if (value.kind !== 'flow' && value.kind !== 'delay') {
       // The clock of an expression comes from what it reads, and asks nothing of it.
-      return [slot(value.span, value.reads ?? [], '', kind.ty === undefined ? undefined : { ty: kind.ty }, false)];
+      return [slot(value.span, value.reads, '', kind.ty === undefined ? undefined : { ty: kind.ty }, false)];
     }
     const of = (a: ArgShape, i: number) => {
       if (value.kind === 'flow') return slot(a.span, a.reads, a.port?.name ?? `${i + 1} 番目`, a.port, false);
@@ -566,7 +566,7 @@ class Draft {
       const own = kind.ty === undefined ? {} : { ty: kind.ty };
       return slot(a.span, a.reads, label, { x: own, init: { ...own, clock: 'init' }, d: { ty: 'F32' }, n: { ty: 'U32', clock: '' }, max: { ty: 'U32', clock: '' } }[label], i === 0);
     };
-    return [...value.args.map(of), ...(value.modifiers ?? []).flatMap((m) => m.args.map((a) => slot(a.span, a.reads, `.${m.name}~`, undefined, false)))];
+    return [...value.args.map(of), ...value.modifiers.flatMap((m) => m.args.map((a) => slot(a.span, a.reads, `.${m.name}~`, undefined, false)))];
   }
 
   #lineOf(id: string): Line | undefined {
@@ -583,7 +583,7 @@ class Draft {
   #giver({ box: id, port }: End): Giver {
     const box = this.#boxes.get(id);
     const line = this.#lineOf(id);
-    const kind: Kind | undefined = line ? typeOf(this.#shape.lets[line.index!]!) : this.#shape.inputs.find((i) => i.name === id);
+    const kind: Kind | undefined = line ? this.#shape.lets[line.index!]! : this.#shape.inputs.find((i) => i.name === id);
     const outlet = box?.outs[port];
     if (!kind || !outlet) throw new Trouble('この口はもうありません');
     const clock = outlet.clock === undefined ? {} : { clock: outlet.clock };
@@ -710,22 +710,34 @@ class Draft {
     }
     if (line && (slot.delayed || slot.label === '') && (zeros || gone.length === slot.reads.length || this.#loops(line, slot, gone))) this.#annotate(line);
     // A `let` keeps its clock, for those that read it.
-    const l = line?.index === undefined || slot.label !== '' ? undefined : typeOf(this.#shape.lets[line.index]!);
+    const l = line?.index === undefined || slot.label !== '' ? undefined : this.#shape.lets[line.index]!;
     this.#put(slot, text, slot.reads.filter((r) => !gone.includes(r)), slot.delayed || l?.clock === 'sample');
   }
 
   /** The clock of a read when it has ticks. `''`: it is not known. */
   #clockOf({ name }: Reading): string | undefined {
-    const l = this.#shape.lets.find(({ names }) => names.includes(name));
-    const kind: Kind | undefined = l ? typeOf(l) : this.#shape.inputs.find((i) => i.name === name);
-    if (kind?.ty === undefined) return '';
+    const { lets, inputs } = this.#shape;
+    const index = lets.findIndex(({ names }) => names.includes(name));
+    const kind: Kind | undefined = lets[index] ?? inputs.find((i) => i.name === name);
+    if (kind?.clock === undefined) return this.#constant(index) ? undefined : '';
     return kind.clock === 'param' || kind.clock === 'init' ? undefined : kind.clock;
+  }
+
+  /** A `let` of constants alone has no clock, and one of a flow with an error may only not be known. */
+  #constant(index: number): boolean {
+    const l = this.#shape.lets[index];
+    if (!l || l.clock !== undefined || l.value.kind !== 'expr') return false;
+    const { from, to } = this.#range(l.value.span);
+    return !this.#source.slice(from, to).includes('~') && l.value.reads.every((r) => {
+      const above = this.#shape.lets.findIndex(({ names }) => names.includes(r.name));
+      return above >= 0 && above < index && this.#constant(above);
+    });
   }
 
   #typeOfRead(read: Reading): string | undefined {
     const l = this.#shape.lets.find(({ names }) => names.includes(read.name));
     if (l && l.names.length > 1) return undefined;
-    const kind: Kind | undefined = l ? typeOf(l) : this.#shape.inputs.find((i) => i.name === read.name);
+    const kind: Kind | undefined = l ?? this.#shape.inputs.find((i) => i.name === read.name);
     const [field] = read.shape?.fields ?? [];
     return field === undefined ? kind?.ty : kind?.fields?.find(([n]) => n === field)?.[1];
   }
@@ -736,9 +748,10 @@ class Draft {
     const l = this.#shape.lets[line.index]!;
     const [from, to] = [this.#range(l.name_span).to, this.#range(l.value.span).from];
     if (/^\s*:/.test(this.#source.slice(from, to))) return true;
-    const { ty = 'F32' } = typeOf(l);
-    if (!(ty in ZERO) && !this.#knows(ty)) return false;
-    if (!this.#edits.some((e) => e.from === from && e.to === from)) this.#edits.push({ from, to: from, insert: `: ${ty}` });
+    const { ty = 'F32' } = l;
+    const words = ty in ZERO ? ty : this.#saying(ty);
+    if (words === undefined) return false;
+    if (!this.#edits.some((e) => e.from === from && e.to === from)) this.#edits.push({ from, to: from, insert: `: ${words}` });
     return true;
   }
 
@@ -750,10 +763,14 @@ class Draft {
     this.#edits.push({ from: to, to: to + words.length, insert: '' });
   }
 
-  /** Whether the file can say this type. */
-  #knows(ty: string): boolean {
+  /** How the file says a type that the compiler gives with the path of its module, when it can. */
+  #saying(ty: string): string | undefined {
+    const [module, name] = cut(ty);
     const { items, uses } = namesOf(this.#source);
-    return items.some((i) => i.name === ty) || uses.some((u) => u.module !== '' && u.names.includes(ty));
+    if (module === '') return items.some((i) => i.name === name) ? name : undefined;
+    if (uses.some((u) => u.module === module && u.names.includes(name))) return name;
+    const [above, last] = cut(module);
+    return uses.some((u) => u.module === above && u.names.includes(last)) ? `${last}.${name}` : undefined;
   }
 
   /** `^name` for the first argument of a delay that stands above it. */
@@ -953,7 +970,7 @@ class Draft {
     });
     if (lets.length === 0 && !alone && pieces.size > 0) {
       // The body was on one line.
-      const [open, close] = [this.#range(this.#shape.body_span).from + 1, this.#range(this.#shape.body_span).to - 1];
+      const [open, close] = [this.#range(this.#shape.body_span!).from + 1, this.#range(this.#shape.body_span!).to - 1];
       const end = this.#range(output!.span).to;
       this.#edits.unshift({ from: open, to: start, insert: '\n' });
       this.#edits.push({ from: start, to: start, insert: indent }, { from: end, to: close, insert: `\n${/^\s*/.exec(head)![0]}` });

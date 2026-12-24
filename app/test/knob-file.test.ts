@@ -5,7 +5,7 @@ import { readKnobFile, writeKnobFile } from '../src/project/knob-file.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
 import { readKnobs, readTable } from '../src/audio/table.ts';
 import { withDefault } from '../src/wiring/knobs.ts';
-import { audition, example, request, single } from './compiler.ts';
+import { audition, check, example, request, single } from './compiler.ts';
 import type { Page } from './page.ts';
 import { openPage } from './page.ts';
 
@@ -101,8 +101,7 @@ pub flow m(
   @param(min: 0.0, max: 1.0, default: 1.0 / 2.0) half: F32 at param,
 ) -> F32 at sample { a }
 `);
-  const { flows } = request({ cmd: 'check', files, flows: true });
-  const flow = flows![0]!;
+  const flow = check(files).shapes[0]!;
   const knobs = readKnobs(readTable(new WebAssembly.Module(audition(files, flow.path))).flows[0]!);
   const text = (id: string, value: number) => withDefault(flow, knobs.find((k) => k.id === id)!, files, value)?.text;
   for (const [id, value, want] of [

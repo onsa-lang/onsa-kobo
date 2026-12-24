@@ -3,9 +3,8 @@
 // The pinned commit is in onsalang.json. The clone given (or ../onsalang beside this repository) is
 // only read: the sources are copied to compiler/onsalang and built there. The result is compiler/out,
 // which git ignores (docs/design/onsalang.md says why it is never committed).
-// The patches in compiler/patches are put on the sources: what is proposed to onsalang and not there yet (KD-20).
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const here = import.meta.dirname;
@@ -39,10 +38,8 @@ if (!has()) {
   git('fetch', '--quiet', '--depth', '1', repository, commit);
 }
 git('checkout', '--quiet', '--detach', '--force', commit);
-// Also the files that a patch made the last time. What git ignores there, the results of cargo, stays.
+// Also what an older version of this script put there with a patch. What git ignores, the results of cargo, stays.
 git('clean', '--quiet', '-fd');
-const patches = readdirSync(join(here, 'patches')).filter((p) => p.endsWith('.patch')).sort();
-for (const patch of patches) git('apply', join(here, 'patches', patch));
 
 console.log('building (a few minutes the first time)');
 const target = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(source, 'target');
@@ -50,6 +47,7 @@ run('cargo', ['web'], { cwd: source, env: { ...process.env, CARGO_TARGET_DIR: ta
 
 mkdirSync(out, { recursive: true });
 copyFileSync(join(target, 'wasm32-unknown-unknown/web/onsa_web.wasm'), join(out, 'onsa_web.wasm'));
-copyFileSync(join(source, 'crates/onsa_web/onsa_web.js'), join(out, 'onsa_web.js'));
-writeFileSync(join(out, 'commit'), [commit, ...patches].join('\n') + '\n');
-console.log(`compiler/out: ${(statSync(join(out, 'onsa_web.wasm')).size / 1e6).toFixed(1)} MB, onsalang ${[commit.slice(0, 9), ...patches].join(' + ')}`);
+// onsa_state.js moves the state of a flow that sounds into its new version. Nothing uses it yet (stage 3).
+for (const part of ['onsa_web.js', 'onsa_state.js']) copyFileSync(join(source, 'crates/onsa_web', part), join(out, part));
+writeFileSync(join(out, 'commit'), `${commit}\n`);
+console.log(`compiler/out: ${(statSync(join(out, 'onsa_web.wasm')).size / 1e6).toFixed(1)} MB, onsalang ${commit.slice(0, 9)}`);

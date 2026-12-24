@@ -21,8 +21,8 @@ export interface Answer {
   diagnostics?: Diagnostic[];
   files?: Record<string, Uint8Array<ArrayBuffer>>;
   interface?: Interface;
-  /** What `flows` of `check` asks for (compiler/patches, KD-20). */
-  flows?: FlowShape[];
+  /** What `flows` of `check` asks for. `shapesOf` makes of it what the app works with. */
+  flows?: FlowAnswer[];
 }
 
 /** Lines and columns count from 1; a column counts Unicode scalar values, and the end is not included. */
@@ -52,8 +52,28 @@ export interface Fix {
 /** `[line, col, end_line, end_col]`, counted as in `Span`. */
 export type At = [number, number, number, number];
 
-/** A flow as it is written, also when its code has errors. What is not known is absent. */
-export interface FlowShape {
+/** A flow as the compiler says it (onsalang S-1530), also when its code has errors. What is not known, not true or empty is absent. */
+export interface FlowAnswer extends FlowHead {
+  lets: (LetHead & { value: BoxAnswer[] })[];
+  output?: BoxAnswer[];
+}
+
+/** One call, or the whole of an expression. The first of a list is the whole value, and the calls in it follow. */
+export interface BoxAnswer {
+  span: At;
+  /** `flow`, `delay` or `expr`. Another one is to be taken as `expr`. */
+  kind: string;
+  name?: string;
+  flow?: string;
+  out?: Omit<PortShape, 'name'>;
+  args?: ArgAnswer[];
+  modifiers?: { name: string; span: At; args?: ArgAnswer[] }[];
+  /** Those of the calls in it are not among them. */
+  reads?: ReadShape[];
+}
+export interface ArgAnswer { span: At; port?: PortShape; reads?: ReadShape[] }
+
+interface FlowHead {
   path: string;
   file: string;
   name: string;
@@ -61,16 +81,22 @@ export interface FlowShape {
   /** From its first attribute. */
   span: At;
   name_span: At;
-  /** With its braces. */
-  body_span: At;
+  /** With its braces. Absent when `read` is false. */
+  body_span?: At;
   /** False when the body has an error of the syntax: `lets` is then empty, and there is no `output`. */
   read: boolean;
   out: Omit<PortShape, 'name'>;
   inputs: (PortShape & { span: At })[];
-  lets: { names: string[]; span: At; name_span: At; ty?: string; clock?: string; fields?: [string, string][]; value: ValueShape }[];
+}
+interface LetHead { names: string[]; span: At; name_span: At; ty?: string; clock?: string }
+
+/** A flow for the diagram: one box for each `let`. */
+export interface FlowShape extends FlowHead {
+  lets: (LetHead & { fields?: [string, string][]; value: ValueShape })[];
   output?: ValueShape;
 }
 
+/** A type of another module has the path of the module in front, `parts.Wide`, whatever the file calls it. */
 export interface PortShape {
   name: string;
   ty?: string;
@@ -79,10 +105,10 @@ export interface PortShape {
   fields?: [string, string][];
 }
 
-/** Another `kind` than these is to be taken as `expr`. */
+/** The reads are all those in it, also of the calls inside. */
 export type ValueShape = { span: At } & (
-  | { kind: 'flow'; name: string; flow?: string; out?: Omit<PortShape, 'name'>; args: ArgShape[]; modifiers?: ModifierShape[] }
-  | { kind: 'delay'; name: string; args: ArgShape[]; modifiers?: ModifierShape[] }
+  | { kind: 'flow'; name: string; flow?: string; out?: Omit<PortShape, 'name'>; args: ArgShape[]; modifiers: ModifierShape[] }
+  | { kind: 'delay'; name: string; args: ArgShape[]; modifiers: ModifierShape[] }
   | { kind: 'expr'; reads: ReadShape[] }
 );
 export interface ArgShape { span: At; port?: PortShape; reads: ReadShape[] }
@@ -91,8 +117,11 @@ export interface ModifierShape { name: string; span: At; args: ArgShape[] }
 export interface ReadShape {
   name: string;
   fields?: string[];
+  /** With its fields and its `^`. */
   span: At;
+  /** Heard a tick or more later. */
   back?: boolean;
+  /** It is the whole of its argument or value. */
   whole?: boolean;
 }
 

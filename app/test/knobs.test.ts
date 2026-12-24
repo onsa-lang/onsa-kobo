@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { audition, example, request } from './compiler.ts';
+import { audition, check, example } from './compiler.ts';
 import { attributeOf, numberOf, withKnobs } from '../src/wiring/knobs.ts';
 import { edit } from '../src/wiring/edit.ts';
 import type { Tree } from '../src/compiler/protocol.ts';
@@ -23,9 +23,9 @@ pub flow part(
   'main.onsa': main,
 });
 const shapes = (t: Tree) => {
-  const { diagnostics, flows } = request({ cmd: 'check', files: t, flows: true });
+  const { diagnostics, shapes: all } = check(t);
   assert.deepEqual(diagnostics, []);
-  return flows!;
+  return all;
 };
 const heard = (t: Tree, path = 'main.m') => withKnobs(shapes(t).find((s) => s.path === path)!, shapes(t), t);
 

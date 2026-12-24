@@ -4,7 +4,7 @@ import type { FromWorker, Query, Answer, ToWorker } from './protocol.ts';
 // `/compiler/` is compiler/out (compiler/build.mjs).
 const PLACE = '/compiler/';
 
-interface Compiler { request(query: Query): Answer }
+interface Compiler { request(query: Query): Promise<Answer> }
 
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<ToWorker>) => void) | null;
@@ -28,7 +28,7 @@ compiler.catch(() => {});
 scope.onmessage = async ({ data: { id, query } }) => {
   let answer: Answer;
   try {
-    answer = (await compiler).request(query);
+    answer = await (await compiler).request(query);
   } catch (e) {
     answer = { exit: 101, error: `コンパイラを読み込めません: ${e instanceof Error ? e.message : String(e)}` };
   }

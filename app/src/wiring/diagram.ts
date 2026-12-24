@@ -1,7 +1,7 @@
 // The boxes and the wires of a flow, made from what the compiler says of its code (KD-11, KD-15). Nothing here
 // is kept: the code has the wiring, and the file of the layout has the places, by the id of a box.
 import { toRange } from '../compiler/places.ts';
-import type { FlowShape, PortShape, ReadShape, ValueShape } from '../compiler/protocol.ts';
+import type { FlowShape, ReadShape, ValueShape } from '../compiler/protocol.ts';
 
 export interface Box {
   /** The name of the `let` or of the input. `_out` for the output, `_0`, `_1` for a `let` without a name. */
@@ -52,9 +52,6 @@ export function idsOf(shape: FlowShape): (string | undefined)[] {
     first ?? (value.kind === 'expr' && value.reads.some((r) => r.whole) ? undefined : `_${nameless++}`));
 }
 
-/** What is known of the value of a `let`. While the flow has an error, that is only what the flow that it calls says. */
-export const typeOf = (l: FlowShape['lets'][number]): Omit<PortShape, 'name'> => (l.ty === undefined && l.value.kind === 'flow' && l.value.out ? l.value.out : l);
-
 /** Which outlet a read is of, when the `outs` are those of the box of its name. */
 export function outletOf(outs: readonly Outlet[], names: readonly string[], read: ReadShape): number {
   if (names.length > 1) return names.indexOf(read.name) + 1;
@@ -87,7 +84,7 @@ export function diagramOf(shape: FlowShape, source: string): Diagram {
       made.calls = value.name;
       if (value.kind === 'flow' && value.flow !== undefined) made.flow = value.flow;
       value.args.forEach((a, i) => inlet(a.port?.name ?? (value.kind === 'delay' ? DELAY_INLETS[value.name]?.[i] : undefined) ?? String(i + 1), text(a.span), a.reads));
-      for (const m of value.modifiers ?? []) for (const a of m.args) inlet(`.${m.name}~`, text(a.span), a.reads);
+      for (const m of value.modifiers) for (const a of m.args) inlet(`.${m.name}~`, text(a.span), a.reads);
     } else if (value) {
       inlet('', text(value.span), value.reads);
     }
@@ -106,7 +103,7 @@ export function diagramOf(shape: FlowShape, source: string): Diagram {
     if (id === undefined) continue;
     const known = l.value.kind === 'flow' || l.value.kind === 'delay' ? l.value.kind : 'expr';
     const made = box(id, known, l.names.join(', ') || '_', l.value);
-    const { clock, fields = [] } = typeOf(l);
+    const { clock, fields = [] } = l;
     made.outs.push(outlet('', clock), ...(l.names.length > 1 ? l.names : fields.map(([name]) => name)).map((n) => outlet(n, clock)));
     for (const n of l.names) names.set(n, { box: made, all: l.names });
   }

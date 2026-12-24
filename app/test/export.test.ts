@@ -8,11 +8,11 @@ import { FlowRunner } from '../src/audio/runner.ts';
 import { readTable } from '../src/audio/table.ts';
 import { exportQuery, formsOf } from '../src/compiler/export.ts';
 import type { Tree } from '../src/compiler/protocol.ts';
-import { audition, example, request, single } from './compiler.ts';
+import { audition, check, example, request, single } from './compiler.ts';
 
 function make(files: Tree, path: string, name: string) {
-  const { flows } = request({ cmd: 'check', files, flows: true });
-  const answer = request(exportQuery(flows!.find((f) => f.path === path)!, files, formsOf(files['onsa.toml']!).find((f) => f.name === name)!));
+  const { shapes } = check(files);
+  const answer = request(exportQuery(shapes.find((f) => f.path === path)!, files, formsOf(files['onsa.toml']!).find((f) => f.name === name)!));
   assert.ok(answer.files, JSON.stringify(answer));
   return answer.files;
 }
@@ -115,8 +115,8 @@ flow three(k: F32 at param) -> F32 at sample { k }
   const module = new WebAssembly.Module(make(plain, 'main.two', 'wasm')['t_t.wasm']!);
   assert.deepEqual(readTable(module).flows.map((f) => f.name), ['t_two']);
   assert.ok(!WebAssembly.Module.exports(module).some((e) => e.name.includes('half')));
-  const { flows } = request({ cmd: 'check', files: plain, flows: true });
-  const answer = request(exportQuery(flows!.find((f) => f.path === 'main.three')!, plain, formsOf('')[0]!));
+  const { shapes } = check(plain);
+  const answer = request(exportQuery(shapes.find((f) => f.path === 'main.three')!, plain, formsOf('')[0]!));
   assert.deepEqual(answer.diagnostics?.map((d) => d.code), ['E0809']);
 
   const toml = `${plain['onsa.toml']}

@@ -20,7 +20,7 @@ npm start
 `http://localhost:5170/` を Chrome で開く。
 
 - `npm run compiler` は、決めたコミットの onsalang からコンパイラを作る。初めは数分かかる。隣の `../onsalang` に手元の clone があれば、そこからコミットを読む（読むだけで、変えない）。別の場所なら `npm run compiler -- <場所>`。
-- 新しい版にする時は、`git pull` の後に `npm ci --ignore-scripts`。`compiler/onsalang.json` か `compiler/patches/` が変わっていれば `npm run compiler` も。
+- 新しい版にする時は、`git pull` の後に `npm ci --ignore-scripts`。`compiler/onsalang.json` が変わっていれば `npm run compiler` も。
 - コードの面のキー: 候補は Enter か Tab で入れ、Ctrl+P で呼ぶ（開いている間は Ctrl+N で次、Ctrl+P で前）。⌘.（Ctrl+.）で修正候補を当てる。上の「vim」で vim のキーになる。
 - ウィンドウは格子に並ぶ。間の線を引いて大きさを変え、帯を引いてほかのウィンドウの上で放すと場所が変わる。「格子に並べる」を切ると、好きな場所に置ける。
 - 一覧の「flow」の ＋ で、空の flow ができて図で開く。「＋ 箱」でほかの flow を子に入れ、線でつなぐと、全体が一つの flow になる。同じ色の印が同じ flow で、子のウィンドウには親の名前が出る。「＋ 入力」で、つまみや鍵盤などの入力を足し、箱を選ぶと名前と範囲を変えたり、消したりできる。

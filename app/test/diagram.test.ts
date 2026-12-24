@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { Checker } from '../src/compiler/checker.ts';
-import type { FlowShape, Tree } from '../src/compiler/protocol.ts';
+import type { Answer, FlowShape, Tree } from '../src/compiler/protocol.ts';
 import { LAYOUT } from '../src/host/paths.ts';
 import { readLayout } from '../src/project/layout.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
@@ -9,7 +9,7 @@ import { arrange } from '../src/wiring/arrange.ts';
 import { diagramOf, follow, inletAt, outletAt, sizeOf } from '../src/wiring/diagram.ts';
 import type { Places } from '../src/wiring/diagram.ts';
 import { Router } from '../src/wiring/route.ts';
-import { example, request } from './compiler.ts';
+import { check, example, request } from './compiler.ts';
 import type { Page } from './page.ts';
 import { editorIn, openPage } from './page.ts';
 
@@ -60,7 +60,7 @@ pub flow main_patch(
 };
 const edited = (from: string, to: string): Tree => ({ ...files, 'main.onsa': files['main.onsa'].replace(from, to) });
 function shapeOf(tree: Tree, path = 'main.main_patch'): FlowShape {
-  return request({ cmd: 'check', files: tree, flows: true }).flows!.find((f) => f.path === path)!;
+  return check(tree).shapes.find((f) => f.path === path)!;
 }
 const drawn = (tree: Tree = files) => diagramOf(shapeOf(tree), tree['main.onsa']!);
 const ends = (tree?: Tree) => {
@@ -126,7 +126,7 @@ test('a box keeps its place while its name is typed', () => {
 
 test('in the examples no wire crosses a box, and hardly one another', () => {
   const tree = example('first');
-  for (const shape of request({ cmd: 'check', files: tree, flows: true }).flows!) {
+  for (const shape of check(tree).shapes) {
     const { boxes, wires } = diagramOf(shape, tree[shape.file]!);
     const places = arrange({ boxes, wires }, {});
     const rects = new Map(boxes.map((b) => [b.id, { ...places[b.id]!, ...sizeOf(b) }]));
@@ -310,8 +310,10 @@ test('a diagram that was open with a broken flow gets its places when it is mend
 
 test('a compiler of the version before is told', async () => {
   const told: (string | undefined)[] = [];
-  const answer = { exit: 2, error: 'unknown field `flows`, expected `files` or `path` at line 1' };
-  await new Checker({ request: async () => answer }, () => files, (r) => told.push(r.failure)).now();
+  // The patch of before gave one value for a `let`.
+  const answer = request({ cmd: 'check', files, flows: true });
+  const before = { ...answer, flows: answer.flows!.map((f) => ({ ...f, lets: f.lets.map((l) => ({ ...l, value: l.value[0] })) })) } as unknown as Answer;
+  await new Checker({ request: async () => before }, () => files, (r) => told.push(r.failure)).now();
   assert.match(told[0]!, /npm run compiler/);
 });
 
