@@ -1098,6 +1098,8 @@ ${more}  let osc = tone~(${hz} * 1.0)
       return `4 秒。音が間に合わなかったのは ${times(before, after)}`;
     }],
     ['ミキサーのフェーダー、M、S が効き、大きさの棒が動く', async () => {
+      // The step before has turned a knob of the song, and the question about it would wait for a hand.
+      await discard(app, root);
       find('header button', '曲の見本').click();
       await until('曲が開きません', () => root.querySelector('.window[aria-label="song.song"] .cm-instance') !== null);
       const code = () => app.source('song.onsa')!;
