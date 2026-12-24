@@ -10,4 +10,5 @@
 - コンパイラの `.wasm` をコミットしない（理由は `docs/design/onsalang.md`）。
 - このリポジトリは公開なので、非公開のリポジトリの名前と中身を書かない。
 - `app/` の作りは `docs/design/app.md`。push の前に、`app/` で `npm run check` と `npm test` を通す。
+- 画面は後で Onsa に替えるかもしれない（KD-23）。状態と操作は `app/src/ui/` の外に置き、`ui/` は映して呼ぶだけにする。`ui/` の外から DOM と CodeMirror に触らない。
 - 動く物に入る依存を足すときは、KD-3 の表に名前、数、理由を書く。

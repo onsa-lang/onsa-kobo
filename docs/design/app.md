@@ -37,9 +37,49 @@ main ──> 全部と host/browser
 | `src/wiring/family.ts` | どの flow がどれを中に持つか。コンパイラの答えから毎回読む |
 | `src/ui/wiring-face.ts` | ウィンドウの図の面。箱の道具、見える大きさ、手の動きをコードに書く所。ページに頼む物は `Site` にまとめた |
 | `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、GUI の面）と、ファイルの物 |
+| `src/compiler/shapes.ts` | コンパイラの `flows` の答えを、図の使う形（`FlowShape`、`let` ごとに箱一つ）に直す。答えの形を知るのは、ここと `protocol.ts` だけ |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
 | `src/compiler/export.ts` | flow 一つを書き出すための要求。`onsa.toml` から、書き出せる形を並べる |
 | `src/project/fixes.ts` | 修正候補を当てる。検査した時の字と違えば、何もしない |
+
+## 画面を後で替えるための境目
+
+画面は当面 TypeScript で書き、後で flow の GUI から段階的に Onsa へ替えられるようにしておく（[KD-23](../decisions/KD-23.md)）。新しく書く物は次に従う。
+
+- 状態と操作は `ui/` の外に置く。`ui/` は、状態を映し、手の動きを操作の呼び出しに変えるだけにする。
+- `ui/` の外は、DOM、CodeMirror、`ui/` のファイルを知らない。`test/layers.test.ts` が確かめる。
+- 境目を渡る値は、数、字、並び、欄だけの物にする。
+
+### `ui/` に残っている、画面以外の判断
+
+2026-12-24 に読んで数えた物。まとめて直さず、その所を触る時に外へ出す。
+
+| 所 | 残っている判断 | 触る見込み |
+|---|---|---|
+| `app.ts` の `#checked`・`#rebuild`・`#sourceOf`・`#heardOf`・`#hear`・`#changed`・`#swap`・`#round` | いつ検査し、いつ音を作り直し、どの順に作るか。鳴らす物をどのコードから作るか | 段 3（途切れない差し替え）で必ず触る。先に外へ出すと、画面無しで試せる |
+| `app.ts` の `#models`・`#model`・`#keepKnobs`・`#asDefault` | flow ごとの実体と、つまみの値の持ち主。`default` への書き込み | 段 3 |
+| `app.ts` の `open`・`save`・`refresh`・`#renameFile`・`#newFlow`・`export` | プロジェクトを開く、保存する、名前を変える、書き出す手順。`confirm` と `prompt` の問いが中に混ざる | その操作を直す時 |
+| `app.ts` の `#windows`・`#grid`・`#keepPlaces`・`#arrange`・`#left` | どのウィンドウが開いていて、どこにあり、何をファイルに残すか | 配置を直す時（KD-18） |
+| `app.ts` の `fix`・`#mended`、`code-pane.ts` の `atCursor`・`format` | 修正候補の選び方と取り消し、整形 | 段 3（LSP の要求を使う時） |
+| `app.ts` の `#children`・`#hues`・`#drawFamily` | flow の親子と色 | 親子の見せ方を直す時 |
+| `wiring-face.ts` の `#step` | 検査を待ち、図の操作をコードに当て、ほかのファイルを付いて行かせ、鳴らす手順 | 段 3 |
+| `wiring-face.ts` の `#portsOf`・`#rangeOf`・`#drawChoice` | 箱のつまみの一覧、入力の範囲、足せる flow の選び方 | 箱の GUI の面を替える時 |
+| `wiring-face.ts` の `draw`・`#seen`・`#kept` | 箱の場所を、コードの変化に付いて行かせる | 図を直す時 |
+| `keyboard.ts` の `noteOn`・`noteOff`・`held` | MIDI の値の作り方と、どの鍵が押されているか | flow の GUI を替える時 |
+| `knob.ts` の `toPlace`・`fromPlace`・`show` | つまみの角度と値の換算、数の見せ方 | flow の GUI を替える時 |
+| `grid.ts`・`free-place.ts`・`highlight.ts` | 画面を知らない計算だけのファイル。置き場が `ui/` なだけ | 移すだけでよい |
+
+`window/flow-window.ts`、`wiring/`、`project/`、`compiler/`、`audio/` は、今も画面を知らない。
+
+### flow の GUI の面を差し替える時に効く点
+
+境目は `gui-face.ts` の `guiFace(window, hands)` と、それが返す `GuiFace`（`element`・`update`・`key`・`release`）。受け取る値は `FlowWindow` の `table`（`FlowTable`）、`knobs`、`value`、`signal`、`sounding`、呼ぶ操作は `turn`、`send`、`choose` で、これらは画面を知らない。次は画面の側に依っている。
+
+- `GuiFace.element` は `HTMLElement`。`window-view.ts` がそのまま面に置く。Onsa の画面が何を描くにしても、置く場所として要素を一つ渡す形に変えることになる。
+- `GuiFace.key` は `KeyboardEvent` を受け、`app.ts` の `key` が、カーソルが欄に無い時だけ渡す。渡すのを鍵の場所（`code`）と、押したか離したかだけにすれば、画面に依らない。
+- `KnobHands`（手を放した、`default` にする）の型は `ui/flow-knob.ts` にある。中身は `FlowWindow` と `Knob` だけなので、`window/` に移せる。
+- 値は、`FlowWindow.listen` の知らせの後に `update` が読み直す形で、変わった物は渡らない。毎コマ描く画面なら、この形で足りる。
+- つまみの部品（`flow-knob.ts`、`knob.ts`）は、図の箱の中の面（`box-face.ts`）と共用している。GUI の面だけを替えると、二通りのつまみが並ぶ。
 
 ## 気を付けること
 
@@ -60,6 +100,6 @@ main ──> 全部と host/browser
 
 ## テスト
 
-`npm test` は、本物のコンパイラと、別のスレッドの中の本物の処理器で、画面の操作から音の値までを通す。ブラウザは要らない。
+`npm test` は、本物のコンパイラと、別のスレッドの中の本物の処理器で、画面の操作から音の値までを通す。ブラウザは要らない。コンパイラは後から答えるので、テストでは別のスレッドに置き、答えまで待つ（`test/compiler.ts`）。
 
 Chrome だけが持つ物（Worker、AudioWorklet、時計、ブラウザの中のフォルダ）は、`http://localhost:5170/?check` を Chrome で開いて確かめる（`src/check.ts`）。見た目、手触り、手元のフォルダを選ぶ窓は、人が見る。
