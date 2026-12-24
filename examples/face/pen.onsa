@@ -1,9 +1,17 @@
-//! 描く命令の並び。画面を持つ側（Kobo）が、上から順に描く。仮の形（Kobo の docs/design/screen.md）。
-//! 1 語は F32。頭は、使った語の数、幅、高さ。後ろに「命令の番号、引数…」が続く。
+//! 画面の絵。`Pen` で描き、`done` でできる `Picture` を、画面の flow の `picture` の欄に出す。
+//! 数の並びの中身は、この部品と Kobo の間だけの物で、断り無く変わる。直に読み書きしない。
 
 use hand.Area
+use std.math.clamp
 
-pub const WORDS: U32 = 128
+/// 一枚の絵に使える語の数。足りない時は、Kobo が要る数を言う。線は 6 語、折れ線は一点に 2 語。
+pub const WORDS: U32 = 512
+
+/// 一コマの絵。
+pub type Picture = [F32; WORDS]
+
+/// 並びの形の番号。Kobo は、知らない番号の絵を描かずに、そう言う。
+const FORMAT: F32 = 1.0
 
 pub enum Ink { Quiet, Strong, Accent, Alarm }
 
@@ -17,19 +25,21 @@ rt fn number(ink: Ink) -> F32 {
 }
 
 pub struct Pen {
-  words: [F32; WORDS],
+  words: Picture,
   n: U32,
 }
 
 impl Pen {
   /// 画面の大きさ（点）。
   pub rt fn new(w: F32, h: F32) -> Pen {
-    var words: [F32; WORDS] = [0.0; WORDS]
-    words[1] = w
-    words[2] = h
-    Pen { words: words, n: 3 }
+    var words: Picture = [0.0; WORDS]
+    words[0] = FORMAT
+    words[2] = w
+    words[3] = h
+    Pen { words: words, n: 4 }
   }
 
+  /// 線一本。
   pub rt fn line(inout self, ink: Ink, ax: F32, ay: F32, bx: F32, by: F32) {
     self.put!([1.0, number(ink), ax, ay, bx, by])
   }
@@ -40,6 +50,28 @@ impl Pen {
   /// 弧。`wide` は線の太さ。角は一回りを 1 とし、真下から右回りに数える。
   pub rt fn arc(inout self, ink: Ink, cx: F32, cy: F32, r: F32, wide: F32, from: F32, to: F32) {
     self.put!([3.0, number(ink), cx, cy, r, wide, from, to])
+  }
+  /// 点を順につないだ折れ線。
+  pub rt fn polyline[const K: U32](inout self, ink: Ink, points: [[F32; 2]; K]) {
+    let from = self.long!(ink, K)
+    if from > 0 {
+      for i in 0 ..< K {
+        self.words[from + 2 * i] = points[i][0]
+        self.words[from + 2 * i + 1] = points[i][1]
+      }
+    }
+  }
+  /// 音の波形。`values` の -1 から 1 が、`a` の下から上になる。
+  pub rt fn wave[const K: U32](inout self, ink: Ink, a: Area, values: [F32; K]) {
+    let from = self.long!(ink, K)
+    if from > 0 {
+      let step = a.w / F32.from(K - 1)
+      let half = a.h * 0.5
+      for i in 0 ..< K {
+        self.words[from + 2 * i] = a.x + step * F32.from(i)
+        self.words[from + 2 * i + 1] = a.y + half - half * clamp(values[i], -1.0, 1.0)
+      }
+    }
   }
   /// `knob` 番目のつまみの値としての `v`。単位と桁は、画面を持つ側がほかのつまみと同じに書く。
   pub rt fn reading(inout self, ink: Ink, x: F32, y: F32, knob: U32, v: F32) {
@@ -54,6 +86,18 @@ impl Pen {
     self.put!([6.0, F32.from(knob), a.x, a.y, a.w, a.h])
   }
 
+  /// 折れ線の頭を書き、点の始まる所を返す。入り切らなければ 0。
+  rt fn long(inout self, ink: Ink, points: U32) -> U32 {
+    if points < 2 { return 0 }
+    let head = self.n
+    self.n = head + 3 + 2 * points
+    if self.n > WORDS { return 0 }
+    self.words[head] = 7.0
+    self.words[head + 1] = number(ink)
+    self.words[head + 2] = F32.from(points)
+    head + 3
+  }
+
   /// 入り切らない命令は描かれず、`done` の数が `WORDS` を超えて、画面を持つ側に分かる。
   rt fn put[const K: U32](inout self, ws: [F32; K]) {
     if self.n + K <= WORDS {
@@ -64,9 +108,9 @@ impl Pen {
     self.n = self.n + K
   }
 
-  pub rt fn done(self) -> [F32; WORDS] {
+  pub rt fn done(self) -> Picture {
     var ws = self.words
-    ws[0] = F32.from(self.n)
+    ws[1] = F32.from(self.n)
     ws
   }
 }

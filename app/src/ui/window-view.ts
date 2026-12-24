@@ -96,7 +96,7 @@ export function fileView(path: string, code: CodePane, around: Around): WindowVi
 }
 
 export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, code: CodePane, wiring: WiringFace, grouping: Grouping, around: Around): WindowView {
-  const gui = guiFace(model, around.knobs, around.sound, around.screen());
+  const gui = guiFace(model, around.knobs, around.sound, around.screen(), around.open);
   const face = (which: WindowFace, label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
   const hands = around.tables(code);
   const mixer = mixerFace(model, { ...around, workshop: hands.workshop, group: (box) => grouping.of(box)?.hue, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });

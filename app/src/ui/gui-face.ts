@@ -11,6 +11,7 @@ import type { KnobView } from './knob.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { alongLines, flowKnob } from './flow-knob.ts';
 import { h, put, set } from './dom.ts';
+import type { ScreenView } from './screen-view.ts';
 import { screenView } from './screen-view.ts';
 import { traceView } from './scope-view.ts';
 
@@ -23,11 +24,13 @@ export interface GuiFace {
   key(e: KeyboardEvent): boolean;
   /** The face is left. */
   release(): void;
+  /** Of the screen that the code has. */
+  readonly spent: ScreenView['spent'];
   /** The window goes away. */
   close(): void;
 }
 
-export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, own: Screen): GuiFace {
+export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, own: Screen, open: (file: string, line: number) => void): GuiFace {
   const element = h('div', { class: 'gui-face' });
   /** By section: what it was made from. One that stays the same keeps its elements, and what a hand holds in it. */
   const shown = new Map<string, string>();
@@ -84,7 +87,11 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
   const missing = h('span', { class: 'note' });
   const fold = h('button', { class: 'plain', onclick: () => { unfolded = !unfolded; drawFold(); } }, '自動の GUI');
   const folding = h('div', { class: 'folding' }, fold, missing);
+  /** Where the code nearly has a screen, or a knob in it (KT-46). */
+  const near = h('ul', { class: 'near' });
   const drawFold = () => {
+    put(near, ...own.near.map(({ text, file, line }) => h('li', {}, h('button', { class: 'plain', title: '押すと、コードのその行を見ます', onclick: () => open(file, line) }, text))));
+    set(near, { hidden: own.near.length === 0 });
     const under = own.there || own.coming;
     set(folding, { hidden: !under });
     set(automatic, { hidden: under && !unfolded });
@@ -97,7 +104,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
     put(missing, names.length > 0 && `上の画面に無い物: ${names.join('、')}`);
   };
   const screen = screenView(own, window, () => { for (const k of knobs) k.refresh(); }, () => hands.kept(window), drawFold);
-  put(element, screen.element, folding, automatic);
+  put(element, screen.element, near, folding, automatic);
   /** Makes a section again when it is of other things than before. */
   const fill = <T>(name: keyof typeof sections, items: readonly T[], make: (items: readonly T[]) => (Node | string)[]) => {
     const form = JSON.stringify(items);
@@ -138,6 +145,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
   for (const s of Object.values(sections)) set(s, { hidden: true });
   return {
     element,
+    spent: screen.spent,
     update,
     key: (e) => keyboards[0]?.key(e) ?? false,
     release,

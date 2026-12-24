@@ -1,6 +1,7 @@
 // The screen of a flow that is a flow itself (KD-23), as far as it is a matter of the code: which flow it is, and the
 // copy of the program in which it can be called from here. For the trial of docs/design/screen.md.
 import type { FlowShape, PortShape, Tree } from '../compiler/protocol.ts';
+import { childrenIn } from './family.ts';
 
 export interface Edge {
   files: Tree;
@@ -15,10 +16,44 @@ const moduleOf = (path: string) => path.slice(0, path.lastIndexOf('.'));
 const lastOf = (path: string) => path.slice(path.lastIndexOf('.') + 1);
 
 /** Its type says whose screen it is: it gets all the knobs of that flow in one input, and puts out a picture. */
-export function screenOf(flow: string, shapes: readonly FlowShape[]): FlowShape | undefined {
-  const all = shapes.filter((s) => s.inputs.some((i) => ownKnobs(i, flow)) && s.out.fields?.some(([name, ty]) => name === 'picture' && NUMBERS.test(ty)));
-  // A part of a screen may look the same.
-  return all.find((s) => s.name === `${lastOf(flow)}_face`) ?? all[0];
+export const screenOf = (flow: string, shapes: readonly FlowShape[]): FlowShape | undefined => screensOf(flow, shapes)[0];
+
+/** The first one is taken. */
+function screensOf(flow: string, shapes: readonly FlowShape[]): FlowShape[] {
+  const all = whole(shapes.filter((s) => s.inputs.some((i) => ownKnobs(i, flow)) && hasPicture(s)), shapes);
+  const named = all.find((s) => s.name === `${lastOf(flow)}_face`);
+  return named ? [named, ...all.filter((s) => s !== named)] : all;
+}
+
+const hasPicture = ({ out }: FlowShape) => out.fields?.some(([name, ty]) => name === 'picture' && NUMBERS.test(ty)) === true;
+
+/** Without the parts of others: one that is called may look the same. */
+function whole(some: FlowShape[], shapes: readonly FlowShape[]): FlowShape[] {
+  const called = new Set([...childrenIn(shapes).values()].flat());
+  return some.filter((s) => !called.has(s.path));
+}
+
+export interface NearScreen { text: string; file: string; line: number }
+
+/** What is seen nowhere, or does nothing, though it looks as if it was meant to (KT-46): nothing of it is an error. */
+export function nearScreens(flow: string, shapes: readonly FlowShape[]): NearScreen[] {
+  const own = lastOf(flow);
+  const at = ({ file, name_span: [line] }: FlowShape, text: string): NearScreen => ({ file, line, text });
+  const [screen, ...others] = screensOf(flow, shapes);
+  if (screen) {
+    const knobs = screen.inputs.find((i) => ownKnobs(i, flow))?.fields ?? [];
+    return [
+      ...others.map((s) => at(s, `${s.name} も ${own} の画面になれますが、出ているのは ${screen.name} です`)),
+      ...(screen.out.fields ?? []).filter(([name, ty]) => !ty.startsWith('[') && !knobs.some(([knob]) => knob === name))
+        .map(([name]) => at(screen, `${screen.name} の出力の ${name} は、${own} のつまみの名前ではないので、何も回しません`)),
+    ];
+  }
+  return whole([...shapes], shapes).flatMap((s) => {
+    const gets = s.inputs.some((i) => ownKnobs(i, flow));
+    const lists = (s.out.fields ?? []).filter(([, ty]) => NUMBERS.test(ty)).map(([name]) => name);
+    if (gets && (lists.length > 0 || s.name === `${own}_face`)) return [at(s, `${s.name} は、出力に picture という名前の絵の欄が無いので、${own} の画面になりません${lists.length > 0 ? `（あるのは ${lists.join('、')}）` : ''}`)];
+    return !gets && s.name === `${own}_face` ? [at(s, `${s.name} は、${own}.Params を param で受けていないので、${own} の画面になりません`)] : [];
+  });
 }
 
 const ownKnobs = ({ ty, clock }: PortShape, flow: string) => clock === 'param' && ty === `${flow}.Params`;

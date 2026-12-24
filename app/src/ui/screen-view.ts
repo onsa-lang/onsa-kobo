@@ -8,14 +8,20 @@ import { eachFrame } from './scope-view.ts';
 
 /** `--ink-0` to `--ink-3` in style.css: quiet, strong, accent, alarm. */
 const INKS = [0, 1, 2, 3];
-/** Words of each command, with its number. */
-const LENGTHS = [0, 6, 6, 8, 6, 5, 6];
-const HEAD = 3;
+/** The order of the numbers in a picture: `FORMAT` in the pen.onsa of the project has to be the same. */
+const FORMAT = 1;
+/** Words of each command, by its number. The last one goes on with two for each of its points. */
+const LENGTHS = [0, 6, 6, 8, 6, 5, 6, 3];
+const HEAD = 4;
+
+export interface Spent { frames: number; flow: number; drawn: number; drawing: number }
 
 export interface ScreenView {
   element: HTMLElement;
   /** Begins to run, or rests. */
   run(on: boolean): void;
+  /** Milliseconds of all the frames so far: the flow, and the drawing of those that were not the same as the one before. */
+  readonly spent: Readonly<Spent>;
 }
 
 /** `other`: there is another screen, or none. */
@@ -28,7 +34,10 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
   const element = h('section', { class: 'own-screen', hidden: true }, page, trouble);
   const pen = canvas.getContext('2d');
   let size = [1, 1] as [number, number];
-  let last = '';
+  /** What the paper shows: the words, and what else it was drawn with. */
+  let last = new Float32Array(0);
+  let look = '';
+  const spent: Spent = { frames: 0, flow: 0, drawn: 0, drawing: 0 };
 
   // ---- the hand ----
   let finger: number | undefined;
@@ -86,14 +95,17 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
 
   // ---- the picture ----
   const draw = (words: Float32Array) => {
-    const [used = 0, wide = 1, tall = 1] = words;
+    const [format, used = 0, wide = 1, tall = 1] = words;
+    if (format !== FORMAT) return say('絵の部品（pen.onsa）の版が、この Kobo と合いません。「画面の見本」の pen.onsa に替えてください');
     size = [Math.max(1, wide), Math.max(1, tall)];
     const width = canvas.clientWidth;
     const fine = width / size[0] * (globalThis.devicePixelRatio || 1);
     const colours = inks.map((i) => getComputedStyle(i).color);
-    const form = [words.join(), fine, colours, model.knobs.map((k) => k.label + k.unit)].join('|');
-    if (form === last) return;
-    last = form;
+    const now = [fine, colours, model.knobs.map((k) => k.label + k.unit)].join('|');
+    if (now === look && same(words, last)) return;
+    look = now;
+    last = words.slice();
+    spent.drawn++;
     set(canvas, { style: `width: ${size[0]}px; aspect-ratio: ${size[0]} / ${size[1]}` });
     if (pen && fine > 0) {
       Object.assign(canvas, { width: Math.round(size[0] * fine), height: Math.round(size[1] * fine) });
@@ -104,9 +116,14 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
     const end = Math.min(used, words.length);
     for (let at = HEAD; at < end;) {
       const op = words[at]!;
-      const length = LENGTHS[op];
+      const length = (LENGTHS[op] ?? 0) + (op === 7 ? 2 * words[at + 2]! : 0);
       // One that had no room was left out.
-      if (!length || at + length > words.length) break;
+      if (length === 0 || at + length > words.length) break;
+      if (op === 7) {
+        if (pen) path(pen, colours[words[at + 1]!] ?? colours[1]!, words, at + 3, at + length);
+        at += length;
+        continue;
+      }
       const [ink = 0, ...a] = words.subarray(at + 1, at + length);
       at += length;
       if (op === 6) slider(ink, a, left);
@@ -116,7 +133,15 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
       sliders.get(i)!.remove();
       sliders.delete(i);
     }
-    say(used > words.length ? `絵が ${words.length} 語に入り切らず、一部が出ていません（要るのは ${used} 語）` : undefined);
+    say(used > words.length ? `絵が ${words.length} 語に入り切らず、一部が出ていません。pen.onsa の WORDS を ${used} 以上にしてください` : undefined);
+  };
+  const path = (pen: CanvasRenderingContext2D, colour: string, words: Float32Array, from: number, to: number) => {
+    pen.strokeStyle = colour;
+    pen.lineWidth = 1.5;
+    pen.lineJoin = 'round';
+    pen.beginPath();
+    for (let at = from; at < to; at += 2) pen.lineTo(words[at]!, words[at + 1]!);
+    pen.stroke();
   };
   const stroke = (pen: CanvasRenderingContext2D, op: number, colour: string, a: number[]) => {
     const [x = 0, y = 0, c = 0, d = 0, e = 0, f = 0] = a;
@@ -148,17 +173,24 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
   const changed = () => {
     set(element, { hidden: !screen.there && screen.problem === undefined });
     set(page, { hidden: !screen.there });
-    last = '';
+    look = '';
     say(undefined);
     other();
   };
   const frames = eachFrame(() => {
-    const words = screen.frame(performance.now() / 1000);
-    if (words) draw(words);
+    const begin = performance.now();
+    const words = screen.frame(begin / 1000);
+    const between = performance.now();
+    if (!words) return;
+    draw(words);
+    spent.frames++;
+    spent.flow += between - begin;
+    spent.drawing += performance.now() - between;
   });
   let running = false;
   return {
     element,
+    spent,
     run(on) {
       if (on === running) return;
       running = on;
@@ -169,3 +201,5 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
     },
   };
 }
+
+const same = (a: Float32Array, b: Float32Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);

@@ -8,7 +8,8 @@ import { moveState } from '../audio/state.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
 import { readTable } from '../audio/table.ts';
 import { panicOf } from '../audio/voice.ts';
-import { edgeOf, screenOf } from '../wiring/screen.ts';
+import type { NearScreen } from '../wiring/screen.ts';
+import { edgeOf, nearScreens, screenOf } from '../wiring/screen.ts';
 import type { FlowWindow } from './flow-window.ts';
 import { sameTree } from './flow-window.ts';
 
@@ -55,9 +56,12 @@ export class Screen {
   #owed = 0;
   #last = NaN;
   #cell = new Float32Array(1);
+  #picture = new Float32Array(0);
   /** What the build was told last, by the number of the field. */
   #told: number[] = [];
   problem: string | undefined;
+  /** What is no screen, or turns nothing, and why. */
+  near: readonly NearScreen[] = [];
   /** The first one is being built. */
   coming = false;
 
@@ -106,6 +110,7 @@ export class Screen {
         const now = this.#source();
         if (!now || this.#from && sameTree(this.#from, now.files)) return;
         this.#from = now.files;
+        this.near = nearScreens(this.#model.flow, now.shapes);
         this.coming = !this.there && screenOf(this.#model.flow, now.shapes) !== undefined;
         if (this.coming) this.#eye.changed();
         await this.#build(now);
@@ -160,7 +165,7 @@ export class Screen {
     this.#touches.push(((['move', 'down', 'up'].indexOf(kind) << 30) | (quarter(x) << 15) | quarter(y)) >>> 0);
   }
 
-  /** Goes on to this time, in seconds, and gives the picture of then. */
+  /** Goes on to this time, in seconds, and gives the picture of then. The next one is written over it. */
   frame(now: number): Float32Array | undefined {
     if (!this.#built || !this.#model.table) return undefined;
     this.#owed = Math.min(MOST, this.#owed + (Number.isNaN(this.#last) ? 1 : (now - this.#last) * RATE));
@@ -170,7 +175,9 @@ export class Screen {
     this.#owed = Math.max(0, this.#owed - due);
     for (let i = 0; i < due; i++) if (!this.#tick(this.#touches.splice(0))) return undefined;
     const { at, count } = this.#built.outs.get('picture')!;
-    return Float32Array.from({ length: count }, (_, i) => this.#read(at + i));
+    if (this.#picture.length !== count) this.#picture = new Float32Array(count);
+    this.#built.runner.readAcross(at, this.#picture);
+    return this.#picture;
   }
 
   #tick(touches: number[]): boolean {
@@ -221,7 +228,7 @@ export class Screen {
   }
 
   #read(channel: number): number {
-    this.#built!.runner.readOutput(channel, this.#cell, 1);
+    this.#built!.runner.readAcross(channel, this.#cell);
     return this.#cell[0]!;
   }
 }

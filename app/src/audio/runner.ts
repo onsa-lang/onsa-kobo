@@ -192,6 +192,14 @@ export class FlowRunner {
     }
   }
 
+  /** The first frame of many channels, from this one on: an array in one sample. */
+  readAcross(channel: number, to: Float32Array): void {
+    for (let i = 0; i < to.length; i++) {
+      const { ty, at } = this.outputs[channel + i]!;
+      to[i] = ty === 'F32' ? this.#floats[at / 4]! : read(this.#view, ty, at);
+    }
+  }
+
   /** The events that the last call of `process` put out, in their order. */
   readEvents(heard: (frame: number, value: number) => void): void {
     const out = this.#table.events_out;

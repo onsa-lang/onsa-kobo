@@ -4,6 +4,7 @@ import type { CheckResult } from '../compiler/checker.ts';
 import { DEFAULT_WAIT } from '../compiler/checker.ts';
 import { Completer } from '../compiler/complete.ts';
 import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
+import { namesOf } from '../compiler/names.ts';
 import { STD, declared, isStd, lookAt, rangeIn, stdText } from '../compiler/look.ts';
 import type { Form } from '../compiler/export.ts';
 import { exportQuery, formsOf } from '../compiler/export.ts';
@@ -15,6 +16,7 @@ import type { Mended } from '../project/fixes.ts';
 import type { GridColumn, Placed, Target } from '../project/layout.ts';
 import { LayoutFile, keyOf } from '../project/layout.ts';
 import type { KnobHands } from './flow-knob.ts';
+import type { GuiFace } from './gui-face.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
@@ -82,7 +84,7 @@ export class App {
   #compiler: Pick<CompilerClient, 'request'>;
   #makeEditor: MakeEditor;
   #shelf: Shelf;
-  /** Files that a project can take over from the example of a song. */
+  /** Files that a project can take over from the examples. */
   #ready: Tree = {};
   #completer = new Completer(() => this.#project?.tree() ?? {});
   #vim = kept(VIM_KEY) === 1;
@@ -145,8 +147,9 @@ export class App {
     this.#compiler = compiler;
     this.#makeEditor = makeEditor;
     this.#shelf = shelf;
-    void shelf.examples().then(({ song = {} }) => {
-      this.#ready = Object.fromEntries(Object.entries(song).filter(([path]) => path !== MANIFEST && path !== SONG && path !== 'song.onsa'));
+    void shelf.examples().then(({ song = {}, face = {} }) => {
+      const own = [MANIFEST, SONG, 'song.onsa', 'tone.onsa', 'tone_face.onsa'];
+      this.#ready = Object.fromEntries([...Object.entries(song), ...Object.entries(face)].filter(([path]) => !own.includes(path)));
       this.#drawSidebar();
     }, console.error);
     // Without it the words of std are missing, and nothing else.
@@ -264,6 +267,11 @@ export class App {
     return { took: this.#check.took, wait: this.#live.wait };
   }
 
+  /** What the screen of the flow in front has cost so far. */
+  get screenTimes(): GuiFace['spent'] | undefined {
+    return this.#views.get(this.#front ?? '')?.flow?.gui.spent;
+  }
+
   async save(): Promise<void> {
     const project = this.#project;
     if (!project) return;
@@ -286,10 +294,18 @@ export class App {
     });
   }
 
-  /** One of the files of the song that goes well in another project too: a sequencer, the clocks, a mixer. */
+  /** One of the files of the examples that goes well in another project too: a sequencer, a mixer, the pen of a screen. What it uses comes along. */
   async #takePart(path: string): Promise<void> {
     await this.#attempt('部品を足せません', async () => {
-      await this.#project!.create(path, this.#ready[path]);
+      const project = this.#project!;
+      const wanted = [path];
+      for (const file of wanted) {
+        for (const { module } of namesOf(this.#ready[file]!).uses) {
+          const other = `${module.replaceAll('.', '/')}.onsa`;
+          if (this.#ready[other] !== undefined && !project.file(other) && !wanted.includes(other)) wanted.push(other);
+        }
+      }
+      for (const file of wanted.reverse()) await project.create(file, this.#ready[file]);
       this.openFile(path);
     });
   }
@@ -1052,7 +1068,7 @@ export class App {
   #readyParts(project: Project): HTMLElement | false {
     const free = Object.entries(this.#ready).filter(([path]) => !project.file(path));
     if (free.length === 0) return false;
-    const choice = h('select', { 'aria-label': '見本の部品を足す', title: '曲の見本のファイルを、このプロジェクトに写す', onchange: () => {
+    const choice = h('select', { 'aria-label': '見本の部品を足す', title: '見本のファイルを、それが使う物と一緒に、このプロジェクトに写す', onchange: () => {
       const path = choice.value;
       choice.value = '';
       if (path) void this.#takePart(path);

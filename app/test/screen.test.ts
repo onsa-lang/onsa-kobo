@@ -5,7 +5,7 @@ import type { Tree } from '../src/compiler/protocol.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
 import { Project } from '../src/project/project.ts';
 import { SongFile } from '../src/project/song-file.ts';
-import { edgeOf, screenOf } from '../src/wiring/screen.ts';
+import { edgeOf, nearScreens, screenOf } from '../src/wiring/screen.ts';
 import { Live } from '../src/window/live.ts';
 import { check, example, request } from './compiler.ts';
 import { NodeAudio, peak } from './node-audio.ts';
@@ -47,11 +47,23 @@ async function screen(files: Tree = example('face')) {
 }
 const near = (a: number, b: number) => assert.ok(Math.abs(a / b - 1) < 1e-4, `${a} is not ${b}`);
 
+/** The heights of the boxes and of the points of the lines. */
+function drawn(words: Float32Array) {
+  const [bars, lines]: [number[], number[][]] = [[], []];
+  for (let at = 4; at < words[1]!;) {
+    const op = words[at]!;
+    if (op === 2) bars.push(words[at + 5]!);
+    if (op === 7) lines.push(Array.from({ length: words[at + 2]! }, (_, i) => words[at + 4 + 2 * i]!));
+    at += op === 7 ? 3 + 2 * words[at + 2]! : [0, 6, 6, 8, 6, 5, 6][op]!;
+  }
+  return { bars, lines };
+}
+
 test('a hand on the picture turns the knob of the sound, and nothing else', async () => {
   const s = await screen();
   const picture = s.frame()!;
-  assert.deepEqual([...picture.slice(1, 3)], [188, 176]);
-  assert.ok(picture[0]! < picture.length);
+  assert.deepEqual([...picture.slice(2, 4)], [188, 220]);
+  assert.ok(picture[1]! < picture.length);
   s.frame();
   assert.deepEqual(s.told, ['changed'], 'a screen at rest turns nothing');
 
@@ -95,9 +107,10 @@ test('what is turned on the picture is heard, and the picture shows what is hear
   assert.equal(s.value('cutoff'), 80);
   await sound();
   assert.ok(await sound() < bright * 0.8);
-  // The last box of the picture is the bar.
-  const bar = (words: Float32Array) => words[words[0]! - 1]!;
-  assert.ok(bar(s.frame()!) > 20);
+  const { bars, lines } = drawn(s.frame()!);
+  assert.ok(bars.at(-1)! > 20);
+  assert.equal(lines[0]!.length, 128);
+  assert.ok(Math.max(...lines[0]!) - Math.min(...lines[0]!) > 5, 'the wave');
 });
 
 test('the knob stays in the hand when the code of the screen changes under it', async () => {
@@ -140,6 +153,49 @@ pub flow kobo_edge(touch: U32 at event, p0: F32 at param, p1: F32 at param, p2: 
   const other = await screen({ ...files, 'tone_face.onsa': files['tone_face.onsa']!.replace('wave: [F32; 128] at sample)', 'wave: [F32; 128] at sample, x: F32 at sample)').replace(/\ntest [^]*/, '\n') });
   assert.equal(other.face.problem, '画面の flow を使えません: x: F32 at sample は、画面の flow の入力にできません');
   assert.equal(other.face.there, false);
+});
+
+test('what is nearly a screen, or nearly a knob of it, is said', () => {
+  const files = example('face');
+  const near = (change: (text: string) => string) => {
+    const { shapes, diagnostics } = check({ ...files, 'tone_face.onsa': change(files['tone_face.onsa']!.replace(/\ntest [^]*/, '\n')) });
+    assert.deepEqual(diagnostics, []);
+    return { screen: screenOf('tone.tone', shapes)?.name, near: nearScreens('tone.tone', shapes).map((n) => n.text) };
+  };
+  assert.deepEqual(near((t) => t), { screen: 'tone_face', near: [] });
+  assert.deepEqual(near((t) => t.replace('picture: Picture,', 'pictur: Picture,').replace('picture: picture(', 'pictur: picture(')), { screen: undefined, near: ['tone_face は、出力に picture という名前の絵の欄が無いので、tone の画面になりません（あるのは pictur）'] });
+  assert.deepEqual(near((t) => t.replace('  cutoff: F32,', '  cutof: F32,').replace('View { cutoff:', 'View { cutof:')), { screen: 'tone_face', near: ['tone_face の出力の cutof は、tone のつまみの名前ではないので、何も回しません'] });
+  assert.deepEqual(near((t) => t.replace('now: tone.Params at param', 'now: F32 at param').replace('now.cutoff', 'now')).near, ['tone_face は、tone.Params を param で受けていないので、tone の画面になりません']);
+  assert.deepEqual(near((t) => `${t}\npub flow other(now: tone.Params at param) -> View at sample { View { cutoff: now.cutoff, picture: [0.0; 512] } }\n`), { screen: 'tone_face', near: ['other も tone の画面になれますが、出ているのは tone_face です'] });
+  // A part of the screen, and a flow that has nothing to do with it.
+  assert.deepEqual(near((t) => `${t}\npub flow other(now: tone.Params at param) -> F32 at sample { now.cutoff }\n`).near, []);
+  assert.deepEqual(nearScreens('voice.voice', check(example('first')).shapes), []);
+});
+
+test('a picture that the page cannot read, or that is too long, is not drawn in silence', async () => {
+  const files = example('face');
+  const page = await openPage();
+  audios.push(page.audio);
+  for (const [from, to, words] of [['FORMAT: F32 = 1.0', 'FORMAT: F32 = 9.0', '版が、この Kobo と合いません'], ['WORDS: U32 = 512', 'WORDS: U32 = 100', 'WORDS を 308 以上に']] as const) {
+    page.picks.push(new MemoryFolder('p', { ...files, 'pen.onsa': files['pen.onsa']!.replace(from, to) }));
+    await page.click('button', 'フォルダを開く');
+    await page.until(() => page.root.querySelector('.window[aria-label="tone.tone"]') !== null);
+    await page.click('[role=tab]', 'GUI');
+    await page.until(() => (page.root.querySelector('.window.front .own-screen .bad')?.textContent ?? '').includes(words), words);
+  }
+});
+
+test('the pen comes into another project with what it uses', async () => {
+  const page = await openPage();
+  audios.push(page.audio);
+  await page.click('button', '見本を開く');
+  await page.until(() => page.root.querySelector('.window') !== null);
+  const choice = page.find('.sidebar select') as HTMLSelectElement;
+  choice.value = 'pen.onsa';
+  choice.dispatchEvent(new Event('change'));
+  await page.until(() => page.app.source('pen.onsa') !== undefined);
+  assert.equal(page.app.source('hand.onsa'), example('face')['hand.onsa']);
+  assert.equal(page.app.source('knob.onsa'), undefined);
 });
 
 test('a screen that panics says where, and the page goes on', async () => {

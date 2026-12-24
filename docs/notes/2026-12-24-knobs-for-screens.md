@@ -1,6 +1,16 @@
 # つまみを画面の flow にまとめて渡す形に要る事（onsalang M11-05・S-1515 への材料）
 
-2026-12-24。`tone`（つまみ三つ）の画面 `tone_face`（つまみ一つと大きさの棒）を flow で書き、Kobo で動かして分かった事。onsalang `a871402ec`、見本は `examples/face`、約束は [`design/screen.md`](../design/screen.md)。
+2026-12-24。onsalang の側にそのまま渡すための文書。Kobo（onsa-lang/onsa-kobo）で、`tone`（つまみ三つ）の画面 `tone_face`（つまみ一つ、大きさの棒、波形）を flow で書き、動かして分かった事を書く。onsalang は `a871402ec`、見本は onsa-kobo の `examples/face`。
+
+## Kobo の側で決まった事
+
+利用者が 2026-12-24 に決めた（onsa-kobo の [KD-23](../decisions/KD-23.md)）。onsalang の決定ではない。
+
+1. つまみの値を書き換えるのは、画面の外だけ。画面は「新しい値」を出力に出す。
+2. 絵は線や弧の命令で出す。約束は、共通の部品の `Picture`（`[F32; N]` の別名）と描く関数だけで、中の数の並びは変わる。onsalang に足す物は無い。
+3. どの flow の画面かは、受けるつまみの型（`tone.Params`）で決める。プラグインの画面でも同じにするかは、onsalang S-585 で決める。
+
+1 と 3 は、下の「結論」の形に乗っている。`Params` を受ける形が変わると、1 と 3 は考え直しになる。
 
 ## 結論
 
@@ -31,7 +41,7 @@ pub flow tone_face(touch: U32 at event, now: tone.Params at param, wave: [F32; 1
 
 ## struct にまとめたつまみ（S-1515 の案）との関係
 
-- 平らな flow の `Params` は、型に flow の経路が入る（`flows` の答えで `tone.tone.Params`）。Kobo は、この型から「どの flow の画面か」を決めた。名前の約束も、専用の印も要らなかった。
+- 平らな flow の `Params` は、型に flow の経路が入る（`flows` の答えで `tone.tone.Params`）。Kobo は、この型から「どの flow の画面か」を決めた。名前の約束も、専用の印も要らなかった。綴りを誤ると黙って出なくなるのは出力の `picture` やつまみの名前の欄で、そこは Kobo が理由を出す。
 - 音と画面が同じ struct（`Knobs`）を使う形では、型から flow が分からない。二つの flow が同じ struct を使えば、どちらの画面かが決まらない。だから、**struct の形があっても、flow の `Params` を受ける形は要る。**
 
 ## 無くても困らなかった物
@@ -44,4 +54,4 @@ pub flow tone_face(touch: U32 at event, now: tone.Params at param, wave: [F32; 1
 
 - 配列や struct のつまみ、32 個ほどのつまみの画面。書いたのは、つまみ一つの画面だけ。
 - C とプラグインの窓。前の検討では、平らな形の画面が C と `.wasm` でビットまで同じだった。
-- 本物の Chrome。ここまでは、クラウドの Node と WebKit で見た。
+- 利用者の Mac では動いた（2026-12-24）。細かい確かめ（`?check`）は、クラウドの Node と WebKit で通した所まで。

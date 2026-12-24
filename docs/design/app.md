@@ -129,7 +129,7 @@ main ──> 全部と host/browser
 - `GuiFace.element` は `HTMLElement`。`window-view.ts` がそのまま面に置く。Onsa の画面が何を描くにしても、置く場所として要素を一つ渡す形に変えることになる。
 - `GuiFace.key` は `KeyboardEvent` を受け、`app.ts` の `key` が、カーソルが欄に無い時だけ渡す。渡すのを鍵の場所（`code`）と、押したか離したかだけにすれば、画面に依らない。
 - `KnobHands`（手を放した、`default` にする）の型は `ui/flow-knob.ts` にある。中身は `FlowWindow` と `Knob` だけなので、`window/` に移せる。
-- flow で書いた画面（KT-50、試し）は、`guiFace` の中の一番上に出る。境目そのものは、まだ替えていない。
+- flow で書いた画面（KT-50）は、`guiFace` の中の一番上に出る。境目そのものは、まだ替えていない。
 - 値は、`FlowWindow.listen` の知らせの後に `update` が読み直す形で、変わった物は渡らない。毎コマ描く画面なら、この形で足りる。
 - つまみの部品（`flow-knob.ts`、`knob.ts`）は、図の箱の中の面（`box-face.ts`）と共用している。GUI の面だけを替えると、二通りのつまみが並ぶ。
 
