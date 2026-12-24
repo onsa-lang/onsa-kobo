@@ -82,6 +82,8 @@ function find(path: string): string | undefined {
 
 function answer(path: string): { type: string; body: string | Buffer } | undefined {
   if (path === '/') return { type: TYPES['.html']!, body: page() };
+  // The trial of the devices is a page of its own (KT-47).
+  if (path === '/devices') return { type: TYPES['.html']!, body: page().replace('/src/main.ts', '/src/trial/devices.ts') };
   if (path.startsWith('/packages/')) {
     return [...packages().values()].includes(path)
       ? { type: JS, body: readFileSync(join(app, 'node_modules', path.slice('/packages/'.length))) } : undefined;

@@ -42,6 +42,9 @@ test('every module of the page comes as JavaScript, and its imports are found', 
 
 test('the page, the examples and the compiler are served, and nothing else', async () => {
   assert.match(await (await fetch(`${base}/`)).text(), /src\/main\.ts/);
+  const trial = await (await fetch(`${base}/devices`)).text();
+  assert.match(trial, /src\/trial\/devices\.ts/);
+  assert.doesNotMatch(trial, /src\/main\.ts/);
   const examples = await (await fetch(`${base}/examples.json`)).json() as Record<string, Record<string, string>>;
   assert.match(examples['first']!['onsa.toml']!, /\[package\]/);
   // As the Worker does. It refuses a type that is not `application/wasm` to the letter.

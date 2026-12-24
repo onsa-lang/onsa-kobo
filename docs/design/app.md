@@ -85,6 +85,7 @@ main ──> 全部と host/browser
 | `src/window/trail.ts` | 定義へ飛ぶ前にいた所の並び |
 | `src/ui/code-look.ts` | 編集画面の側。触れた時の表示と、飛ぶキー |
 | `src/compiler/export.ts` | flow 一つを書き出すための要求。`onsa.toml` から、書き出せる形を並べる |
+| `src/trial/` | 機器の見え方を見る、別のページ（`/devices`、[KT-47](../tasks/KT-47.md)）。アプリの物は `ui/dom.ts` だけを使う |
 | `src/project/fixes.ts` | 修正候補を当てる。検査した時の字と違えば、何もしない |
 
 ## 画面を後で替えるための境目
