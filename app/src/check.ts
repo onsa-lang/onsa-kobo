@@ -90,7 +90,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、最後に声のような音が 4 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、最後に声のような音が 9 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -132,6 +132,28 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     }
     return { peak, silent };
   };
+  /** How much of its height a line has gone through. */
+  const inked = (canvas: HTMLCanvasElement) => {
+    if (canvas.width === 0 || canvas.height === 0) return 0;
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    const rows = new Set<number>();
+    for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) rows.add(Math.floor(i / 4 / canvas.width));
+    return rows.size / canvas.height;
+  };
+  /** Milliseconds from a frame of the screen to the next: the one in the middle, and the longest. */
+  const frames = async (): Promise<[string, string]> => {
+    const all: number[] = [];
+    let last = performance.now();
+    for (let i = 0; i < 60; i++) {
+      await new Promise(requestAnimationFrame);
+      const now = performance.now();
+      all.push(now - last);
+      last = now;
+    }
+    all.sort((a, b) => a - b);
+    return [all[30]!.toFixed(1), all[59]!.toFixed(1)];
+  };
+  const times = (a: number | undefined, b: number | undefined) => (a === undefined || b === undefined ? 'ブラウザが値を返さず不明' : `${b - a} 回`);
   /** The example from its beginning, with the code of voice in front. */
   const reopen = async () => {
     const old = root.querySelector('.window[aria-label="echo.echo"]');
@@ -866,7 +888,7 @@ ${more}  let osc = tone~(${hz} * 1.0)
       play.click();
       await until('音が止まりません', () => loudness() === 0);
       const [a, b] = [lost, late()];
-      return `始めの一回は ${ms(first)}（作り直しを含む）、その後は ${ms(back)}、音が間に合わなかったのは ${a === undefined || b === undefined ? 'ブラウザが値を返さず不明' : `${b - a} 回`}`;
+      return `始めの一回は ${ms(first)}（作り直しを含む）、その後は ${ms(back)}、音が間に合わなかったのは ${times(a, b)}`;
     }],
     ['出る音の大きさと波形が見える', async () => {
       await reopen();
@@ -877,35 +899,73 @@ ${more}  let osc = tone~(${hz} * 1.0)
       play.click();
       const bar = () => root.querySelector<HTMLElement>('.window.front .bars b');
       const shown = await until('大きさの棒が動きません', () => (bar()?.getBoundingClientRect().width ?? 0) > 20);
-      const inked = (canvas: HTMLCanvasElement) => {
-        if (canvas.width === 0 || canvas.height === 0) return 0;
-        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
-        const rows = new Set<number>();
-        for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) rows.add(Math.floor(i / 4 / canvas.width));
-        return rows.size / canvas.height;
-      };
       await pause(200);
-      const small = find('.window.front .cm-beside .trace') as HTMLCanvasElement;
+      const small = find('.window.front .cm-beside > .trace') as HTMLCanvasElement;
       if (inked(small) < 0.2) throw new Error('コードの横の波形が描かれていません');
       if (!small.closest('.cm-line')!.textContent!.includes('(f1 + f2)')) throw new Error('波形の行が違います');
       find('.window.front > .bar [role=tab]', 'GUI').click();
       await pause(200);
       if (inked(find('.window.front .outgoing .trace') as HTMLCanvasElement) < 0.2) throw new Error('GUI の面の波形が描かれていません');
-      const times: number[] = [];
-      let last = performance.now();
-      for (let i = 0; i < 60; i++) {
-        await new Promise(requestAnimationFrame);
-        const now = performance.now();
-        times.push(now - last);
-        last = now;
-      }
-      times.sort((a, b) => a - b);
+      const [middle, longest] = await frames();
       play.click();
       await until('音が止まりません', () => loudness() === 0);
       if (bar()) throw new Error('止めても、大きさの棒が残っています');
       if (!was) box.click();
       find('.window.front > .bar [role=tab]', 'コード').click();
-      return `鳴らしてから棒が動くまで ${ms(shown)}、画面のコマの間隔は真ん中が ${times[30]!.toFixed(1)} ms、一番長い物が ${times[59]!.toFixed(1)} ms`;
+      return `鳴らしてから棒が動くまで ${ms(shown)}、画面のコマの間隔は真ん中が ${middle} ms、一番長い物が ${longest} ms`;
+    }],
+    ['行ごとの値と波形が、字を動かさずに見える', async () => {
+      await reopen();
+      // All its lines, on a small screen too: the others are not read.
+      find('.window.front [aria-label="広げる、戻す"]').click();
+      await pause(100);
+      const letters = () => [...root.querySelectorAll('.window.front .cm-instance, .window.front .cm-number')].map((e) => { const { left, top } = e.getBoundingClientRect(); return `${left} ${top}`; }).join('、');
+      const place = letters();
+      const play = find('.window.front .play');
+      play.click();
+      const values = () => [...root.querySelectorAll<HTMLElement>('.window.front .line-value')];
+      const words = () => values().map((v) => v.textContent);
+      const shown = await until('値が出ません', () => values().length === 7 && words().every((w) => w !== '' && w !== '–'));
+      const lost = late();
+      await pause(300);
+      if (letters() !== place) throw new Error('値が出ると、字が動きます');
+      if (words().slice(0, 4).join() !== '110,700,1220,0.5') throw new Error(`つまみの行の値が ${words().slice(0, 4).join('、')} です`);
+      const lines = values().slice(4);
+      if (lines.some((v) => inked(v.querySelector('canvas')!) < 0.5)) throw new Error('行の波形が描かれていません');
+      const src = words()[4];
+      const [middle, longest] = await frames();
+      play.click();
+      await until('止めても、値が残っています', () => values().length === 0);
+      const [a, b] = [lost, late()];
+      return `鳴らしてから ${ms(shown)}、src は ${src}、画面のコマの間隔は真ん中が ${middle} ms、一番長い物が ${longest} ms、音が間に合わなかったのは ${times(a, b)}`;
+    }],
+    ['部品の中の行は、どこの物かを選べる。波形の入り切りで音は途切れない', async () => {
+      await reopen();
+      const box = find('.scopes input') as HTMLInputElement;
+      if (!box.checked) box.click();
+      const play = find('.window.front .play');
+      play.click();
+      await until('音が出ません', () => loudness() > 0.3);
+      find('.sidebar button', 'parts.onsa').click();
+      await until('部品が開きません', () => front('')?.getAttribute('aria-label') === 'parts.onsa' && front('.line-value') !== null);
+      find('.window.front [aria-label="広げる、戻す"]').click();
+      const b1 = () => find('.window.front .cm-line', 'let b1 =').querySelector('.line-value')?.textContent;
+      await until('f1 の値が出ません', () => b1() === '1.981');
+      const choice = root.querySelector<HTMLSelectElement>('.window.front .whose select:not([hidden])')!;
+      choice.value = 'voice.voice|f2';
+      choice.dispatchEvent(new Event('change', { bubbles: true }));
+      const chosen = await until('f2 の値になりません', () => b1() === '1.959');
+      const lost = late();
+      const heard = most(1500);
+      box.click();
+      const gone = await until('切っても、値が残っています', () => root.querySelector('.line-value') === null);
+      await pause(500);
+      box.click();
+      const back = await until('入れても、値が戻りません', () => b1() === '1.959');
+      if ((await heard).silent) throw new Error('音が途切れました');
+      play.click();
+      await until('音が止まりません', () => loudness() === 0);
+      return `選んでから ${ms(chosen)}、切ってから ${ms(gone)}、入れてから ${ms(back)}、音が間に合わなかったのは ${times(lost, late())}`;
     }],
   ];
 }

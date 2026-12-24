@@ -1,6 +1,6 @@
 # app の作り
 
-段 4（KT-33）までの作り。行ごとの波形だけは、まだ設計（[`probes.md`](probes.md)）。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
+段 4（KT-33）までの作り。行ごとの値と波形は [`probes.md`](probes.md)。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
 
 ## 分け方
 
@@ -23,11 +23,12 @@ main ──> 全部と host/browser
 | `src/compiler/` | Worker の中のコンパイラと、検査の時機 |
 | `src/audio/table.ts` | `.wasm` の表。つまみは入力ごとでなく、平らな並びで返す |
 | `src/audio/runner.ts` | flow の実体一つを C の約束（onsalang の仕様 §14.2・§14.4）で呼ぶ。ブラウザの物を使わない |
-| `src/audio/worklet.ts`、`voice.ts` | 鳴っている実体一つの、音のスレッドの側とページの側。次の版への差し替えも。二つの間の知らせは全て名前（つまみの ID、入力の名前）で書くので、どの版が鳴っていても通じる |
+| `src/audio/worklet.ts`、`voice.ts` | 鳴っている実体一つの、音のスレッドの側とページの側。次の版への差し替えも。二つの間の知らせは全て名前（つまみの ID、入力の名前）で書くので、どの版が鳴っていても通じる。行の値を読む `read` だけは場所で書くので、版ごとに頼み直す |
 | `src/audio/state.ts` | onsalang の `moveState`。音のスレッドで動く、ただ一つの onsalang の JavaScript |
 | `src/window/live.ts` | 打った字から音まで。いつ検査し、いつ、どの順に、どのコードから音を作り直すか。flow ごとの実体と、つまみのファイルを持つ。画面を知らない |
 | `src/window/flow-window.ts` | ウィンドウ一つ分の、音、つまみの値、入れる音。画面を持たない |
 | `src/window/steps.ts` | Ctrl+W の次のキーの意味と、どのウィンドウがその側にあるか（KT-34）。画面を知らない |
+| `src/audio/watching.ts` | 音のスレッドで、状態の中の値を一サンプルごとに読む |
 | `src/audio/scope.ts` | 見るための音。最近のサンプルを覚え、止まって見える波形と、大きさを計算する。画面を知らない |
 | `src/ui/` | 画面。編集の部品は `editor.ts` の型だけで扱う。CodeMirror を知るのは `code-*.ts` のうち `code-pane.ts` のほかだけ |
 | `src/wiring/diagram.ts` | 図の箱と線を、コンパイラの答え（`FlowShape`）から作る。線の付く所の計算。画面を知らない |
@@ -43,6 +44,9 @@ main ──> 全部と host/browser
 | `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、GUI の面）と、ファイルの物 |
 | `src/compiler/shapes.ts` | コンパイラの `flows` の答えを、図の使う形（`FlowShape`、`let` ごとに箱一つ）に直す。答えの形を知るのは、ここと `protocol.ts` だけ |
 | `src/wiring/numbers.ts` | コードのどの数を、どの範囲で回せるか。鳴らすための写しに入れるのは `knobs.ts` の `passHeld`、握ってから放すまでは `live.ts` の `number` |
+| `src/wiring/probes.ts` | 残した版の表から、部品の場所と、名前の付いた値の場所を引く |
+| `src/window/sight.ts` | 一つのエディタの行ごとに、どの値を見せるか。同じ flow がいくつも鳴っている時に、どれを見るか。画面を知らない |
+| `src/ui/line-scopes.ts` | それを行の後ろに描く。見えている行だけを、音のスレッドに読ませる |
 | `src/wiring/speeds.ts` | 行ごとの速さ（クロック）。画面を知らない |
 | `src/ui/code-number.ts` | 編集画面の側。数の上に浮くつまみ |
 | `src/ui/scope-view.ts` | 波形と大きさの棒。画面の一コマごとに描き、鳴っていない時は休む |
