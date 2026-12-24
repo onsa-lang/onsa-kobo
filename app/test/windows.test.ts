@@ -101,6 +101,48 @@ test('an edit changes only the windows that use it', async () => {
   assert.equal(page.audio.sounds.length, 3);
 });
 
+test('an edit while a key and a knob are held: both stay under the hand, and the sound goes on', async () => {
+  await open();
+  await page.click('.sidebar button', 'keys');
+  await page.click('[role=tab]', 'GUI');
+  await page.until(() => page.root.querySelector('.window.front .key') !== null, 'the keyboard');
+  await page.click('.play');
+  await page.until(() => page.find('.play').classList.contains('on'));
+  const key = page.find('.window.front .key[data-key="60"]');
+  key.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, button: 0, bubbles: true }));
+  const dial = page.find('.window.front .knob[data-id=tone] .dial');
+  dial.dispatchEvent(new PointerEvent('pointerdown', { clientY: 500, pointerId: 1, button: 0 }));
+  await page.audio.render(100);
+
+  const code = editorIn(at('keys.keys'));
+  code.replace('let src = saw~(f0)', 'let more = saw~(55.0)\n  let src = saw~(f0) + 0.1 * more');
+  await page.app.save();
+  await page.until(() => page.audio.sounds.length === 2);
+  assert.ok(key.isConnected && key.classList.contains('down'));
+  const before = Number(dial.getAttribute('aria-valuenow'));
+  dial.dispatchEvent(new PointerEvent('pointermove', { clientY: 400, pointerId: 1, button: 0 }));
+  assert.ok(dial.isConnected && Number(dial.getAttribute('aria-valuenow')) > before);
+  const [left] = (await page.audio.render(200)).get(0)!;
+  assert.ok(peak(left.slice(-4000)) > 0.02, 'the key is still heard');
+  key.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, button: 0, bubbles: true }));
+  await page.audio.render(400);
+  assert.ok(peak((await page.audio.render(16)).get(0)![0]) < 0.001);
+  assert.equal(at('keys.keys').querySelector('.anew')!.textContent, '', 'a box more is no news');
+
+  // Another state than before: the window says which part begins anew.
+  code.replace('  level: F32,\n}', '  level: F32,\n  more: F32,\n}');
+  code.replace('/ 127.0 }', '/ 127.0, more: 0.0 }');
+  code.replace('level: 0.0 }', 'level: 0.0, more: 0.0 }');
+  await page.app.save();
+  await page.until(() => at('keys.keys').querySelector('.anew')!.textContent !== '');
+  assert.equal(at('keys.keys').querySelector('.anew')!.textContent, 'held は初めから');
+  // Another knob makes the knobs anew, and leaves the keyboard.
+  code.replace('  @param(default: false)', '  @param(min: 0.0, max: 1.0, default: 0.3)\n  much: F32 at param,\n  @param(default: false)');
+  await page.app.save();
+  await page.until(() => at('keys.keys').querySelectorAll('.knob').length === 4);
+  assert.ok(key.isConnected);
+});
+
 test('the windows come back to where they were', async () => {
   const folder = await open();
   assert.deepEqual(labels(), ['echo.echo']);

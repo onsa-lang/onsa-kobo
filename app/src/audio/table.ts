@@ -108,3 +108,15 @@ export function readKnobs(flow: FlowTable): Knob[] {
   }
   return knobs;
 }
+
+/** Into the range of the knob and onto its steps (onsalang spec §14.3): a flow does not clamp by itself. */
+export function fit(knob: Knob, value: number): number {
+  const { min, max, step } = knob;
+  if (!Number.isFinite(value)) return knob.initial;
+  if (!knob.ranged) return knob.kind === 'integer' ? Math.round(value) : value;
+  const inside = Math.min(max, Math.max(min, value));
+  if (step === undefined) return inside;
+  const steps = Math.min(Math.floor((max - min) / step + 1e-9), Math.floor((inside - min) / step + 0.5));
+  // Through a decimal text, so that 0.1 * 3 is 0.3.
+  return Number((min + steps * step).toPrecision(12));
+}

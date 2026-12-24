@@ -19,6 +19,8 @@ const TYPES: Record<string, string> = {
 /** The directories that the page may read, by the head of the address. */
 const PLACES: [string, string][] = [
   ['/src/', join(app, 'src')],
+  // The audio thread knows only relative addresses, and reads one file of the compiler (src/audio/state.ts).
+  ['/compiler/out/', join(root, 'compiler/out')],
   ['/compiler/', join(root, 'compiler/out')],
 ];
 const FILES: Record<string, string> = { '/style.css': join(app, 'style.css') };

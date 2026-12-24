@@ -93,8 +93,10 @@ test('only what is shown is built, what sounds first, and nothing more for an ol
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(p.builds().includes('parts.saw'), false);
   await p.live.hear();
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.ok(p.builds().includes('parts.saw'));
+  for (let i = 0; i < 100 && !p.builds().includes('parts.saw'); i++) {
+    if (i === 99) assert.fail('never built');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 });
 
 test('another number for a part is heard without a new build', async () => {

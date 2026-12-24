@@ -1,20 +1,27 @@
 // What a window of a flow holds: the sound, the values of the knobs, the signals. The faces only show it, so
 // going from one face to the other changes nothing here (KT-8). There may be many of these at a time.
-import type { Panic, Playing, Audio } from '../host/host.ts';
+import type { Panic, Playing, Audio, Sound } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
-import type { Tree } from '../compiler/protocol.ts';
+import type { Plan, Tree } from '../compiler/protocol.ts';
 import type { Heard, PartKnob } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
-import { readKnobs, readTable } from '../audio/table.ts';
+import { fit, readKnobs, readTable } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
 import { unplayable } from '../audio/runner.ts';
-import { fit } from '../audio/voice.ts';
 
 interface Built {
   wasm: Uint8Array;
+  module: WebAssembly.Module;
   table: FlowTable;
   knobs: Knob[];
+  plan: Plan | undefined;
+}
+
+/** What the sound did not take along into its new version. */
+export interface Anew {
+  /** The boxes that begin anew, by their ids. Without them all of it does. */
+  boxes?: string[];
 }
 
 /** What a window builds: the sources, with the knobs of the parts in them (src/wiring/knobs.ts). */
@@ -35,7 +42,7 @@ export class FlowWindow {
   #values = new Map<string, number>();
   #signals = new Map<string, Signal>();
   #built: Built | undefined;
-  #playing: { voice: Playing; wasm: Uint8Array } | undefined;
+  #playing: { voice: Playing; built: Built } | undefined;
   /** The user wants sound, also while it is being made. */
   #wanted = false;
   #building: Promise<void> | undefined;
@@ -44,6 +51,8 @@ export class FlowWindow {
   /** Why there is no sound or no new build. */
   problem: string | undefined;
   panic: Panic | undefined;
+  /** Of the last change while it sounded. Another object for each. */
+  anew: Anew | undefined;
 
   constructor(flow: string, compiler: Pick<CompilerClient, 'request'>, audio: Audio, source: () => Promise<Source>) {
     this.flow = flow;
@@ -147,8 +156,8 @@ export class FlowWindow {
   }
 
   /**
-   * Builds the flow from the text of now. When it sounds and the result differs, the new one takes the
-   * place of the old one, which fades out. When it cannot be built, the old one goes on.
+   * Builds the flow from the text of now. When it sounds and the result differs, the sound goes on as the new one,
+   * with the state of the old one as far as the compiler can match the two. When it cannot be built, the old one goes on.
    */
   rebuild(): Promise<void> {
     this.#stale = true;
@@ -171,7 +180,7 @@ export class FlowWindow {
       try {
         this.#from = wasm && files;
         if (wasm) {
-          await this.#take(wasm);
+          await this.#take(wasm, answer.plan);
         } else {
           this.problem = answer.diagnostics ? '誤りがあるので、鳴らせる形にできません' : answer.error ?? `終了コード ${answer.exit}`;
           // Nothing sounds and nothing will: the button goes back.
@@ -185,13 +194,17 @@ export class FlowWindow {
     }
   }
 
-  async #take(wasm: Uint8Array): Promise<void> {
+  async #take(wasm: Uint8Array, plan: Plan | undefined): Promise<void> {
     if (!this.#built || !same(this.#built.wasm, wasm)) {
-      const table = readTable(await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>)).flows[0];
+      const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
+      const table = readTable(module).flows[0];
       if (!table) throw new Error('この .wasm には flow がありません');
-      this.#built = { wasm, table, knobs: readKnobs(table) };
+      this.#built = { wasm, module, table, knobs: readKnobs(table), plan };
       // From here on it follows the `default` of the code again.
       for (const k of this.knobs) if (this.#values.has(k.id) && this.value(k) === k.initial) this.#values.delete(k.id);
+    } else {
+      // The same to the ear, but a box may have another name, by which the next version finds its state.
+      this.#built.plan = plan;
     }
     const built = this.#built;
     this.problem = unplayable(built.table);
@@ -200,18 +213,15 @@ export class FlowWindow {
       return;
     }
     const old = this.#playing;
-    if (!this.#wanted || old?.wasm === built.wasm) return;
-    const voice = await this.#audio.play({
-      wasm: built.wasm,
-      values: new Map(built.knobs.map((k) => [k.id, this.value(k)])),
-      signals: this.#signals,
-    });
+    if (!this.#wanted || old?.built === built) return;
+    if (old) return this.#swap(old, built);
+    this.anew = undefined;
+    const voice = await this.#audio.play(this.#soundOf(built));
     // Stopped, or turned, while it was made.
     if (!this.#wanted) return voice.stop();
     for (const knob of built.knobs) voice.set(knob.id, this.value(knob));
     for (const [input, signal] of this.#signals) voice.signal(input, signal);
-    old?.voice.stop();
-    this.#playing = { voice, wasm: built.wasm };
+    this.#playing = { voice, built };
     void voice.ended.then((panic) => {
       if (this.#playing?.voice !== voice) return;
       this.#playing = undefined;
@@ -219,6 +229,30 @@ export class FlowWindow {
       this.panic = panic;
       this.#tell();
     });
+  }
+
+  #soundOf({ module, table, knobs }: Built): Sound {
+    return { module, table, values: new Map(knobs.map((k) => [k.id, this.value(k)])), signals: this.#signals };
+  }
+
+  async #swap(playing: { voice: Playing; built: Built }, built: Built): Promise<void> {
+    const [old, plan] = [playing.built.plan, built.plan];
+    const mapOf = async (from: Plan, to: Plan) => (await this.#compiler.request({ cmd: 'map', old: from, new: to })).map ?? null;
+    const map = old && plan ? await mapOf(old, plan) : null;
+    // The way back says what the old one had that the new one has not. When all is there, the rest is only added.
+    const lost = old && plan && map && map.init.length > 0 ? (await mapOf(plan, old))?.init : [];
+    // Stopped while the compiler was asked. When it is to sound again, that has begun anew.
+    if (this.#playing !== playing) return;
+    const done = await playing.voice.swap(this.#soundOf(built), old && plan && map ? { from: old.id, to: plan.id, map } : undefined);
+    if (done.how === 'ended' || this.#playing !== playing) return;
+    if (done.how === 'refused') {
+      const { message, file, line } = done.panic;
+      this.problem = `新しい版を始められないので、前の版が鳴っています: ${message}${file && `（${file}:${line}）`}`;
+      return;
+    }
+    this.#playing = { voice: playing.voice, built };
+    if (done.how === 'anew') this.anew = {};
+    else this.anew = lost?.length === 0 ? undefined : { boxes: [...new Set(map!.init.map((name) => name.split('.')[0]!))] };
   }
 
   #tell(): void {

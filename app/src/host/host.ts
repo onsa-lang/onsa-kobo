@@ -1,6 +1,7 @@
 // The one port between Onsa Kobo and what holds it (KD-9). Files, the audio output and MIDI are reached
 // only through these types, so that an app can take the place of the page. `browser.ts` is the page's side.
-import type { Knob } from '../audio/table.ts';
+import type { FlowTable, Knob } from '../audio/table.ts';
+import type { StateMap } from '../compiler/protocol.ts';
 import type { Signal } from '../audio/signals.ts';
 
 export interface Host {
@@ -52,15 +53,17 @@ export interface Output {
   latency: number;
 }
 
-/** One flow to play: the answer of `audition` and the values to start with. */
+/** One flow to play: what `audition` built, and the values to start with. */
 export interface Sound {
-  wasm: Uint8Array;
+  module: WebAssembly.Module;
+  table: FlowTable;
   values: ReadonlyMap<string, number>;
   signals: ReadonlyMap<string, Signal>;
 }
 
 /** One instance of a flow that sounds. There may be many at a time. */
 export interface Playing {
+  /** Of the version that sounds. */
   readonly knobs: readonly Knob[];
   /** Resolves when the instance ends: stopped, or a panic. */
   readonly ended: Promise<Panic | undefined>;
@@ -68,9 +71,24 @@ export interface Playing {
   /** An event for the input of this name, at the next block. */
   send(input: string, value: number): void;
   signal(input: string, signal: Signal): void;
+  /**
+   * Goes on as another version of the flow, with the state that `along` takes over. Without it, it begins anew.
+   * The old version goes on when the new one cannot begin.
+   */
+  swap(sound: Sound, along: Along | undefined): Promise<Swapped>;
   /** Fades out, then ends. */
   stop(): void;
 }
+
+/** The way of the state into the next version. `from` is the id of the plan of what sounds, `to` that of what comes. */
+export interface Along {
+  from: string;
+  to: string;
+  map: StateMap;
+}
+
+/** `moved`: the state went along. `refused`: the new version fell as it began. `ended`: there was nothing left to swap. */
+export type Swapped = { how: 'moved' | 'anew' | 'ended' } | { how: 'refused'; panic: Panic };
 
 export interface Panic {
   message: string;

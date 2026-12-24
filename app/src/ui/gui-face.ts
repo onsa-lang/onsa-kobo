@@ -1,6 +1,5 @@
 // The GUI face of a window: the knobs, the keyboard and the signals to try, made from the table of the flow.
 import type { FlowWindow } from '../window/flow-window.ts';
-import type { FlowTable } from '../audio/table.ts';
 import { MIDI_MESSAGE } from '../audio/table.ts';
 import { SIGNALS } from '../audio/signals.ts';
 import type { SignalKind } from '../audio/signals.ts';
@@ -9,7 +8,7 @@ import { keyboardView } from './keyboard.ts';
 import type { KnobView } from './knob.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { flowKnob } from './flow-knob.ts';
-import { h, put } from './dom.ts';
+import { h, put, set } from './dom.ts';
 
 const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
 
@@ -24,7 +23,8 @@ export interface GuiFace {
 
 export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
   const element = h('div', { class: 'gui-face' });
-  let shown: FlowTable | undefined;
+  /** By section: what it was made from. One that stays the same keeps its elements, and what a hand holds in it. */
+  const shown = new Map<string, string>();
   let keyboards: KeyboardView[] = [];
   let knobs: KnobView[] = [];
 
@@ -56,28 +56,40 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice, level);
   };
 
-  const build = (table: FlowTable | undefined) => {
-    release();
-    keyboards = [];
-    if (!table) return put(element, h('p', { class: 'note' }, 'つまみを読み込んでいます'));
-    knobs = window.knobs.map((k) => flowKnob(window, k, hands));
-    const sounds = (table.input?.signals ?? []).map(signalInput);
-    const events = (table.events?.inputs ?? []).map(eventInput);
-    put(element,
-      knobs.length > 0 && h('section', { class: 'knobs' }, ...knobs.map((k) => k.element)),
-      sounds.length > 0 && h('section', {}, h('h3', {}, '入れる音'), ...sounds),
-      events.length > 0 && h('section', {}, h('h3', {}, 'イベント'), ...events),
-      knobs.length + sounds.length + events.length === 0 && h('p', { class: 'note' }, 'この flow には、つまみも入力もありません'));
+  const sections = { knobs: h('section', { class: 'knobs' }), sounds: h('section'), events: h('section') };
+  const none = h('p', { class: 'note' }, 'つまみを読み込んでいます');
+  put(element, sections.knobs, sections.sounds, sections.events, none);
+  /** Makes a section again when it is of other things than before. */
+  const fill = <T>(name: keyof typeof sections, items: readonly T[], make: (items: readonly T[]) => (Node | string)[]) => {
+    const form = JSON.stringify(items);
+    if (shown.get(name) === form) return false;
+    shown.set(name, form);
+    set(sections[name], { hidden: items.length === 0 });
+    put(sections[name], ...make(items));
+    return true;
+  };
+  const update = () => {
+    const { table } = window;
+    if (table) {
+      // Where a knob is in the memory of a build is nothing to see.
+      const again = fill('knobs', window.knobs.map((k) => ({ ...k, offset: 0 })), (all) => (knobs = all.map((k) => flowKnob(window, k, hands))).map((k) => k.element));
+      if (!again) for (const k of knobs) k.refresh();
+      fill('sounds', table.input?.signals ?? [], (all) => [h('h3', {}, '入れる音'), ...all.map(signalInput)]);
+      fill('events', table.events?.inputs ?? [], (all) => {
+        release();
+        keyboards = [];
+        return [h('h3', {}, 'イベント'), ...all.map(eventInput)];
+      });
+      put(none, 'この flow には、つまみも入力もありません');
+      set(none, { hidden: Object.values(sections).some((s) => !s.hidden) });
+    }
+    element.classList.toggle('silent', !window.sounding);
   };
 
-  build(undefined);
+  for (const s of Object.values(sections)) set(s, { hidden: true });
   return {
     element,
-    update() {
-      if (window.table !== shown) build(shown = window.table);
-      else for (const k of knobs) k.refresh();
-      element.classList.toggle('silent', !window.sounding);
-    },
+    update,
     key: (e) => keyboards[0]?.key(e) ?? false,
     release,
   };

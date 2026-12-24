@@ -47,7 +47,7 @@ run('cargo', ['web'], { cwd: source, env: { ...process.env, CARGO_TARGET_DIR: ta
 
 mkdirSync(out, { recursive: true });
 copyFileSync(join(target, 'wasm32-unknown-unknown/web/onsa_web.wasm'), join(out, 'onsa_web.wasm'));
-// onsa_state.js moves the state of a flow that sounds into its new version. Nothing uses it yet (stage 3).
+// onsa_state.js moves the state of a flow that sounds into its new version (app/src/audio/state.ts).
 for (const part of ['onsa_web.js', 'onsa_state.js']) copyFileSync(join(source, 'crates/onsa_web', part), join(out, part));
 writeFileSync(join(out, 'commit'), `${commit}\n`);
 console.log(`compiler/out: ${(statSync(join(out, 'onsa_web.wasm')).size / 1e6).toFixed(1)} MB, onsalang ${commit.slice(0, 9)}`);

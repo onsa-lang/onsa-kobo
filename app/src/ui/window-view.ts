@@ -1,7 +1,7 @@
 // A window on the screen: of a flow, with its two faces, or of a file. The model of a flow outlives it.
 import type { FlowName } from '../compiler/protocol.ts';
 import type { Target } from '../project/layout.ts';
-import type { FlowWindow, WindowFace } from '../window/flow-window.ts';
+import type { Anew, FlowWindow, WindowFace } from '../window/flow-window.ts';
 import type { KnobHands } from './flow-knob.ts';
 import type { CodePane } from './code-pane.ts';
 import type { GuiFace } from './gui-face.ts';
@@ -66,6 +66,8 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });
   const tidy = tidyButton(name.file, around);
   const state = h('div', { class: 'state', role: 'status' });
+  const anew = h('span', { class: 'anew', role: 'status' });
+  let told: Anew | undefined;
   const panel = (element: HTMLElement) => h('div', { class: 'face', role: 'tabpanel' }, element);
   const faces = { code: panel(code.element), diagram: panel(wiring.element), gui: panel(gui.element) };
   let left = model.face;
@@ -79,6 +81,8 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     put(state,
       panic && h('button', { class: 'bad', onclick: () => around.open(panic.file, panic.line) }, `panic で止まりました: ${panic.message}（${panic.file}:${panic.line}）`),
       problem !== undefined && h('span', { class: 'bad' }, problem));
+    // It goes away by itself (style.css), so it is put there once for each change.
+    if (model.anew !== told) put(anew, wordsOf(told = model.anew));
     for (const which of ['code', 'diagram', 'gui'] as const) {
       set(tabs[which], { 'aria-selected': model.face === which ? 'true' : 'false' });
       // Hidden and not removed, so that each face keeps where it was.
@@ -93,7 +97,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const stop = model.listen(() => { update(); around.changed(); });
   update();
   const element = h('section', { class: 'window', 'aria-label': name.path },
-    h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play,
+    h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play, anew,
       h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.gui), tidy, around.export, ...buttons(around)),
     state, faces.code, faces.diagram, faces.gui);
   const relate = (family: Family) => {
@@ -116,4 +120,11 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
       code.close();
     },
   };
+}
+
+/** Which parts of the sound did not go on when the code changed. */
+function wordsOf(anew: Anew | undefined): Node | false {
+  if (!anew) return false;
+  const names = anew.boxes?.map((id) => (id === '_out' ? '出力' : id)).join('、') ?? '全体';
+  return h('span', { title: 'この部分の音の状態は、新しいコードに引き継げませんでした' }, `${names} は初めから`);
 }

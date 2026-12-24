@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { fit } from '../src/audio/voice.ts';
 import type { Signal } from '../src/audio/signals.ts';
 import type { Knob } from '../src/audio/table.ts';
+import { fit, readTable } from '../src/audio/table.ts';
 import { audition, example, single } from './compiler.ts';
 import { NodeAudio, peak } from './node-audio.ts';
 
@@ -13,8 +13,10 @@ const audio = () => {
   return a;
 };
 after(() => Promise.all(open.map((a) => a.close())));
-const sound = (wasm: Uint8Array, values: [string, number][] = [], signals: [string, Signal][] = []) =>
-  ({ wasm, values: new Map(values), signals: new Map(signals) });
+const sound = (wasm: Uint8Array<ArrayBuffer>, values: [string, number][] = [], signals: [string, Signal][] = []) => {
+  const module = new WebAssembly.Module(wasm);
+  return { module, table: readTable(module).flows[0]!, values: new Map(values), signals: new Map(signals) };
+};
 const constant = single('pub flow f(@param(min: 0.0, max: 1.0, default: 0.25) a: F32 at param) -> F32 at sample {\n  a\n}\n');
 
 test('fades in, holds, and fades out when stopped', async () => {

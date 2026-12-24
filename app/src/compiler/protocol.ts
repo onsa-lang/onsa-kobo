@@ -9,6 +9,7 @@ export type Query =
   | { cmd: 'fmt'; files: Tree; path: string }
   | { cmd: 'interface'; files: Tree }
   | { cmd: 'audition'; files: Tree; flow: string }
+  | { cmd: 'map'; old: Plan; new: Plan }
   | { cmd: 'build'; files: Tree; target: string; html?: boolean }
   | { cmd: 'bug' };
 
@@ -21,8 +22,23 @@ export interface Answer {
   diagnostics?: Diagnostic[];
   files?: Record<string, Uint8Array<ArrayBuffer>>;
   interface?: Interface;
+  /** Of `audition`. */
+  plan?: Plan;
+  /** `null`: nothing of the old state can go into the new one. */
+  map?: StateMap | null;
   /** What `flows` of `check` asks for. `shapesOf` makes of it what the app works with. */
   flows?: FlowAnswer[];
+}
+
+/** Where a build keeps its state. Only `id` may be read; the rest goes back to the compiler as it came. */
+export interface Plan { id: string }
+
+/** How the state of one build goes into another. The rest of it is for `moveState` alone. */
+export interface StateMap {
+  from: string;
+  to: string;
+  /** The parts that begin anew, by their names in the code: `echo1`, `osc1.saw_0`. */
+  init: string[];
 }
 
 /** Lines and columns count from 1; a column counts Unicode scalar values, and the end is not included. */

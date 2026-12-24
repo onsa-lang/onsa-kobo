@@ -161,6 +161,9 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .play { min-width: 92px; }
 .play.on { background: var(--accent); border-color: var(--accent); color: var(--panel); }
 .state > * { display: block; margin: 8px 12px 0; }
+.anew { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 12px; }
+.anew > span { animation: gone 1s 6s forwards; }
+@keyframes gone { to { opacity: 0; } }
 .state button { background: none; border: 0; padding: 0; text-align: left; }
 .face { flex: 1; min-height: 0; display: flex; }
 .code-editor { flex: 1; min-width: 0; }

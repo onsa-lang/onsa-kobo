@@ -1,28 +1,34 @@
 // The page's half of one sounding flow. The other half is `worklet.ts`; what carries the messages between
 // them is given, so that the tests can put the other half in a Worker of Node.
-import type { Panic, Playing, Sound } from '../host/host.ts';
+import type { Along, Panic, Playing, Sound, Swapped } from '../host/host.ts';
 import type { RawPanic } from './runner.ts';
-import { unplayable } from './runner.ts';
+import { FlowRunner, unplayable } from './runner.ts';
 import type { Signal } from './signals.ts';
 import { SILENCE } from './signals.ts';
-import type { FlowTable, Knob } from './table.ts';
-import { readKnobs, readTable } from './table.ts';
+import type { FlowTable } from './table.ts';
+import { readKnobs } from './table.ts';
 
 export interface VoiceOptions {
   module: WebAssembly.Module;
   table: FlowTable;
-  values: { ty: string; offset: number; value: number }[];
-  /** One per input of sound, in the order of the table. */
-  signals: Signal[];
+  /** By the id of the knob. */
+  values: [string, number][];
+  /** One per input of sound, by its name. */
+  signals: [string, Signal][];
 }
 
+/** All by name: the version that sounds may be another one by the time a message comes. */
 export type ToVoice =
-  | { type: 'set'; ty: string; offset: number; value: number }
-  | { type: 'event'; input: number; value: number }
-  | { type: 'signal'; input: number; signal: Signal }
+  | { type: 'set'; id: string; value: number }
+  | { type: 'event'; input: string; value: number }
+  | { type: 'signal'; input: string; signal: Signal }
+  | { type: 'swap'; to: VoiceOptions; along: Along | undefined }
   | { type: 'stop' };
 
-export type FromVoice = { type: 'ended'; panic?: RawPanic };
+export type FromVoice =
+  | { type: 'swapped'; moved: boolean }
+  | { type: 'refused'; panic: RawPanic }
+  | { type: 'ended'; panic?: RawPanic };
 
 export interface VoicePort {
   postMessage(message: ToVoice): void;
@@ -34,59 +40,60 @@ export async function openVoice(
   sound: Sound,
   connect: (options: VoiceOptions) => { port: VoicePort; close(): void },
 ): Promise<Playing> {
-  const module = await WebAssembly.compile(sound.wasm as Uint8Array<ArrayBuffer>);
-  const table = readTable(module).flows[0];
-  if (!table) throw new Error('この .wasm には flow がありません');
-  const reason = unplayable(table);
-  if (reason) throw new Error(reason);
-  const knobs = readKnobs(table);
-  const byId = new Map(knobs.map((k) => [k.id, k]));
-  const at = (k: Knob, value: number) => ({ ty: k.ty, offset: k.offset, value: fit(k, value) });
-  const inputs = table.input?.signals ?? [];
-
-  const { port, close } = connect({
-    module,
-    table,
-    values: knobs.filter((k) => sound.values.has(k.id)).map((k) => at(k, sound.values.get(k.id)!)),
-    signals: inputs.map((s) => sound.signals.get(s.name) ?? SILENCE),
-  });
+  let { table } = sound;
+  const { port, close } = connect(optionsOf(sound));
+  let over = false;
+  let swapped: ((done: Swapped) => void) | undefined;
+  const answer = (done: Swapped) => {
+    swapped?.(done);
+    swapped = undefined;
+  };
   const ended = new Promise<Panic | undefined>((resolve) => {
     port.onmessage = ({ data }) => {
+      if (data.type === 'swapped') return answer({ how: data.moved ? 'moved' : 'anew' });
+      if (data.type === 'refused') return answer({ how: 'refused', panic: decode(data.panic) });
+      over = true;
       close();
+      answer({ how: 'ended' });
       resolve(data.panic && decode(data.panic));
     };
   });
   return {
-    knobs,
+    get knobs() { return readKnobs(table); },
     ended,
-    set(id, value) {
-      const knob = byId.get(id);
-      if (knob) port.postMessage({ type: 'set', ...at(knob, value) });
+    set: (id, value) => port.postMessage({ type: 'set', id, value }),
+    send: (input, value) => port.postMessage({ type: 'event', input, value }),
+    signal: (input, signal) => port.postMessage({ type: 'signal', input, signal }),
+    async swap(next, along) {
+      if (over) return { how: 'ended' };
+      const done = new Promise<Swapped>((resolve) => { swapped = resolve; });
+      port.postMessage({ type: 'swap', to: optionsOf(next), along });
+      const { how, ...more } = await done;
+      if (how === 'moved' || how === 'anew') table = next.table;
+      return { how, ...more } as Swapped;
     },
-    send(name, value) {
-      const input = table.events?.inputs.findIndex((e) => e.name === name) ?? -1;
-      if (input >= 0) port.postMessage({ type: 'event', input, value });
-    },
-    signal(name, signal) {
-      const input = inputs.findIndex((s) => s.name === name);
-      if (input >= 0) port.postMessage({ type: 'signal', input, signal });
-    },
-    stop() {
-      port.postMessage({ type: 'stop' });
-    },
+    stop: () => port.postMessage({ type: 'stop' }),
   };
 }
 
-/** Into the range of the knob and onto its steps (onsalang spec §14.3): a flow does not clamp by itself. */
-export function fit(knob: Knob, value: number): number {
-  const { min, max, step } = knob;
-  if (!Number.isFinite(value)) return knob.initial;
-  if (!knob.ranged) return knob.kind === 'integer' ? Math.round(value) : value;
-  const inside = Math.min(max, Math.max(min, value));
-  if (step === undefined) return inside;
-  const steps = Math.min(Math.floor((max - min) / step + 1e-9), Math.floor((inside - min) / step + 0.5));
-  // Through a decimal text, so that 0.1 * 3 is 0.3.
-  return Number((min + steps * step).toPrecision(12));
+function optionsOf({ module, table, values, signals }: Sound): VoiceOptions {
+  const reason = unplayable(table);
+  if (reason) throw new Error(reason);
+  warm(module, table);
+  return { module, table, values: [...values], signals: (table.input?.signals ?? []).map((s) => [s.name, signals.get(s.name) ?? SILENCE]) };
+}
+
+/**
+ * The browser compiles each function of a module at its first call, for all threads that have the module. Here is a
+ * better place for that than the audio thread, where what sounds waits for it.
+ */
+function warm(module: WebAssembly.Module, table: FlowTable): void {
+  try {
+    const runner = new FlowRunner(module, table, 48000);
+    for (let i = 0; i < 2; i++) runner.process(128);
+  } catch {
+    // The voice falls in the same way, and says it.
+  }
 }
 
 function decode({ message, file, line }: RawPanic): Panic {

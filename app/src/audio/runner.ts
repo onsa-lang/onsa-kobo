@@ -42,6 +42,8 @@ export class FlowRunner {
   readonly maxFrames: number;
   readonly inputs: Channel[];
   readonly outputs: Channel[];
+  /** Where the state is, for `moveState`. */
+  readonly place: { memory: WebAssembly.Memory; state: number; bulk: number };
   #table: FlowTable;
   #exports: WebAssembly.Exports;
   #process: Call;
@@ -96,6 +98,7 @@ export class FlowRunner {
     this.#view = new DataView(memory.buffer);
     this.#floats = new Float32Array(memory.buffer);
     this.#state = base + state;
+    this.place = { memory, state: this.#state, bulk: base + bulk };
     this.#params = base + params;
     this.#events = base + events;
     this.#eventsOut = base + eventsOut;

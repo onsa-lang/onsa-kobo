@@ -18,13 +18,15 @@ await import('../src/audio/worklet.ts');
 
 const voices = new Map();
 const ports = new Map();
-parentPort.on('message', ({ voice, options, back, data, render }) => {
+parentPort.on('message', ({ voice, options, back, data, pass, render }) => {
   if (options) {
     port = { postMessage: (m) => back.postMessage(m), onmessage: null };
     ports.set(voice, port);
     voices.set(voice, new make({ processorOptions: options }));
   } else if (data) {
     ports.get(voice).onmessage?.({ data });
+  } else if (pass) {
+    for (let b = 0; b < pass; b++) voices.get(voice)?.process([], [[new Float32Array(128), new Float32Array(128)]]);
   } else {
     const out = new Map();
     for (const [id, one] of voices) {

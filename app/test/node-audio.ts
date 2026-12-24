@@ -4,13 +4,17 @@ import { once } from 'node:events';
 import { MessageChannel, Worker } from 'node:worker_threads';
 import type { FromVoice, VoicePort } from '../src/audio/voice.ts';
 import { openVoice } from '../src/audio/voice.ts';
-import type { Audio, Output, Playing, Sound } from '../src/host/host.ts';
+import type { Along, Audio, Output, Playing, Sound } from '../src/host/host.ts';
 
 export class NodeAudio implements Audio {
   starts = 0;
   volume = NaN;
-  /** All that was asked to sound, in order. */
+  /** All that was asked to sound, in order, also as the next version of what sounds. */
   readonly sounds: Sound[] = [];
+  /** What each `swap` took along. */
+  readonly along: (Along | undefined)[] = [];
+  /** A swap waits for the next block, and for the end of the fade of the one before. When false, a test gives these blocks with `render`. */
+  goesOn = true;
   #worker: Worker;
   #next = 0;
 
@@ -27,17 +31,28 @@ export class NodeAudio implements Audio {
     this.volume = gain;
   }
 
-  play(sound: Sound): Promise<Playing> {
+  async play(sound: Sound): Promise<Playing> {
     this.sounds.push(sound);
-    return openVoice(sound, (options) => {
-      const voice = this.#next++;
+    const number = this.#next++;
+    const voice = await openVoice(sound, (options) => {
       const { port1, port2 } = new MessageChannel();
       // Down on the one channel of the thread, so that `render` comes after what was sent before it.
-      const port: VoicePort = { postMessage: (data) => this.#worker.postMessage({ voice, data }), onmessage: null };
+      const port: VoicePort = { postMessage: (data) => this.#worker.postMessage({ voice: number, data }), onmessage: null };
       port1.on('message', (data: FromVoice) => port.onmessage?.({ data }));
-      this.#worker.postMessage({ voice, options, back: port2 }, [port2]);
+      this.#worker.postMessage({ voice: number, options, back: port2 }, [port2]);
       return { port, close: () => port1.close() };
     });
+    return {
+      ...voice,
+      get knobs() { return voice.knobs; },
+      swap: async (next, along) => {
+        this.sounds.push(next);
+        this.along.push(along);
+        const done = voice.swap(next, along);
+        if (this.goesOn) this.#worker.postMessage({ voice: number, pass: 5 });
+        return done;
+      },
+    };
   }
 
   /** Computes blocks of 128 for every voice that sounds: the left and the right by number of the voice. */

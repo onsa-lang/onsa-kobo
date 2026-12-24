@@ -133,9 +133,11 @@ test('an edit is heard after a save; an error is shown and the old sound goes on
   await page.app.save();
   await page.until(() => page.audio.sounds.length === 2);
   assert.equal(page.find('.errors h2').textContent, '誤りはありません');
-  // The old one goes on until the new one is ready, and then fades out.
-  for (let i = 0; i < 200 && [...(await page.audio.render(8)).keys()].join() !== '1'; i++) await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(peak(await latest()), 0, 'the new text sounds');
+  // The same voice goes on, and so does the smoothing of the gain in it.
+  for (let i = 0; i < 200 && peak(await latest()) > 1e-9; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const out = await page.audio.render(16);
+  assert.deepEqual([...out.keys()], [0]);
+  assert.ok(peak(out.get(0)![0]) < 1e-9, 'the new text sounds');
 });
 
 test('an edit of a part shows in the flow that uses it, and a part has only its code', async () => {
