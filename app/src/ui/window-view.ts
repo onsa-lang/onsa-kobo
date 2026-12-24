@@ -43,6 +43,13 @@ export interface Around {
   changed(): void;
 }
 
+/** Puts the keys of the computer into the face that is shown. */
+export function focusOn(view: WindowView): void {
+  if (codeShown(view)) view.code.focus();
+  else if (view.flow!.model.face === 'diagram') view.flow!.wiring.focus();
+  else view.element.focus({ preventScroll: true });
+}
+
 export const codeShown = (view: WindowView): boolean => !view.flow || view.flow.model.face === 'code';
 
 const buttons = (around: Around) => [
@@ -57,7 +64,7 @@ export function fileView(path: string, code: CodePane, around: Around): WindowVi
   return {
     target: { file: path },
     code,
-    element: h('section', { class: 'window part', 'aria-label': name },
+    element: h('section', { class: 'window part', tabindex: '-1', 'aria-label': name },
       h('div', { class: 'bar' }, h('h2', { title: name }, name), read && h('span', { class: 'role' }, '読むだけ'), !read && path.endsWith('.onsa') && tidyButton(path, around), ...buttons(around)),
       h('div', { class: 'face' }, code.element)),
     close: () => code.close(),
@@ -105,7 +112,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   };
   const stop = model.listen(() => { update(); around.changed(); });
   update();
-  const element = h('section', { class: 'window', 'aria-label': name.path },
+  const element = h('section', { class: 'window', tabindex: '-1', 'aria-label': name.path },
     h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play, meter.element, anew,
       h('div', { role: 'tablist' }, tabs.code, tabs.diagram, tabs.gui), tidy, around.export, ...buttons(around)),
     state, faces.code, faces.diagram, faces.gui);

@@ -20,6 +20,8 @@ import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { Live } from '../window/live.ts';
+import { STEPS, heirOf, windowAt } from '../window/steps.ts';
+import type { Step } from '../window/steps.ts';
 import { Trail } from '../window/trail.ts';
 import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
@@ -33,7 +35,7 @@ import type { MakeEditor } from './editor.ts';
 import { h, mark, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
 import type { WindowView } from './window-view.ts';
-import { codeShown, fileView, flowView } from './window-view.ts';
+import { codeShown, fileView, flowView, focusOn } from './window-view.ts';
 
 const WAIT_KEY = 'onsa-kobo.wait';
 const VOLUME_KEY = 'onsa-kobo.volume';
@@ -92,6 +94,8 @@ export class App {
   #sidebar = h('nav', { class: 'sidebar' });
   #surface = new Surface({ moved: () => this.#keepPlaces(), raised: () => this.#frontChanged() });
   #front: string | undefined;
+  /** Ctrl+W was pressed, and the next key says where to. */
+  #waiting: { end(): void; back(): void } | undefined;
   #silence = h('button', { onclick: () => { for (const model of this.#shownModels()) model.stop(); } }, '■ 全て止める');
   #gridView = h('button', { class: 'tiled', title: '格子に並べて一画面に収めるか、好きな場所に置く', onclick: () => {
     this.#setFree(!this.#surface.free);
@@ -375,11 +379,7 @@ export class App {
       openFlow: (path: string) => void this.#show({ flow: path }),
       open: (file: string, line: number) => this.reveal({ file, line, col: 1, end_line: line, end_col: 1 }),
       fill: () => this.#surface.fill(key, !this.#surface.filled(key)),
-      close: () => {
-        this.#left.set(key, { ...target, ...this.#surface.place(key)! });
-        this.#close(key);
-        this.#keepPlaces();
-      },
+      close: () => this.#leave(key),
       knobs: this.#knobHands,
       changed: () => { this.#drawSound(); this.#drawFamily(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
@@ -411,6 +411,39 @@ export class App {
   /** The flows that are on the screen, from the front to the back. */
   #shownModels(): FlowWindow[] {
     return this.#inOrder().flatMap((v) => v.flow?.model ?? []);
+  }
+
+  /** By hand: it opens again where it was. What was typed in it stays in the project. */
+  #leave(key: string): void {
+    this.#left.set(key, { ...this.#views.get(key)!.target, ...this.#surface.place(key)! });
+    this.#close(key);
+    this.#keepPlaces();
+  }
+
+  /** To another window by the keys, or away with this one. */
+  #step(key: string, step: Step): boolean {
+    const { spots } = this.#surface;
+    const to = step === 'close' ? heirOf(spots, key) : windowAt(spots, key, step);
+    if (step === 'close') this.#leave(key);
+    if (to === undefined) return step === 'close';
+    this.#surface.show(to);
+    focusOn(this.#views.get(to)!);
+    return true;
+  }
+
+  /** The window that has this editor, also in a box of its diagram. */
+  #holder(pane: CodePane): [string, WindowView] | undefined {
+    return [...this.#views].find(([, v]) => v.code === pane || v.flow?.wiring.panes.includes(pane));
+  }
+
+  async #quit(pane: CodePane, save: boolean): Promise<void> {
+    if (save) {
+      await this.save();
+      if (this.#project?.unsaved(pane.path)) return;
+    }
+    const [key, view] = this.#holder(pane) ?? [];
+    if (view && view.code !== pane) view.flow!.wiring.shutPane(pane);
+    else if (key !== undefined) this.#step(key, 'close');
   }
 
   #close(key: string): void {
@@ -542,6 +575,11 @@ export class App {
       define: (of, at) => void this.#define(pane, of, at),
       back: () => void this.#back(),
       save: () => void this.save(),
+      quit: (save) => void this.#quit(pane, save),
+      step: (step) => {
+        const [key] = this.#holder(pane) ?? [];
+        if (key !== undefined) this.#step(key, step);
+      },
       readonly: isStd(path),
     }, path);
     pane.mark(this.#check.diagnostics);
@@ -642,6 +680,46 @@ export class App {
   }
 
   // ---- the keys of the page ----
+
+  /**
+   * Before anything on the page hears it: Ctrl+W and the key after it go from window to window (KT-34). An editor
+   * with the keys of vim does it by itself, and in a field Ctrl+W is of the field.
+   */
+  keyFirst(e: KeyboardEvent): void {
+    if (e.isComposing || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+    // With a Japanese input method on, the key may have another letter.
+    const name = /^[ -~]/.test(e.key) ? e.key : /^Key(.)$/.exec(e.code)?.[1]?.toLowerCase() ?? e.key;
+    const isIt = e.ctrlKey && !e.metaKey && !e.altKey && name.toLowerCase() === 'w';
+    const waiting = this.#waiting;
+    const take = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (waiting) {
+      if (isIt && e.repeat) return take();
+      waiting.end();
+      if (e.metaKey) return waiting.back();
+      take();
+      const step = STEPS[e.ctrlKey ? name.toLowerCase() : name];
+      if (step === undefined || !this.#step(this.#front!, step)) waiting.back();
+      return;
+    }
+    const at = e.target as Element;
+    const pane = this.#panes().find((p) => p.element.contains(at));
+    if (!isIt || this.#front === undefined || (this.#vim && at.closest?.('.cm-content')) || at.closest?.('textarea, select, input:not([type=range], [type=checkbox])')) return;
+    take();
+    const { element } = this.#views.get(this.#front)!;
+    const end = () => {
+      this.#waiting = undefined;
+      element.classList.remove('waiting');
+      element.removeEventListener('blur', end);
+    };
+    this.#waiting = { end, back: () => (pane ? pane.focus() : (at as HTMLElement).focus?.()) };
+    element.classList.add('waiting');
+    // Out of the text, where an input method would catch the next key.
+    element.focus({ preventScroll: true });
+    element.addEventListener('blur', end);
+  }
 
   key(e: KeyboardEvent): void {
     const command = e.metaKey || e.ctrlKey;

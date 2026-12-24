@@ -131,7 +131,9 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .knob .out { font-size: 11px; color: var(--soft); }
 .faces .knob code { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window { position: absolute; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.window.front { border-color: var(--soft); box-shadow: 0 2px 12px #0002; }
+.window.front { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 2px 12px #0002; }
+.window:focus { outline: none; }
+.window.waiting > .bar h2::before { content: 'Ctrl+W … '; color: var(--accent); }
 .window > .bar { border-bottom: 1px solid var(--line); flex-wrap: wrap; cursor: grab; touch-action: none; user-select: none; }
 .window > .bar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window > .bar button { flex: none; }

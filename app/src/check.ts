@@ -706,6 +706,51 @@ ${more}  let osc = tone~(${hz} * 1.0)
       await until('戻りません', () => find('.window.front').getAttribute('aria-label') === 'voice.voice');
       return `触れてから ${ms(shown)}（うち待ち時間 400 ms）、飛ぶのに ${ms(gone)}`;
     }],
+    ['Ctrl+W でウィンドウを移り、vim の :q で閉じる', async () => {
+      await reopen();
+      for (const name of ['saw', 'echo']) find('.sidebar button', name).click();
+      await until('三つ並びません', () => root.querySelectorAll('.window').length === 3);
+      const name = () => front('')!.getAttribute('aria-label')!;
+      const press = async (key: string, more: KeyboardEventInit = {}) => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true, ...more }));
+        await pause(50);
+        if (!front('')!.contains(document.activeElement)) throw new Error(`${key} の後で、手前の ${name()} がキーを持っていません`);
+      };
+      const around = async () => {
+        const seen: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          await press('w', { ctrlKey: true });
+          await press('w', { ctrlKey: true });
+          seen.push(name());
+        }
+        return seen;
+      };
+      const from = name();
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      const seen = await around();
+      if (new Set(seen).size !== 3 || seen[2] !== from) throw new Error(`一周しません: ${seen.join('、')}`);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      const box = find('.vim input') as HTMLInputElement;
+      box.click();
+      try {
+        await until('vim に切り替わりません', () => root.querySelectorAll('.window .cm-vim-panel').length === 3);
+        await pause(50);
+        find('.window.front .cm-content').focus();
+        const again = await around();
+        if (again.join() !== seen.join()) throw new Error(`vim では一周しません: ${again.join('、')}`);
+        await press(':');
+        const field = find('.window.front .cm-vim-panel input') as HTMLInputElement;
+        if (document.activeElement !== field) throw new Error(': の後で、打つ所が出ません');
+        field.value = 'q';
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+        const gone = await until('閉じません', () => root.querySelectorAll('.window').length === 2);
+        await pause(50);
+        if (!front('')!.contains(document.activeElement)) throw new Error('閉じた後、隣のウィンドウがキーを持っていません');
+        return `${seen.join('、')} と移り、閉じるまで ${ms(gone)}`;
+      } finally {
+        box.click();
+      }
+    }],
     ['行の速さの色が付き、字は動かない', async () => {
       await reopen();
       const box = find('.speed-colours input') as HTMLInputElement;

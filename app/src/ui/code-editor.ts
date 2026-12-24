@@ -218,13 +218,14 @@ export function codeEditor(project: Project, around: Around): Editor {
       view.dispatch({ selection: { anchor: from, head }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
       view.focus();
     },
+    focus: () => view.focus(),
     offer(labels, take) {
       offer(view, labels, take);
       view.focus();
     },
     async setVim(on) {
       vim = on;
-      const extension = on ? (await import('./code-vim.ts')).vimWith(around.save, asks) : plain;
+      const extension = on ? (await import('./code-vim.ts')).vimWith(around, asks) : plain;
       // Changed again, or closed, while it was loaded.
       if (vim !== on || closed) return;
       view.dispatch({ effects: keysOf.reconfigure(keysNow = extension) });

@@ -201,6 +201,16 @@ export class WiringFace {
     this.view.shut((inside) => gone(this.#panes.get(inside)!.path));
   }
 
+  /** Closes the box that has this editor in it. */
+  shutPane(pane: CodePane): void {
+    this.view.shut((inside) => this.#panes.get(inside) === pane);
+    this.focus();
+  }
+
+  focus(): void {
+    this.view.element.focus({ preventScroll: true });
+  }
+
   key(e: KeyboardEvent, command: boolean): boolean {
     const { chosen } = this.view;
     if (command && e.code === 'KeyZ') void this.#undo(e.shiftKey);

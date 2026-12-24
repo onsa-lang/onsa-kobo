@@ -16,6 +16,7 @@ const checking = new URLSearchParams(location.search).has('check') ? await impor
 const app = new App(root, checking?.host ?? browserHost(), compiler, codeEditor, shelf);
 checking?.offer(app, root);
 
+addEventListener('keydown', (e) => app.keyFirst(e), { capture: true });
 addEventListener('keydown', (e) => app.key(e));
 addEventListener('keyup', (e) => app.key(e));
 addEventListener('blur', () => app.releaseKeys());

@@ -27,6 +27,7 @@ main ──> 全部と host/browser
 | `src/audio/state.ts` | onsalang の `moveState`。音のスレッドで動く、ただ一つの onsalang の JavaScript |
 | `src/window/live.ts` | 打った字から音まで。いつ検査し、いつ、どの順に、どのコードから音を作り直すか。flow ごとの実体と、つまみのファイルを持つ。画面を知らない |
 | `src/window/flow-window.ts` | ウィンドウ一つ分の、音、つまみの値、入れる音。画面を持たない |
+| `src/window/steps.ts` | Ctrl+W の次のキーの意味と、どのウィンドウがその側にあるか（KT-34）。画面を知らない |
 | `src/audio/scope.ts` | 見るための音。最近のサンプルを覚え、止まって見える波形と、大きさを計算する。画面を知らない |
 | `src/ui/` | 画面。編集の部品は `editor.ts` の型だけで扱う。CodeMirror を知るのは `code-*.ts` のうち `code-pane.ts` のほかだけ |
 | `src/wiring/diagram.ts` | 図の箱と線を、コンパイラの答え（`FlowShape`）から作る。線の付く所の計算。画面を知らない |

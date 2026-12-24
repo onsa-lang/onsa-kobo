@@ -3,6 +3,7 @@ import type { Completion } from '../compiler/complete.ts';
 import type { Look } from '../compiler/look.ts';
 import type { Project } from '../project/project.ts';
 import type { Turning } from '../window/live.ts';
+import type { Step } from '../window/steps.ts';
 import type { Speed } from '../wiring/speeds.ts';
 
 export interface Mark {
@@ -30,6 +31,8 @@ export interface Editor {
   beside(element: HTMLElement, line: number | undefined): void;
   /** Selects the place, brings it into view and takes the keys. */
   reveal(from: number, to: number): void;
+  /** Takes the keys, with the cursor where it was. */
+  focus(): void;
   /** A list at the cursor to take one from. */
   offer(labels: readonly string[], take: (index: number) => void): void;
   /** The keys of vim, or the usual ones. The first time takes a moment: they are loaded then. */
@@ -52,6 +55,10 @@ export interface Around {
   back(): void;
   /** For `:w` of vim. */
   save(): void;
+  /** For `:q` of vim, and for `:wq`, which saves before. */
+  quit(save: boolean): void;
+  /** For Ctrl+W of vim. */
+  step(step: Step): void;
   /** The text is only to be read. */
   readonly?: boolean;
 }

@@ -2,6 +2,7 @@
 // fill what is seen as a grid, or stand free on a surface as large as they want (KD-21). It knows nothing of what
 // is in a window but that its bar has the class `bar`.
 import type { Place } from '../project/layout.ts';
+import type { Spot } from '../window/steps.ts';
 import type { Grid, Share, Side } from './grid.ts';
 import { evened, half, movedTo, pushed, shares, under, withCell, withoutCell } from './grid.ts';
 import { h, put } from './dom.ts';
@@ -88,6 +89,17 @@ export class Surface {
 
   place(id: string): Place | undefined {
     return this.#frames.get(id)?.place;
+  }
+
+  /** Where the windows stand on the screen, from the front to the back. */
+  get spots(): Spot[] {
+    if (this.#free) return this.order.map((id) => ({ id, ...this.place(id)! }));
+    const view = this.#view();
+    const all = shares(this.#grid);
+    return this.order.map((id) => {
+      const { x, y, width, height } = all.get(id)!;
+      return { id, x: x * view.width, y: y * view.height, width: width * view.width, height: height * view.height };
+    });
   }
 
   /** In front of the others. Without a place it goes where nothing is yet. */

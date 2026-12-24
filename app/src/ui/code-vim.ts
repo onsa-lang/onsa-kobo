@@ -10,11 +10,32 @@ import { lookHere } from './code-look.ts';
 import type { Asks } from './code-look.ts';
 import { turnHere } from './code-number.ts';
 import { letter, vimKeys } from './code-popup.ts';
+import type { Around } from './editor.ts';
+import { STEPS, WITH_CTRL } from '../window/steps.ts';
+import type { Step } from '../window/steps.ts';
 
-const saves = new WeakMap<EditorView, () => void>();
+type OfPage = Pick<Around, 'save' | 'quit' | 'step'>;
+const pages = new WeakMap<EditorView, OfPage>();
 const asked = new WeakMap<EditorView, Asks>();
 // The commands are of all editors at once.
-Vim.defineEx('write', 'w', (cm: { cm6: EditorView }) => saves.get(cm.cm6)?.());
+const forPage = (run: (page: OfPage) => void) => (cm: { cm6: EditorView }) => {
+  const page = pages.get(cm.cm6);
+  // When vim is done with the key: the editor may be gone then.
+  if (page) setTimeout(() => run(page));
+};
+Vim.defineEx('write', 'w', (cm: { cm6: EditorView }) => pages.get(cm.cm6)?.save());
+// Also with `!`: what was typed is kept by the project and not by the window, so nothing is lost.
+Vim.defineEx('quit', 'q', forPage((page) => page.quit(false)));
+Vim.defineEx('close', 'clo', forPage((page) => page.quit(false)));
+Vim.defineEx('wq', 'wq', forPage((page) => page.quit(true)));
+Vim.defineEx('xit', 'x', forPage((page) => page.quit(true)));
+// In the insert mode Ctrl+W goes on taking back a word.
+Vim.unmap('<C-w>', 'normal');
+Vim.defineAction('window', (cm: { cm6: EditorView }, args) => forPage((page) => page.step((args as unknown as { step: Step }).step))(cm));
+for (const [key, step] of Object.entries(STEPS)) {
+  const keys = key.startsWith('Arrow') ? [`<${key.slice(5)}>`] : WITH_CTRL.includes(key) ? [key, `<C-${key}>`] : [key];
+  for (const k of keys) for (const context of ['normal', 'visual']) Vim.mapCommand(`<C-w>${k}`, 'action', 'window', { step }, { context });
+}
 const commands: [string, string[], (view: EditorView, asks: Asks) => void][] = [
   ['define', ['gd', '<C-]>'], (view, asks) => asks.define(view.state.selection.main.head)],
   ['back', ['<C-t>'], (_, asks) => asks.back()],
@@ -89,13 +110,13 @@ const keysOnly = ViewPlugin.define((view) => {
   };
 });
 
-export function vimWith(save: () => void, asks: Asks): Extension {
+export function vimWith(page: OfPage, asks: Asks): Extension {
   return [
     vim({ status: true }), Prec.lowest(keysOnly), oneInsert, join, joinFirst, indents, vimKeys.of(true),
     editable.of(EditorView.editable.of(true)),
     EditorView.contentAttributes.of({ tabindex: '0' }),
     ViewPlugin.define((view) => {
-      saves.set(view, save);
+      pages.set(view, page);
       asked.set(view, asks);
       return {};
     }),

@@ -55,6 +55,10 @@ export class CodePane {
     this.#editor.reveal(from, to);
   }
 
+  focus(): void {
+    this.#editor.focus();
+  }
+
   /** Those at the cursor, or else those of its line. */
   atCursor(diagnostics: readonly Diagnostic[]): Diagnostic[] {
     const text = this.#project.file(this.path)?.text ?? '';

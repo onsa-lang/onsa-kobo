@@ -50,7 +50,7 @@ test('the colours', () => {
   assert.deepEqual(of('"open'), ['string:"open']);
 });
 
-const around = { complete: () => undefined, look: async () => undefined, number: async () => undefined, knobs: () => false, define() {}, back() {}, save() {} };
+const around = { complete: () => undefined, look: async () => undefined, number: async () => undefined, knobs: () => false, define() {}, back() {}, save() {}, quit() {}, step() {} };
 
 async function open(path = 'voice.onsa') {
   const project = await Project.open(new MemoryFolder('p', example('first')));
