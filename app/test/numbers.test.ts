@@ -70,13 +70,13 @@ test('which numbers turn, and between which ends', () => {
     const n = numberAt(shapes, files, 'main.onsa', text.indexOf(words) + skip);
     return n && [n.kind, text.slice(n.from, n.to), n.value, n.knob.min, n.knob.max, n.knob.unit, n.flow ?? ''].join(' ');
   };
-  assert.equal(found('0.7'), 'other 0.7 0.7 0 1  ');
+  assert.equal(found('0.7'), 'other 0.7 0.7 0 2  ');
   assert.equal(found('0.5\n'), undefined, 'in a comment');
-  assert.equal(found('1.5'), 'body 1.5 1.5 0 10  main.osc');
-  assert.equal(found('1.5', 3), 'body 1.5 1.5 0 10  main.osc', 'at its end');
+  assert.equal(found('1.5'), 'body 1.5 1.5 0 5  main.osc');
+  assert.equal(found('1.5', 3), 'body 1.5 1.5 0 5  main.osc', 'at its end');
   assert.equal(found('0.0,'), undefined, 'the end of a range');
   assert.equal(found('0.5, unit'), 'default 0.5 0.5 0 2 x main.both');
-  assert.equal(found('110.0'), 'body 110.0 110 0 1000  main.both');
+  assert.equal(found('110.0'), 'body 110.0 110 0 500  main.both');
   assert.equal(found('480'), undefined, 'how many');
   assert.equal(found('3.0'), 'body 3.0 3 0 10  main.both');
   assert.equal(found('1e1'), undefined);
@@ -131,15 +131,15 @@ test('a number deep in the parts is turned with one build, and what is written i
   assert.equal(p.builds, builds + 1, 'and writing it needs none');
   // The same number again needs no build; another one does.
   const again = (await p.number('main.onsa', 'x * '))!;
-  again.turn(0.6);
-  assert.ok(Math.abs(await level() - 0.6) < 1e-6);
+  again.turn(0.45);
+  assert.ok(Math.abs(await level() - 0.45) < 1e-6);
   await again.write(again.from, p.put('main.onsa', again.from, again.to));
   assert.equal(p.builds, builds + 1);
   const other = (await p.number('main.onsa', 'one = '))!;
   other.turn(0.5);
   await p.sounds(3);
   await level();
-  assert.ok(Math.abs(await level() - 0.3) < 1e-6);
+  assert.ok(Math.abs(await level() - 0.225) < 1e-6);
   // Someone writes elsewhere: the code as it is, and the same sound.
   await other.write(other.from, p.put('main.onsa', other.from, other.to));
   p.project.edit('main.onsa', `// 音\n${p.text('main.onsa')}`);
@@ -147,7 +147,7 @@ test('a number deep in the parts is turned with one build, and what is written i
   await p.sounds(4);
   assert.equal(p.audio.along.at(-1)!.map.init.length, 0);
   await level();
-  assert.ok(Math.abs(await level() - 0.3) < 1e-6);
+  assert.ok(Math.abs(await level() - 0.225) < 1e-6);
 });
 
 test('a number that can be no input is heard when it is in the code', async () => {

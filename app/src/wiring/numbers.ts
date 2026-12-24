@@ -75,12 +75,11 @@ export function numberAt(shapes: readonly FlowShape[], files: Tree, file: string
   return made(word, ends(Number(literal.replaceAll('_', '')), 'F32'), flow ? 'body' : 'other', flow);
 }
 
-/** From 0 to the next power of ten: a number that no `@param` speaks of has no ends of its own. The sign stays. */
+/** From 0 to at least twice the number, to a round end: a number that no `@param` speaks of has no ends of its own. The sign stays. */
 function ends(value: number, ty: string): Knob {
-  const size = Math.abs(value);
-  let end = 1;
-  while (end <= size) end *= 10;
-  while (size > 0 && end / 10 > size) end = Number((end / 10).toPrecision(1));
+  const size = 2 * Math.abs(value) || 1;
+  const ten = 10 ** Math.floor(Math.log10(size) + 1e-9);
+  const end = Number((ten * [1, 2, 5, 10].find((n) => n * ten >= size * (1 - 1e-9))!).toPrecision(1));
   const kind = ty.startsWith('F') ? 'float' : 'integer';
   return {
     id: '', label: '', unit: '', kind, ranged: true, min: value < 0 ? -end : 0, max: value < 0 ? 0 : end, initial: value,

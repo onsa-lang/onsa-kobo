@@ -41,13 +41,13 @@ test('a knob over a number: heard while it turns, written once when it is let go
   assert.equal(dial.getAttribute('aria-label'), 'bw');
   hand(dial, 'pointerdown', 500);
   hand(dial, 'pointermove', 400);
-  hand(dial, 'pointermove', 380);
+  hand(dial, 'pointermove', 300);
   const shown = /vowel_f1, ([\d.]+)\)/.exec(seen())![1]!;
   assert.ok(Number(shown) > 80, shown);
   assert.equal(text(), before, 'the code waits');
   await latest(400);
-  assert.ok(peak(await latest(40)) > loud);
-  hand(dial, 'pointerup', 380);
+  assert.ok(peak(await latest(40)) > 1.3 * loud);
+  hand(dial, 'pointerup', 300);
   assert.equal(text(), before.replace('vowel_f1, 80.0', `vowel_f1, ${shown}`));
   assert.equal(page.audio.sounds.length, 1, 'no new version was needed');
   assert.notEqual(document.activeElement, dial, 'the keys are in the text again');
@@ -62,11 +62,11 @@ test('any number of a body, by the keys', async () => {
   const before = text();
   const dial = await knobAt('smooth~(gain, 0.0');
   dial.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-  assert.match(seen(), /smooth~\(gain, 0\.1\)/);
+  assert.match(seen(), /smooth~\(gain, 0\.02\)/);
   assert.equal(text(), before);
   await page.until(() => page.audio.sounds.length === 2, 'a build with the number as an input');
   dial.dispatchEvent(new KeyboardEvent('keyup', { key: 'End', bubbles: true }));
-  assert.match(text(), /smooth~\(gain, 0\.1\)/);
+  assert.match(text(), /smooth~\(gain, 0\.02\)/);
   dial.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(page.root.querySelector('.cm-knob'), null);
   // Where there is no number, the keys ask what the name is.
