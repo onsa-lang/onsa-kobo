@@ -30,6 +30,11 @@ export interface Span {
   beat: number;
   /** Where the bar of that beat begins. */
   bar: number;
+  /** The time does not go on from the span before: someone went elsewhere, or the loop went back. */
+  jump: boolean;
+  /** The place from which it is counted, and the frames since then. */
+  head: number;
+  run: number;
 }
 
 /** A part of a frame that is forgiven: the place of a frame is a rounded number. */
@@ -48,6 +53,7 @@ export class Clock {
   /** The place is always counted from the last one that was given, so that it is the same however the frames are cut into blocks. */
   #from = 0;
   #run = 0;
+  #jumped = false;
 
   constructor(sampleRate: number) {
     this.#rate = sampleRate;
@@ -60,6 +66,7 @@ export class Clock {
     this.told++;
     this.#from = beat ?? this.beat;
     this.#run = 0;
+    if (beat !== undefined) this.#jumped = true;
     if (playing !== undefined) this.playing = playing;
     if (tempo !== undefined) this.tempo = tempo;
     if (meter !== undefined) this.meter = meter;
@@ -82,7 +89,16 @@ export class Clock {
       const over = this.beat - last;
       this.#from = first + (over > NEAR * this.#step ? over : 0);
       this.#run = 0;
+      this.#jumped = true;
     }
+  }
+
+  /**
+   * The first frame at or after a beat, counted from the head of a span of this block. It is before the span when it is
+   * negative, and the same frame of the sound for every way to cut the blocks.
+   */
+  frameIn({ head, run }: Span, beat: number): number {
+    return Math.ceil((beat - head) / this.#step - NEAR) - run;
   }
 
   /** Frames from the last place that was given to the first one at or after the end of the loop. */
@@ -106,10 +122,14 @@ export class Clock {
   }
 
   #put(from: number, frames: number, bar: number): void {
-    const span = this.spans[this.count++] ?? (this.spans[this.count - 1] = { from: 0, frames: 0, beat: 0, bar: 0 });
+    const span = this.spans[this.count++] ?? (this.spans[this.count - 1] = { from: 0, frames: 0, beat: 0, bar: 0, jump: false, head: 0, run: 0 });
     span.from = from;
     span.frames = frames;
     span.beat = this.beat;
     span.bar = bar;
+    span.jump = this.#jumped;
+    span.head = this.#from;
+    span.run = this.#run;
+    this.#jumped = false;
   }
 }

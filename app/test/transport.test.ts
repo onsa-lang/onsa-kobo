@@ -113,8 +113,8 @@ test('the tempo, the bars and the loop are kept with the song, once it is saved'
 });
 
 test('the file of the song says only what is not as without it', () => {
-  assert.equal(writeSongFile(REST, {}), '{\n  "version": 1\n}\n');
-  assert.deepEqual(readSongFile('{ "version": 1 }'), { timing: REST, rest: {} });
+  assert.equal(writeSongFile(REST, {}, {}), '{\n  "version": 1\n}\n');
+  assert.deepEqual(readSongFile('{ "version": 1 }'), { timing: REST, flows: {}, rest: {} });
   for (const bad of ['{}', '{"version":2}', '{"version":1,"tempo":[[0,0]]}', '{"version":1,"meter":[[0,4,3]]}', '{"version":1,"loop":{"from":4,"to":4,"on":true}}', '{"version":1,"tempo":[[1,90]]}']) assert.throws(() => readSongFile(bad), bad);
 });
 

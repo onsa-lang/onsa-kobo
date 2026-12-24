@@ -3,6 +3,7 @@
 import { once } from 'node:events';
 import { MessageChannel, Worker } from 'node:worker_threads';
 import type { Course, Moment } from '../src/audio/clock.ts';
+import type { Score } from '../src/audio/notes.ts';
 import type { FromVoice, VoicePort } from '../src/audio/voice.ts';
 import { openVoice } from '../src/audio/voice.ts';
 import type { Along, Audio, Output, Playing, Sound } from '../src/host/host.ts';
@@ -14,6 +15,8 @@ export class NodeAudio implements Audio {
   readonly sounds: Sound[] = [];
   /** What each `swap` took along. */
   readonly along: (Along | undefined)[] = [];
+  /** The notes, each time that they were others while a flow sounds. */
+  readonly composed: Score[] = [];
   /** How many values are looked at, as asked last. */
   looked = 0;
   /** A swap waits for the next block, and for the end of the fade of the one before. When false, a test gives these blocks with `render`. */
@@ -66,6 +69,10 @@ export class NodeAudio implements Audio {
     return {
       ...voice,
       get knobs() { return voice.knobs; },
+      compose: (score) => {
+        this.composed.push(score);
+        voice.compose(score);
+      },
       read: (readings, seen) => {
         this.looked = readings.length;
         voice.read(readings, seen);

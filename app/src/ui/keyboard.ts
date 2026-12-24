@@ -1,16 +1,13 @@
 // A keyboard on the screen, and the keys of the computer in the same places. It makes the words of
 // `midi.Message` (onsalang std/midi.onsa): status, key and velocity from the high byte down.
+import { noteOff, noteOn } from '../audio/notes.ts';
 import { h } from './dom.ts';
 
 const FIRST = 48;
 const KEYS = 25;
 const BLACK = new Set([1, 3, 6, 8, 10]);
-const VELOCITY = 100;
 /** By the place of the key and not by its letter, so that it is the same on every layout. */
 const COMPUTER = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH', 'KeyU', 'KeyJ', 'KeyK'];
-
-export const noteOn = (key: number): number => (0x90 << 16) | (key << 8) | VELOCITY;
-export const noteOff = (key: number): number => (0x80 << 16) | (key << 8);
 
 export interface KeyboardView {
   element: HTMLElement;

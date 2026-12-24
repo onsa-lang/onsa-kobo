@@ -27,6 +27,10 @@ main ──> 全部と host/browser
 | `src/audio/clock.ts` | 一つだけの時計。塊を、くり返しの端と小節の頭で切る。flow もブラウザも知らない（[`time.md`](time.md)） |
 | `src/window/transport.ts` | 再生、停止、頭へ、テンポ、拍子、くり返し。ページに一つ。画面を知らない |
 | `src/project/song-file.ts` | 曲のファイル（KD-6）。扱いは配置のファイルと同じ |
+| `src/audio/notes.ts` | 手で置いたノートを、一サンプルの正しさでイベントにする。押したままの鍵を覚える。flow もブラウザも知らない |
+| `src/project/note-edit.ts` | ノートを動かす、伸ばす、重ならないようにする。どれも新しい並びを返す |
+| `src/window/composer.ts` | flow 一つのノート。取り消しの列、保存と音への知らせ。画面を知らない |
+| `src/ui/timeline-face.ts` | ウィンドウの「並び」の面。升目、鍵、小節の帯、手の操作 |
 | `src/ui/transport-view.ts` | 上の帯の、時間の操作 |
 | `src/audio/state.ts` | onsalang の `moveState`。音のスレッドで動く、ただ一つの onsalang の JavaScript |
 | `src/window/live.ts` | 打った字から音まで。いつ検査し、いつ、どの順に、どのコードから音を作り直すか。flow ごとの実体と、つまみのファイルを持つ。画面を知らない |

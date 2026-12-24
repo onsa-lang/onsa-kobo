@@ -1,0 +1,108 @@
+// A note, and what plays the notes that a hand has placed (KT-36): they go to the inputs of a flow as the same words
+// of `midi.Message` that a keyboard sends, each at its own frame. Knows nothing of the flows and nothing of the browser.
+import type { Clock, Span } from './clock.ts';
+
+/** Where it begins and how long it is, in quarter notes; the key and the velocity as MIDI has them. */
+export type Note = readonly [at: number, long: number, key: number, velocity: number];
+
+/** The notes of each input, by its name, each list in the order of the time. */
+export type Score = ReadonlyMap<string, readonly Note[]>;
+
+export const noteOn = (key: number, velocity = 100): number => (0x90 << 16) | (key << 8) | velocity;
+export const noteOff = (key: number): number => (0x80 << 16) | (key << 8);
+
+/** What comes to an input of events in this block. */
+export interface Coming {
+  frame: number;
+  input: string;
+  value: number;
+}
+
+interface Held {
+  input: string;
+  key: number;
+  at: number;
+  end: number;
+}
+
+export class NotePlayer {
+  #score: Score = new Map();
+  #held: Held[] = [];
+
+  /** Other notes. One that sounds goes on when it is still there, and may have another end now. */
+  play(score: Score): void {
+    this.#score = score;
+    for (const held of this.#held) {
+      const same = score.get(held.input)?.find(([at, , key]) => at === held.at && key === held.key);
+      held.end = same ? same[0] + same[1] : -Infinity;
+    }
+  }
+
+  /** The inputs have other names, and are the same ones. */
+  rename(names: ReadonlyMap<string, string>): void {
+    if (names.size === 0) return;
+    const name = (input: string) => names.get(input) ?? input;
+    this.#score = new Map([...this.#score].map(([input, notes]) => [name(input), notes]));
+    for (const held of this.#held) held.input = name(held.input);
+  }
+
+  /** The events of the block that the clock has just cut, in their order: a key is let go before it is pressed again. */
+  block(clock: Clock, out: Coming[]): void {
+    const first = out.length;
+    if (!clock.playing) this.#release(0, out);
+    else for (let i = 0; i < clock.count; i++) {
+      const span = clock.spans[i]!;
+      if (span.jump) this.#release(span.from, out);
+      for (const [input, notes] of this.#score) this.#strike(clock, span, input, notes, out);
+      this.#end(clock, span, out);
+    }
+    if (out.length - first > 1) out.push(...out.splice(first).sort((a, b) => a.frame - b.frame || (a.value >> 20) - (b.value >> 20)));
+  }
+
+  #strike(clock: Clock, span: Span, input: string, notes: readonly Note[], out: Coming[]): void {
+    for (let i = firstAfter(notes, clock, span); i < notes.length; i++) {
+      const [at, long, key, velocity] = notes[i]!;
+      const frame = clock.frameIn(span, at);
+      if (frame >= span.frames) return;
+      // The one before it on the same key ends here at the latest.
+      const before = this.#held.findIndex((h) => h.input === input && h.key === key);
+      if (before >= 0) {
+        const [{ end }] = this.#held.splice(before, 1) as [Held];
+        out.push({ frame: span.from + Math.max(0, Math.min(frame, clock.frameIn(span, end))), input, value: noteOff(key) });
+      }
+      this.#held.push({ input, key, at, end: at + long });
+      out.push({ frame: span.from + frame, input, value: noteOn(key, velocity) });
+    }
+  }
+
+  #end(clock: Clock, span: Span, out: Coming[]): void {
+    for (let i = this.#held.length; i-- > 0;) {
+      const { input, key, end } = this.#held[i]!;
+      const frame = clock.frameIn(span, end);
+      if (frame >= span.frames) continue;
+      this.#held.splice(i, 1);
+      out.push({ frame: span.from + Math.max(0, frame), input, value: noteOff(key) });
+    }
+  }
+
+  #release(frame: number, out: Coming[]): void {
+    for (const { input, key } of this.#held.splice(0)) out.push({ frame, input, value: noteOff(key) });
+  }
+}
+
+/** The first note that begins in the span or after it. */
+function firstAfter(notes: readonly Note[], clock: Clock, span: Span): number {
+  let [low, high] = [0, notes.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (clock.frameIn(span, notes[middle]![0]) < 0) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** The inputs of a next version that are those of the one before it under another name: at the same place, with the old name gone and the new one not there before. */
+export function renamed(before: readonly string[], after: readonly string[]): Map<string, string> {
+  if (before.length !== after.length) return new Map();
+  return new Map(before.flatMap((name, i) => (after.includes(name) || before.includes(after[i]!) ? [] : [[name, after[i]!] as const])));
+}

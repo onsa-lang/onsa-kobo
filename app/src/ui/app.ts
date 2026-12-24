@@ -18,6 +18,7 @@ import type { KnobHands } from './flow-knob.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
+import { SongFile } from '../project/song-file.ts';
 import { hearsTime } from '../audio/table.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { Live } from '../window/live.ts';
@@ -124,7 +125,7 @@ export class App {
     this.#makeEditor = makeEditor;
     this.#shelf = shelf;
     void shelf.examples().then(({ song = {} }) => {
-      this.#ready = Object.fromEntries(Object.entries(song).filter(([path]) => path !== MANIFEST && path !== 'song.onsa'));
+      this.#ready = Object.fromEntries(Object.entries(song).filter(([path]) => path !== MANIFEST && path !== SONG && path !== 'song.onsa'));
       this.#drawSidebar();
     }, console.error);
     // Without it the words of std are missing, and nothing else.
@@ -202,9 +203,10 @@ export class App {
       if (e.type === 'text') this.#joint.follow(project, e.path);
     });
     put(this.#reopen);
-    this.#time.open(project);
+    const song = new SongFile(project);
+    this.#time.open(song);
     this.#say();
-    await this.#live.open(project);
+    await this.#live.open(project, song);
     if (this.#project !== project) return;
     this.#arrange();
     if (this.#views.size > 0) return;
@@ -416,6 +418,8 @@ export class App {
       columns: () => this.#live.columns(flow!.path),
       alone: (box: string, on: boolean) => this.#live.hearAlone(this.#live.model(flow!.path), box, on),
       hue: (of: string) => this.#hues.get(of),
+      composer: () => this.#live.composer(this.#live.model(flow!.path)),
+      time: this.#time,
       changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
@@ -795,6 +799,10 @@ export class App {
       e.preventDefault();
       return;
     }
+    if (e.type === 'keydown' && here?.flow?.model.face === 'timeline' && here.flow.timeline.key(e, command)) {
+      e.preventDefault();
+      return;
+    }
     if (e.type === 'keydown' && command && e.code === 'KeyS') {
       e.preventDefault();
       void this.save();
@@ -924,7 +932,7 @@ export class App {
       trouble && h('p', { class: 'bad' }, trouble),
       news && h('p', {}, news, h('button', { onclick: () => this.#say() }, '閉じる')),
       this.#live.knobTrouble !== undefined && h('p', { class: 'bad' }, `${KNOBS} を読めないので、つまみの位置は保存しません（${this.#live.knobTrouble}）。このファイルを直すか消すと、また保存します。`),
-      this.#time.trouble !== undefined && h('p', { class: 'bad' }, `${SONG} を読めないので、テンポとくり返しは保存しません（${this.#time.trouble}）。このファイルを直すか消すと、また保存します。`),
+      this.#time.trouble !== undefined && h('p', { class: 'bad' }, `${SONG} を読めないので、テンポ、くり返し、ノートは保存しません（${this.#time.trouble}）。このファイルを直すか消すと、また保存します。`),
       this.#layout?.trouble !== undefined && h('p', { class: 'bad' }, `${LAYOUT} を読めないので、ウィンドウの場所は保存しません（${this.#layout.trouble}）。このファイルを直すか消すと、また保存します。`),
       ...(project?.conflicts ?? []).map((path) => {
         const gone = project!.file(path)!.theirs === null;

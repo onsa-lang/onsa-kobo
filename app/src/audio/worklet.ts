@@ -4,6 +4,8 @@
 import type { Along } from '../host/host.ts';
 import type { Course, Moment } from './clock.ts';
 import { Clock } from './clock.ts';
+import type { Coming, Score } from './notes.ts';
+import { NotePlayer, renamed } from './notes.ts';
 import type { RawPanic } from './runner.ts';
 import { FlowRunner, HOST_REST, RunnerPanic } from './runner.ts';
 import type { Signal } from './signals.ts';
@@ -42,12 +44,6 @@ interface Heard {
   buffer: Float32Array;
 }
 
-/** What comes to an input of events in this block. */
-interface Coming {
-  frame: number;
-  input: string;
-  value: number;
-}
 /** Events from the page in a block. More of them wait for the next one: a block has room for `MAX_EVENTS`. */
 const ROOM = 128;
 /** The numbers of `std.transport.Event` (onsalang spec §11.11). */
@@ -77,7 +73,8 @@ class Version {
   readonly right = new Float32Array(FRAMES);
   watching: Watching | undefined;
   #knobs = new Map<string, Knob>();
-  #events: string[];
+  /** The names of the inputs of events. */
+  events: readonly string[] = [];
   /** The inputs that hear of the clock: those of `@host` with what they hold, and those of the state of the play. */
   #hosts: { ty: string; offset: number; kind: string; value: number }[];
   #transports: number[];
@@ -88,7 +85,6 @@ class Version {
 
   constructor({ module, table, values }: VoiceOptions, heard: (input: string) => Heard) {
     this.rename(table);
-    this.#events = (table.events?.inputs ?? []).map((e) => e.name);
     this.#transports = (table.events?.inputs ?? []).flatMap((e, i) => (e.ty === TRANSPORT_EVENT ? [i] : []));
     this.#hosts = (table.params?.fields ?? []).flatMap(({ ty, offset, host }) => (host === undefined ? [] : [{ ty, offset, kind: host, value: HOST_REST[host] ?? 0 }]));
     this.#inputs = (table.input?.signals ?? []).flatMap((s) => Array.from({ length: s.channels ?? 1 }, () => heard(s.name)));
@@ -97,6 +93,7 @@ class Version {
   }
 
   rename(table: FlowTable): void {
+    this.events = (table.events?.inputs ?? []).map((e) => e.name);
     this.#knobs = new Map(readKnobs(table).map((k) => [k.id, k]));
   }
 
@@ -106,7 +103,7 @@ class Version {
   }
 
   #send({ input, value }: Coming, frame: number): void {
-    const at = this.#events.indexOf(input);
+    const at = this.events.indexOf(input);
     if (at >= 0) this.runner.send({ input: at, value }, frame);
   }
 
@@ -179,7 +176,7 @@ class Conductor extends AudioWorkletProcessor<Moment, Course> {
 class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   #now: Version | undefined;
   /** Made, and waiting for the head of a block. */
-  #next: { version: Version; along: Along | undefined } | undefined;
+  #next: { version: Version; along: Along | undefined; score: Score } | undefined;
   /** It fades out under the one that sounds now. */
   #old: Version | undefined;
   /** How much of the old one is heard. */
@@ -190,6 +187,8 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   /** Not yet given to the flow. */
   #events: Coming[] = [];
   #block: Coming[] = [];
+  /** Plays what a hand has placed. Both versions hear it while one goes over into the other. */
+  #player = new NotePlayer();
   /** While someone watches: what the flow put out since the last time it was told. */
   #told: Told | undefined;
   /** What was asked for last, to begin it anew when it turns out to take too long. */
@@ -203,6 +202,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     super();
     try {
       this.#now = this.#make(processorOptions);
+      this.#player.play(new Map(processorOptions.score));
     } catch (e) {
       this.port.postMessage({ type: 'ended', panic: panicOf(e) });
       return;
@@ -210,7 +210,14 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     this.port.onmessage = ({ data }) => {
       const newest = this.#next?.version ?? this.#now;
       if (data.type === 'set') newest?.set(data.id, data.value);
-      else if (data.type === 'rename') newest?.rename(data.table);
+      else if (data.type === 'rename') {
+        const before = newest?.events;
+        newest?.rename(data.table);
+        if (before && newest === this.#now) this.#player.rename(renamed(before, newest!.events));
+      } else if (data.type === 'score') {
+        if (this.#next) this.#next.score = new Map(data.score);
+        else this.#player.play(new Map(data.score));
+      }
       else if (data.type === 'watch') this.#told = data.on ? { left: new Float32Array(TOLD), right: new Float32Array(TOLD), count: 0 } : undefined;
       else if (data.type === 'read') {
         this.#asked = data;
@@ -222,7 +229,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
       } else if (data.type === 'swap') {
         // All that takes long is done here, between two blocks: the instance, its memory and its `_init`.
         try {
-          this.#next = { version: this.#make(data.to), along: data.along };
+          this.#next = { version: this.#make(data.to), along: data.along, score: new Map(data.to.score) };
         } catch (e) {
           this.port.postMessage({ type: 'refused', panic: panicOf(e) });
         }
@@ -241,8 +248,10 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
 
   /** The next version takes over at the head of a block, with the state of the block before. */
   #swap(): void {
-    const { version, along } = this.#next!;
+    const { version, along, score } = this.#next!;
     const old = this.#now!;
+    this.#player.rename(renamed(old.events, version.events));
+    this.#player.play(score);
     const moved = !this.#lost && along !== undefined
       && moveState({ ...old.runner.place, id: along.from }, { ...version.runner.place, id: along.to }, along.map);
     // A box that begins anew has not heard that the song plays, so all are told again.
@@ -276,6 +285,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     const events = this.#block;
     events.length = 0;
     if (this.#events.length > 0) events.push(...this.#events.splice(0, ROOM));
+    this.#player.block(clock, events);
     const begun = Date.now();
     if (!sounding.process(frames, clock, events)) {
       this.#now = undefined;

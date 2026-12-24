@@ -141,7 +141,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、最後に短い曲が 15 秒ほど鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、最後に短い曲が 15 秒ほど、同じ高さの短い音が 4 回鳴ります。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -1116,16 +1116,17 @@ ${more}  let osc = tone~(${hz} * 1.0)
       await until('音が出ません', () => loudness() > 0.05);
       const moved = await until('大きさの棒が動きません', () => (root.querySelector('.column[data-id=drums_ch] .bars b')?.getBoundingClientRect().height ?? 0) > 10);
       column('lead_ch', '.solo').click();
-      const alone = await until('S で、ほかの列が消えません', () => loudness() < 0.002, 5000);
+      const drums = () => column('drums_ch', '.bars b').getBoundingClientRect().height;
+      const alone = await until('S で、ほかの列が消えません', () => drums() < 1, 5000);
       column('lead_ch', '.solo').click();
-      await until('S を戻しても、音が戻りません', () => loudness() > 0.05);
+      await until('S を戻しても、音が戻りません', () => drums() > 10);
       if (code() !== before) throw new Error('S で、コードが変わりました');
       column('bass_ch', '.mute').click();
       await until('M がコードに入りません', () => code().includes('strip~(bass1, -7.0, 0.0, 0.0, false)'));
       const down = holding(column('drums_ch', '.fader'));
       down('pointerdown', 0);
       down('pointermove', 2 * tall);
-      const quiet = await until('フェーダーを下げても、音が下がりません', () => loudness() < 0.01, 5000);
+      const quiet = await until('フェーダーを下げても、音が下がりません', () => drums() < tall / 4, 5000);
       down('pointerup', 2 * tall);
       await until('フェーダーの数がコードに入りません', () => code().includes('strip~(drums1, -60.0,'));
       for (let i = 0; i < 2; i++) {
@@ -1137,7 +1138,50 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('header button', '全て止める').click();
       await until('音が止まりません', () => loudness() === 0);
       find('.window.front > .bar [role=tab]', 'コード').click();
-      return `フェーダーの高さ ${tall.toFixed(0)} px、鳴ってから棒が動くまで ${ms(moved)}、S から無音まで ${ms(alone)}、下げてから消えるまで ${ms(quiet)}`;
+      return `フェーダーの高さ ${tall.toFixed(0)} px、鳴ってから棒が動くまで ${ms(moved)}、S からほかの棒が消えるまで ${ms(alone)}、下げてから棒が下がるまで ${ms(quiet)}`;
+    }],
+    ['手で置いたノートが、置いた時に鳴り、止めると残らない', async () => {
+      await discard(app, root);
+      await reopen();
+      find('.sidebar button', 'keys').click();
+      find('.window.front > .bar [role=tab]', '並び').click();
+      await until('並びの面が出ません', () => (front('.sheet')?.getBoundingClientRect().height ?? 0) > 60 && front('.ruler span + span') !== null);
+      await pause(100);
+      const [field, ruler, sheet] = [front('.field')!, front('.ruler')!, front('.sheet')!];
+      const [first, second] = [...ruler.querySelectorAll('span')].map((s) => s.getBoundingClientRect().left) as [number, number];
+      const beat = (second - first) / 4 / (Number(ruler.querySelectorAll('span')[1]!.textContent) - 1);
+      const pull = (on: Element, x: number, y: number, by: number) => {
+        const hand = (type: string, clientX: number) => on.dispatchEvent(new PointerEvent(type, { clientX, clientY: y, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+        hand('pointerdown', x);
+        hand('pointermove', x + by);
+        hand('pointerup', x + by);
+      };
+      // The second half of each turn of the loop, which is a second long.
+      pull(ruler, first + 0.2 * beat, ruler.getBoundingClientRect().top + 4, 1.6 * beat);
+      const { top, height } = sheet.getBoundingClientRect();
+      const [x, y] = [first + 1.1 * beat, top + height / 2];
+      pull(field, x, y, 0.3 * beat);
+      // This dialog may stand over it, so the place is asked of the note itself.
+      const note = front('.placed')?.getBoundingClientRect();
+      if (!note || x < note.left || x > note.right || y < note.top - 1 || y > note.bottom + 1) throw new Error('押した所に、ノートが出ません');
+      find('.transport .go').click();
+      const begins: number[] = [];
+      for (let [end, was] = [performance.now() + 4300, false]; performance.now() < end; await pause(2)) {
+        const is = loudness() > 0.02;
+        if (is && !was) begins.push(context!.currentTime);
+        was = is;
+      }
+      if (begins.length < 3) throw new Error(`4 回くり返す間に、${begins.length} 回しか鳴りません`);
+      const turns = begins.slice(1).map((t, i) => t - begins[i]!);
+      const off = Math.max(...turns.map((t) => Math.abs(t - 1)));
+      if (off > 0.06) throw new Error(`鳴る間隔が ${turns.map((t) => ms(1000 * t)).join('、')} です`);
+      await until('ノートが鳴りません', () => loudness() > 0.02);
+      find('.transport .go').click();
+      const gone = await until('止めても、音が残ります', () => loudness() < 0.001, 3000);
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+      if (front('.placed') !== null) throw new Error('取り消しても、ノートが残ります');
+      find('header button', '全て止める').click();
+      return `1 秒ごとのノートのずれは ${ms(1000 * off)} まで（画面から測った値）、止めてから消えるまで ${ms(gone)}`;
     }],
   ];
 }

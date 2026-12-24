@@ -29,7 +29,7 @@ function beats(course: Course, rate: number, frames: number, blocks: () => numbe
 test('stands still until it is told to go, and then goes from where it is', () => {
   const clock = new Clock(48000);
   clock.advance(128);
-  assert.deepEqual([clock.count, { ...clock.spans[0]! }, clock.beat], [1, { from: 0, frames: 128, beat: 0, bar: 0 }, 0]);
+  assert.deepEqual([clock.count, { ...clock.spans[0]! }, clock.beat], [1, { from: 0, frames: 128, beat: 0, bar: 0, jump: false, head: 0, run: 0 }, 0]);
   clock.tell({ playing: true, tempo: 60 });
   clock.advance(48000);
   assert.equal(clock.beat, 1);

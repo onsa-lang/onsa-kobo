@@ -1,0 +1,448 @@
+// The timeline of a flow (KT-36): a row for each input that takes notes, and the notes of one of them on the keys and
+// the bars. A hand puts them there; what it does to them is in `note-edit.ts`, and what comes of it in `Composer`.
+import type { Note } from '../audio/notes.ts';
+import { noteOff, noteOn } from '../audio/notes.ts';
+import { MIDI_MESSAGE } from '../audio/table.ts';
+import { LEAST, endOf, louder, onLine, shifted, stretched, together } from '../project/note-edit.ts';
+import type { Composer } from '../window/composer.ts';
+import type { FlowWindow } from '../window/flow-window.ts';
+import type { Transport } from '../window/transport.ts';
+import { placeOf } from '../window/transport.ts';
+import type { Hold } from './drag.ts';
+import { drag } from './drag.ts';
+import { h, put, set, svg } from './dom.ts';
+import { eachFrame } from './scope-view.ts';
+
+export interface TimelineFace {
+  element: HTMLElement;
+  /** The build, the notes, the time or the face is another. */
+  update(): void;
+  /** True when the key was one of this face. */
+  key(e: KeyboardEvent, command: boolean): boolean;
+  focus(): void;
+  close(): void;
+}
+
+/** Pixels. */
+const ROW = 14;
+const STRENGTHS = 56;
+/** From the right end of a note: there the hand makes it longer. */
+const EDGE = 8;
+/** Of a quarter note. */
+const WIDTHS = [12, 18, 24, 36, 48, 72, 96, 144, 216, 320];
+const GRIDS: [number, string][] = [[1, '4 分'], [1 / 2, '8 分'], [1 / 3, '8 分 3 連'], [1 / 4, '16 分'], [1 / 6, '16 分 3 連'], [1 / 8, '32 分'], [0, 'なし']];
+const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const BLACK = new Set([1, 3, 6, 8, 10]);
+const nameOf = (key: number): string => `${NAMES[key % 12]}${Math.floor(key / 12) - 1}`;
+
+/** What was copied last, from its first beat on. It goes from one window to another. */
+let copied: readonly Note[] = [];
+
+export function timelineFace(model: FlowWindow, composer: Composer, time: Transport): TimelineFace {
+  let input: string | undefined;
+  let chosen = new Set<Note>();
+  /** Under a hand: the notes as they will be when it lets go. */
+  let draft: { still: readonly Note[]; moved: readonly Note[] } | undefined;
+  let grid = 1 / 4;
+  let width = 48;
+  /** Of the note that was made or changed last. */
+  let [usual, strength] = [grid, 100];
+  /** The key that sounds because a hand is on it. */
+  let trying: number | undefined;
+
+  // ---- its parts ----
+
+  const lanes = h('div', { class: 'lanes' });
+  const grids: HTMLSelectElement = h('select', { 'aria-label': '升目', onchange: () => { grid = Number(grids.value); draw(); } },
+    ...GRIDS.map(([value, label]) => h('option', { value, selected: value === grid }, label)));
+  const wider = (step: number) => h('button', { 'aria-label': step > 0 ? '広げる' : '縮める', onclick: () => zoom(step) }, step > 0 ? '＋' : '−');
+  const hint = h('span', { class: 'note' }, '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
+  const tools = h('div', { class: 'tools' }, h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)), hint);
+  const none = h('p', { class: 'note none' });
+
+  const bars = h('div', { class: 'bars-of' });
+  const loop = h('div', { class: 'loop' });
+  const [rulerHead, fieldHead] = [h('i', { class: 'head' }), h('i', { class: 'head' })];
+  const ruler = h('div', { class: 'ruler', title: '押すと、そこへ飛びます。横に引くと、その間をくり返します' }, loop, bars, rulerHead);
+  const keys = h('div', { class: 'piano', 'aria-hidden': 'true' });
+  const band = h('div', { class: 'choice', hidden: true });
+  const notes = h('div', {});
+  const field = h('div', { class: 'field', tabindex: '0', role: 'application' }, notes, band, fieldHead);
+  const strengths = h('div', { class: 'strengths', title: '強さ。上下に引いて変えます' });
+  const sheet = h('div', { class: 'sheet' },
+    h('div', { class: 'nook' }), ruler, keys, field, h('div', { class: 'nook low' }, '強さ'), strengths);
+  const element = h('div', { class: 'timeline-face' }, lanes, tools, none, sheet);
+  for (let key = 127; key >= 0; key--) keys.append(h('div', { class: BLACK.has(key % 12) ? 'black' : '', 'data-key': key }, key % 12 === 0 && nameOf(key)));
+
+  /** By note: one that stays the same keeps its elements, and the hand that is on it. */
+  const drawn = new Map<Note, { note: HTMLElement; strength: HTMLElement }>();
+  const under = new WeakMap<Element, Note>();
+
+  // ---- drawing ----
+
+  const inputs = (): string[] => (model.table?.events?.inputs ?? []).filter((e) => e.ty === MIDI_MESSAGE).map((e) => e.name);
+  const now = (): readonly Note[] => (input === undefined ? [] : composer.of(input));
+  /** The beats that there is room for: some empty bars after the last note. */
+  const long = (): number => {
+    const { bar } = time;
+    const last = Math.max(0, time.loop.to, ...[...now(), ...draft?.moved ?? []].map(endOf));
+    return Math.max(16, Math.ceil(last / bar - 1e-6) + 4) * bar;
+  };
+
+  const place = (note: Note, picked: boolean) => {
+    const [at, length, key, velocity] = note;
+    let own = drawn.get(note);
+    if (!own) {
+      own = { note: h('div', { class: 'placed' }), strength: h('div', { class: 'strength' }) };
+      drawn.set(note, own);
+      under.set(own.note, note);
+      under.set(own.strength, note);
+    }
+    const words = `${nameOf(key)}、${placeOf(at, time.meter)} から ${Number(length.toFixed(3))} 拍、強さ ${velocity}`;
+    set(own.note, { style: `left: ${at * width}px; top: ${(127 - key) * ROW}px; width: ${Math.max(3, length * width)}px; --strength: ${velocity / 127}`, title: words, 'data-key': key });
+    set(own.strength, { style: `left: ${at * width}px; height: ${100 * velocity / 127}%`, title: `強さ ${velocity}` });
+    for (const e of [own.note, own.strength]) e.classList.toggle('chosen', picked);
+    return own;
+  };
+
+  const drawNotes = () => {
+    const [still, moved] = draft ? [draft.still, draft.moved] : [now(), []];
+    const all = [...still, ...moved];
+    const there = new Set(all);
+    for (const note of [...drawn.keys()]) if (!there.has(note)) drawn.delete(note);
+    const held = new Set(moved);
+    const views = all.map((n) => place(n, held.has(n) || chosen.has(n)));
+    put(notes, ...views.map((v) => v.note));
+    put(strengths, ...views.map((v) => v.strength));
+  };
+
+  const draw = () => {
+    const { bar } = time;
+    const beats = long();
+    const px = beats * width;
+    // The finest lines are left out when they would be a grey.
+    const lines = grid * width >= 6 ? grid * width : width;
+    set(sheet, { style: `--bar: ${bar * width}px; --beat: ${4 / time.meter[1] * width}px; --grid: ${lines}px; --long: ${px}px; --row: ${ROW}px; --low: ${STRENGTHS}px` });
+    const every = Math.max(1, 2 ** Math.ceil(Math.log2(36 / (bar * width))));
+    put(bars, ...Array.from({ length: Math.ceil(beats / bar / every) }, (_, i) => h('span', { style: `left: ${i * every * bar * width}px` }, String(i * every + 1))));
+    showLoop(time.loop.from, time.loop.to, time.loop.on);
+    set(field, { 'aria-label': `${input ?? ''} のノート。${now().length} 個` });
+    drawNotes();
+    drawHead();
+  };
+  const showLoop = (from: number, to: number, on: boolean) => {
+    set(loop, { style: `left: ${from * width}px; width: ${(to - from) * width}px` });
+    loop.classList.toggle('on', on);
+  };
+
+  let seen = true;
+  const drawHead = () => {
+    const x = time.beat * width;
+    for (const head of [rulerHead, fieldHead]) head.style.transform = `translateX(${x}px)`;
+    // It is followed for as long as nobody has scrolled away from it.
+    const room = sheet.clientWidth - keys.offsetWidth;
+    const is = x >= sheet.scrollLeft && x <= sheet.scrollLeft + room;
+    if (!is && seen && time.playing && !draft && room > 0) sheet.scrollLeft = Math.max(0, x - 24);
+    seen = is || seen && time.playing && room > 0 && x >= sheet.scrollLeft && x <= sheet.scrollLeft + room;
+    for (const head of lanes.querySelectorAll<HTMLElement>('.head')) head.style.left = `${100 * time.beat / long()}%`;
+  };
+  const run = eachFrame(drawHead);
+
+  /** A row for each input, also for one that the code has no more. */
+  const drawLanes = (has: readonly string[]) => {
+    const all = Object.entries(composer.notes);
+    const lost = all.filter(([name, list]) => list.length > 0 && !has.includes(name));
+    const beats = long();
+    const picture = (list: readonly Note[]) => {
+      const [low, high] = [Math.min(...list.map((n) => n[2])), Math.max(...list.map((n) => n[2]))];
+      return svg('svg', { viewBox: `0 0 ${beats} 24`, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+        ...list.map(([at, length, key]) => svg('rect', { x: at, width: length, y: high === low ? 11 : 2 + 18 * (high - key) / (high - low), height: 2 })));
+    };
+    put(lanes,
+      ...has.map((name) => h('button', { class: 'lane', 'aria-pressed': name === input ? 'true' : 'false', onclick: () => choose(name) },
+        h('span', { class: 'name', title: name }, name), h('span', { class: 'picture' }, picture(composer.of(name)), h('i', { class: 'head' })))),
+      ...lost.map(([name, list]) => {
+        const to: HTMLSelectElement = h('select', { 'aria-label': `${name} のノートを移す入力`, onchange: () => { if (to.value) composer.give(name, to.value); } },
+          h('option', { value: '' }, '別の入力へ移す'), ...has.map((other) => h('option', { value: other }, other)));
+        return h('div', { class: 'lane lost' }, h('span', { class: 'name', title: name }, name), h('span', { class: 'note' }, `この入力は、コードにありません（ノート ${list.length} 個）`), has.length > 0 && to, h('button', { onclick: () => composer.drop(name) }, '消す'));
+      }));
+    set(lanes, { hidden: has.length + lost.length < 2 && lost.length === 0 });
+  };
+
+  let asked = false;
+  const update = () => {
+    const shown = model.face === 'timeline';
+    if (!shown) {
+      seen = true;
+      tryOut(undefined);
+      return run(false);
+    }
+    const has = inputs();
+    if (input === undefined || !has.includes(input)) [input, asked] = [has[0], false];
+    const list = new Set(now());
+    chosen = new Set([...chosen].filter((n) => list.has(n)));
+    drawLanes(has);
+    for (const part of [sheet, tools]) set(part, { hidden: input === undefined });
+    set(none, { hidden: input !== undefined });
+    put(none, model.table ? 'この flow には、ノートの入力がありません。入力に「notes: midi.Message at event」を足すと、ここに並べられます' : 'flow を読み込んでいます');
+    if (input !== undefined) draw();
+    if (input !== undefined && !asked) {
+      asked = true;
+      // To where the notes are.
+      const middle = list.size > 0 ? [...list].reduce((sum, n) => sum + n[2], 0) / list.size : 64;
+      requestAnimationFrame(() => { sheet.scrollTop = Math.max(0, (127 - middle) * ROW - (sheet.clientHeight - STRENGTHS) / 2); });
+    }
+    run(time.playing);
+  };
+  const choose = (name: string) => {
+    [input, asked, chosen] = [name, false, new Set()];
+    update();
+  };
+
+  const zoom = (step: number) => {
+    const at = WIDTHS[Math.min(WIDTHS.length - 1, Math.max(0, WIDTHS.indexOf(width) + step))]!;
+    const left = sheet.scrollLeft / width;
+    width = at;
+    draw();
+    sheet.scrollLeft = left * width;
+  };
+
+  // ---- the sound under the hand ----
+
+  /** While the song stands, a key under the hand is heard. While it plays, the notes themselves are. */
+  const tryOut = (key: number | undefined) => {
+    if (trying === key) return;
+    if (trying !== undefined && input !== undefined) model.send(input, noteOff(trying));
+    trying = undefined;
+    if (key === undefined || input === undefined || !model.sounding || time.playing) return;
+    model.send(input, noteOn(key, strength));
+    trying = key;
+  };
+
+  // ---- the hands ----
+
+  const beatAt = (clientX: number) => (clientX - field.getBoundingClientRect().left) / width;
+  const keyAt = (clientY: number) => Math.min(127, Math.max(0, 127 - Math.floor((clientY - field.getBoundingClientRect().top) / ROW)));
+  /** The hand is off: the notes that it held are part of the others, and stay chosen. */
+  const keep = (still: readonly Note[], moved: readonly Note[]) => {
+    draft = undefined;
+    const all = together(still, moved);
+    const first = moved[0];
+    if (first) [usual, strength] = [first[1], first[3]];
+    chosen = new Set(moved);
+    composer.set(input!, all);
+  };
+  const others = () => now().filter((n) => !chosen.has(n));
+  /** Holds what is chosen, and makes other notes of it for as long as the hand moves. */
+  const holding = (make: (x: number, y: number) => readonly Note[], tries = false): Hold => {
+    const still = others();
+    const from = [...chosen];
+    let moved: readonly Note[] = from;
+    return {
+      move(x, y) {
+        moved = make(x, y);
+        draft = { still, moved };
+        if (tries) tryOut(moved[0]?.[2]);
+        drawNotes();
+      },
+      end() {
+        tryOut(undefined);
+        if (moved.some((n, i) => n.some((v, k) => v !== from[i]?.[k]))) return keep(still, moved);
+        draft = undefined;
+        drawNotes();
+      },
+    };
+  };
+
+  /** When a note was made: the second press of a double click on it does not take it away again. */
+  let made = -Infinity;
+  drag(field, (e) => {
+    if (input === undefined) return undefined;
+    field.focus({ preventScroll: true });
+    const at = (e.target as Element).closest('.placed');
+    const note = at ? under.get(at) : undefined;
+    if (note && at) {
+      if (e.shiftKey) {
+        if (!chosen.delete(note)) chosen.add(note);
+        drawNotes();
+        return undefined;
+      }
+      if (!chosen.has(note)) chosen = new Set([note]);
+      const from = [...chosen];
+      drawNotes();
+      const { right, width: wide } = at.getBoundingClientRect();
+      const rest = right - e.clientX;
+      if (rest >= 0 && rest < Math.min(EDGE, wide / 3)) {
+        return holding((x) => stretched(from, onLine(endOf(note) + x / width, grid) - endOf(note) || 0, grid || LEAST));
+      }
+      const hold = holding((x, y) => {
+        // A small shake of the hand is none.
+        const beats = Math.abs(x) < 4 ? 0 : onLine(note[0] + x / width, grid) - note[0];
+        return shifted(from, beats, -Math.round(y / ROW));
+      }, true);
+      tryOut(note[2]);
+      return hold;
+    }
+    const [x0, y0] = [e.clientX, e.clientY];
+    if (e.shiftKey) {
+      const before = new Set(chosen);
+      const { left, top } = field.getBoundingClientRect();
+      const all = now();
+      return {
+        move(x, y) {
+          const [a, b] = [Math.min(x0, x0 + x), Math.max(x0, x0 + x)];
+          const [c, d] = [Math.min(y0, y0 + y), Math.max(y0, y0 + y)];
+          set(band, { hidden: false, style: `left: ${a - left}px; top: ${c - top}px; width: ${b - a}px; height: ${d - c}px` });
+          const [low, high] = [keyAt(d), keyAt(c)];
+          chosen = new Set([...before, ...all.filter((n) => endOf(n) > beatAt(a) && n[0] < beatAt(b) && n[2] >= low && n[2] <= high)]);
+          drawNotes();
+        },
+        end() {
+          set(band, { hidden: true });
+          drawNotes();
+        },
+      };
+    }
+    // A new one.
+    const begin = Math.max(0, onLine(beatAt(x0), grid || 1 / 4, Math.floor));
+    const key = keyAt(y0);
+    const still = now();
+    let fresh: Note = [begin, usual, key, strength];
+    chosen = new Set();
+    const show = () => {
+      draft = { still, moved: [fresh] };
+      drawNotes();
+    };
+    show();
+    tryOut(key);
+    return {
+      move(x) {
+        if (Math.abs(x) >= 4) fresh = [begin, Math.max(grid || LEAST, onLine(beatAt(x0 + x), grid, Math.ceil) - begin), key, strength];
+        show();
+      },
+      end() {
+        tryOut(undefined);
+        made = performance.now();
+        keep(still, [fresh]);
+      },
+    };
+  });
+  field.addEventListener('dblclick', (e) => {
+    const note = under.get((e.target as Element).closest('.placed') ?? field);
+    if (!note || performance.now() - made < 600) return;
+    chosen = new Set([note]);
+    remove();
+  });
+
+  drag(strengths, (e) => {
+    const at = (e.target as Element).closest('.strength');
+    const note = at ? under.get(at) : undefined;
+    if (!note) return undefined;
+    field.focus({ preventScroll: true });
+    if (!chosen.has(note)) chosen = new Set([note]);
+    const from = [...chosen];
+    drawNotes();
+    return holding((_, y) => louder(from, -y * 127 / STRENGTHS));
+  });
+
+  drag(keys, (e) => {
+    tryOut(keyAt(e.clientY));
+    return { move: (_, y) => tryOut(keyAt(e.clientY + y)), end: () => tryOut(undefined) };
+  });
+
+  drag(ruler, (e) => {
+    const beat = beatAt(e.clientX);
+    const line = grid || 1 / 4;
+    let span: [number, number] | undefined;
+    return {
+      move(x) {
+        if (!span && Math.abs(x) < 6) return;
+        const [a, b] = [beat, beatAt(e.clientX + x)].sort((p, q) => p - q) as [number, number];
+        // Whole beats: a loop of less is seldom meant.
+        const one = Math.max(1, line);
+        const from = Math.max(0, onLine(a, one, Math.floor));
+        span = [from, Math.max(from + one, onLine(b, one, Math.ceil))];
+        showLoop(...span, true);
+      },
+      end() {
+        if (span) time.setLoop({ from: span[0], to: span[1], on: true });
+        else time.seek(Math.max(0, onLine(beat, line)));
+        drawHead();
+      },
+    };
+  });
+
+  // ---- the keys of the computer ----
+
+  const remove = () => {
+    if (chosen.size === 0) return;
+    const rest = others();
+    chosen = new Set();
+    composer.set(input!, rest);
+  };
+  const copy = () => {
+    if (chosen.size === 0) return;
+    const from = [...chosen];
+    const first = Math.floor(Math.min(...from.map((n) => n[0])) + 1e-6);
+    copied = shifted(from, -first, 0);
+  };
+  const add = (notes: readonly Note[], beat: number) => { if (notes.length > 0) keep(now(), notes.map(([at, ...n]) => [at + beat, ...n])); };
+  /** What is chosen again, right after itself, in whole beats. */
+  const again = () => {
+    const from = [...chosen];
+    if (from.length === 0) return;
+    const first = Math.floor(Math.min(...from.map((n) => n[0])) + 1e-6);
+    const last = Math.ceil(Math.max(...from.map(endOf)) - 1e-6);
+    add(from, last - first);
+  };
+  const move = (make: (from: readonly Note[]) => Note[]) => {
+    if (chosen.size === 0) return false;
+    const still = others();
+    keep(still, make([...chosen]));
+    const [note] = chosen;
+    const view = note && drawn.get(note)?.note;
+    view?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    return true;
+  };
+
+  const stops = [composer.listen(update), time.listen(update)];
+  return {
+    element,
+    update,
+    focus: () => field.focus({ preventScroll: true }),
+    key(e, command) {
+      if ((e.target as Element).closest?.('input, select')) return false;
+      if (command && e.code === 'KeyZ') {
+        composer.undo(e.shiftKey);
+        return true;
+      }
+      if (input === undefined || draft) return false;
+      if (command) {
+        if (e.code === 'KeyA') chosen = new Set(now());
+        else if (e.code === 'KeyC') copy();
+        else if (e.code === 'KeyX') copy(), remove();
+        else if (e.code === 'KeyV') add(copied, Math.floor(time.beat + 1e-6));
+        else if (e.code === 'KeyD') again();
+        else return false;
+        drawNotes();
+        return true;
+      }
+      if (e.altKey) return false;
+      const step = grid || 1 / 16;
+      if (e.key === 'Delete' || e.key === 'Backspace') remove();
+      else if (e.key === 'Escape') chosen = new Set();
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return move((from) => shifted(from, 0, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 12 : 1)));
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const by = e.key === 'ArrowRight' ? step : -step;
+        return move((from) => (e.shiftKey ? stretched(from, by, step) : shifted(from, by, 0)));
+      } else return false;
+      drawNotes();
+      return true;
+    },
+    close() {
+      tryOut(undefined);
+      for (const stop of stops) stop();
+      run(false);
+    },
+  };
+}

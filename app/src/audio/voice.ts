@@ -1,6 +1,7 @@
 // The page's half of one sounding flow. The other half is `worklet.ts`; what carries the messages between
 // them is given, so that the tests can put the other half in a Worker of Node.
 import type { Along, Panic, Playing, Sound, Swapped } from '../host/host.ts';
+import type { Note, Score } from './notes.ts';
 import type { RawPanic } from './runner.ts';
 import { FlowRunner, unplayable } from './runner.ts';
 import type { Signal } from './signals.ts';
@@ -16,12 +17,15 @@ export interface VoiceOptions {
   values: [string, number][];
   /** One per input of sound, by its name. */
   signals: [string, Signal][];
+  /** The notes of each input, by its name. */
+  score: [string, readonly Note[]][];
 }
 
 /** All by name: the version that sounds may be another one by the time a message comes. */
 export type ToVoice =
   | { type: 'set'; id: string; value: number }
   | { type: 'event'; input: string; value: number }
+  | { type: 'score'; score: [string, readonly Note[]][] }
   | { type: 'signal'; input: string; signal: Signal }
   | { type: 'swap'; to: VoiceOptions; along: Along | undefined }
   | { type: 'rename'; table: FlowTable }
@@ -74,6 +78,7 @@ export async function openVoice(
     ended,
     set: (id, value) => port.postMessage({ type: 'set', id, value }),
     send: (input, value) => port.postMessage({ type: 'event', input, value }),
+    compose: (score) => port.postMessage({ type: 'score', score: listOf(score) }),
     signal: (input, signal) => port.postMessage({ type: 'signal', input, signal }),
     async swap(next, along) {
       if (over) return { how: 'ended' };
@@ -96,11 +101,13 @@ export async function openVoice(
   };
 }
 
-function optionsOf({ module, table, values, signals }: Sound): VoiceOptions {
+const listOf = (score: Score): [string, readonly Note[]][] => [...score].filter(([, notes]) => notes.length > 0);
+
+function optionsOf({ module, table, values, signals, score = new Map() }: Sound): VoiceOptions {
   const reason = unplayable(table);
   if (reason) throw new Error(reason);
   warm(module, table);
-  return { module, table, values: [...values], signals: (table.input?.signals ?? []).map((s) => [s.name, signals.get(s.name) ?? SILENCE]) };
+  return { module, table, values: [...values], signals: (table.input?.signals ?? []).map((s) => [s.name, signals.get(s.name) ?? SILENCE]), score: listOf(score) };
 }
 
 /**

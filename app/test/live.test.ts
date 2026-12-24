@@ -5,6 +5,7 @@ import type { TestContext } from 'node:test';
 import type { Answer, Query } from '../src/compiler/protocol.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
 import { Project } from '../src/project/project.ts';
+import { SongFile } from '../src/project/song-file.ts';
 import { Live } from '../src/window/live.ts';
 import { example, request } from './compiler.ts';
 import { NodeAudio } from './node-audio.ts';
@@ -24,7 +25,7 @@ async function live(files: Record<string, string>, ...shown: string[]) {
   } };
   const it = new Live(compiler, audio, { shown: () => shown, checked: () => checks++, recalled() {} });
   const project = await Project.open(new MemoryFolder('p', files));
-  await it.open(project);
+  await it.open(project, new SongFile(project));
   await it.rebuild();
   return {
     live: it, project, audio,

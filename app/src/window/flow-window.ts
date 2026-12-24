@@ -9,6 +9,8 @@ import type { FlowTable, Knob } from '../audio/table.ts';
 import { fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
+import type { Score } from '../audio/notes.ts';
+import { renamed } from '../audio/notes.ts';
 import { Scope } from '../audio/scope.ts';
 import { unplayable } from '../audio/runner.ts';
 import type { Reading } from '../audio/watching.ts';
@@ -50,8 +52,8 @@ export type Source = Heard & {
   shapes?: readonly FlowShape[];
 };
 
-export type WindowFace = 'code' | 'diagram' | 'gui' | 'mixer';
-export const FACES: readonly WindowFace[] = ['code', 'diagram', 'gui', 'mixer'];
+export type WindowFace = 'code' | 'diagram' | 'gui' | 'mixer' | 'timeline';
+export const FACES: readonly WindowFace[] = ['code', 'diagram', 'gui', 'mixer', 'timeline'];
 
 export class FlowWindow {
   /** `dsp.voice`. It changes with the name of its file. */
@@ -75,6 +77,10 @@ export class FlowWindow {
   #shut: Tree | undefined;
   #values = new Map<string, number>();
   #signals = new Map<string, Signal>();
+  /** What is played into its inputs. */
+  #score: Score = new Map();
+  /** Hears when the inputs of events have other names in the code, before the sound does. */
+  renamed: ((names: ReadonlyMap<string, string>) => void) | undefined;
   #built: Built | undefined;
   #playing: { voice: Playing; built: Built } | undefined;
   /** The user wants sound, also while it is being made. */
@@ -194,6 +200,12 @@ export class FlowWindow {
 
   send(input: string, value: number): void {
     this.#playing?.voice.send(input, value);
+  }
+
+  /** The notes for its inputs of events, by their names. */
+  compose(score: Score): void {
+    this.#score = score;
+    this.#playing?.voice.compose(score);
   }
 
   setFace(face: WindowFace): void {
@@ -352,6 +364,7 @@ export class FlowWindow {
       if (!table) throw new Error('この .wasm には flow がありません');
       for (const { param } of table.params?.fields ?? []) if (param) param.id = ids.get(param.id) ?? param.id;
       const playing = this.#playing;
+      const names = renamed(eventsOf(this.#built?.table), eventsOf(table));
       this.#built = { wasm, module, table, knobs: readKnobs(table), plan, parts, inside };
       if (playing && sameCode(playing.built.wasm, wasm)) {
         // A box has another name, and its knobs with it. The sound itself need not hear of it.
@@ -359,6 +372,7 @@ export class FlowWindow {
         playing.voice.rename(table);
         for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.#hushed.get(knob.id) ?? this.value(knob));
       }
+      if (names.size > 0) this.renamed?.(names);
       // From here on it follows the `default` of the code again.
       for (const k of this.knobs) if (this.#values.has(k.id) && this.value(k) === k.initial) this.#values.delete(k.id);
     } else {
@@ -397,7 +411,7 @@ export class FlowWindow {
   }
 
   #soundOf({ module, table, knobs }: Built): Sound {
-    return { module, table, values: new Map(knobs.map((k) => [k.id, this.#hushed.get(k.id) ?? this.value(k)])), signals: this.#signals };
+    return { module, table, values: new Map(knobs.map((k) => [k.id, this.#hushed.get(k.id) ?? this.value(k)])), signals: this.#signals, score: this.#score };
   }
 
   async #swap(playing: { voice: Playing; built: Built }, built: Built): Promise<void> {
@@ -426,6 +440,8 @@ export class FlowWindow {
     for (const heard of [...this.#heard]) heard();
   }
 }
+
+const eventsOf = (table: FlowTable | undefined): string[] => (table?.events?.inputs ?? []).map((e) => e.name);
 
 export function sameTree(a: Tree, b: Tree): boolean {
   const paths = Object.keys(a);

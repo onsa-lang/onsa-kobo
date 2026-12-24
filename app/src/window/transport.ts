@@ -1,9 +1,8 @@
 // Where the song is and what moves it: play, stop, the head, the tempo, the bars and the loop. There is one for the
 // page, as there is one clock on the audio thread (KD-27). It knows no screen (KD-23): a flow of the user may show it one day.
 import type { Audio } from '../host/host.ts';
-import type { Project } from '../project/project.ts';
-import type { Loop, Timing } from '../project/song-file.ts';
-import { REST, SongFile, TEMPO } from '../project/song-file.ts';
+import type { Loop, SongFile, Timing } from '../project/song-file.ts';
+import { REST, TEMPO } from '../project/song-file.ts';
 
 /** The least that a loop can be long: a sixteenth. */
 const LEAST = 0.25;
@@ -41,8 +40,8 @@ export class Transport {
   }
 
   /** Another project: it stands at the head of its song. */
-  open(project: Project): void {
-    const file: SongFile = new SongFile(project, () => {
+  open(file: SongFile): void {
+    file.listen(() => {
       if (this.#file === file) this.#take(file.timing);
     });
     this.#file = file;
@@ -92,7 +91,7 @@ export class Transport {
 
   #keep(change: Partial<Timing>): void {
     const timing = { ...this.#timing, ...change };
-    this.#file?.write(timing);
+    this.#file?.setTiming(timing);
     this.#take(timing);
   }
 

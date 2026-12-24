@@ -299,6 +299,46 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .bars.upright i { position: relative; width: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bars.upright b { position: absolute; inset: 0; background: var(--sample); transform-origin: 50% 100%; transform: scaleY(0); }
 .bars.upright .over b { background: var(--bad); }
+/* The timeline: the ruler, the keys and the strengths stay while the notes go by under them. Its lengths are set by the face. */
+.timeline-face { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.timeline-face .none { padding: 20px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.tools label, .zoom { display: flex; align-items: center; gap: 5px; }
+.tools select { font-size: 12px; padding: 2px 4px; }
+.zoom button { width: 26px; padding: 1px 0; }
+.lanes { flex: none; max-height: 34%; overflow: auto; border-bottom: 1px solid var(--line); }
+.lane { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; font-size: 12px; }
+.lane:last-child { border-bottom: 0; }
+.lane > .name { flex: none; width: 120px; }
+.lane[aria-pressed=true] { background: color-mix(in srgb, var(--event) 14%, transparent); }
+.lane .picture { position: relative; flex: 1; height: 24px; }
+.lane .picture svg { width: 100%; height: 100%; fill: var(--event); }
+.sheet { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: grid; grid-template: 24px max-content var(--low) / 44px max-content; background: var(--panel); }
+.sheet > .nook { position: sticky; left: 0; top: 0; z-index: 4; background: var(--back); border: solid var(--line); border-width: 0 1px 1px 0; }
+.sheet > .nook.low { top: auto; bottom: 0; border-width: 1px 1px 0 0; padding: 2px 4px; font-size: 11px; color: var(--soft); }
+.ruler { position: sticky; top: 0; z-index: 3; width: var(--long); overflow: hidden; background: var(--back); border-bottom: 1px solid var(--line); cursor: pointer; touch-action: none; }
+.ruler span { position: absolute; top: 3px; padding-left: 4px; border-left: 1px solid var(--soft); font: 11px/16px var(--mono); color: var(--soft); pointer-events: none; }
+.ruler .loop { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--soft) 16%, transparent); }
+.ruler .loop.on { background: color-mix(in srgb, var(--accent) 38%, transparent); }
+.piano { position: sticky; left: 0; z-index: 2; background: var(--panel); border-right: 1px solid var(--line); cursor: pointer; touch-action: none; }
+.piano div { height: var(--row); padding-right: 4px; text-align: right; font: 10px/14px var(--mono); color: var(--soft); border-bottom: 1px solid transparent; }
+.piano div:nth-child(12n + 8) { border-bottom-color: var(--line); }
+.piano .black { background: linear-gradient(90deg, var(--soft) 62%, transparent 0); }
+.field { position: relative; width: var(--long); height: calc(128 * var(--row)); overflow: hidden; touch-action: none; cursor: cell;
+  --dark: color-mix(in srgb, var(--soft) 10%, transparent);
+  background: linear-gradient(90deg, var(--soft) 1px, transparent 0) 0 0 / var(--bar) 100%, linear-gradient(90deg, var(--line) 1px, transparent 0) 0 0 / var(--beat) 100%,
+    linear-gradient(90deg, color-mix(in srgb, var(--line) 55%, transparent) 1px, transparent 0) 0 0 / var(--grid) 100%,
+    /* The rows of the black keys, from the G at the top down. */
+    repeating-linear-gradient(transparent calc(0 * var(--row)) calc(1 * var(--row)), var(--dark) calc(1 * var(--row)) calc(2 * var(--row)), transparent calc(2 * var(--row)) calc(4 * var(--row)), var(--dark) calc(4 * var(--row)) calc(5 * var(--row)), transparent calc(5 * var(--row)) calc(6 * var(--row)), var(--dark) calc(6 * var(--row)) calc(7 * var(--row)), transparent calc(7 * var(--row)) calc(9 * var(--row)), var(--dark) calc(9 * var(--row)) calc(10 * var(--row)), transparent calc(10 * var(--row)) calc(11 * var(--row)), var(--dark) calc(11 * var(--row)) calc(12 * var(--row))); }
+.field:focus-visible { outline-offset: -2px; }
+.field .placed { position: absolute; height: calc(var(--row) - 1px); border-radius: 3px; border: 1px solid color-mix(in srgb, var(--event) 60%, var(--text)); background: color-mix(in srgb, var(--event) calc(35% + 65% * var(--strength)), var(--panel)); cursor: grab; }
+.field .placed::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; width: min(8px, 33%); cursor: ew-resize; }
+.field .placed.chosen { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); z-index: 1; }
+.field .choice { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+.strengths { position: sticky; bottom: 0; z-index: 3; width: var(--long); height: var(--low); overflow: hidden; background: var(--back); border-top: 1px solid var(--line); cursor: ns-resize; touch-action: none; }
+.strength { position: absolute; bottom: 0; width: 9px; margin-left: -2px; border-left: 3px solid var(--event); border-top: 1px solid var(--event); }
+.strength.chosen { border-color: var(--text); }
+.head { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--accent); pointer-events: none; z-index: 2; }
 .knobs { display: flex; flex-wrap: wrap; gap: 20px; }
 .knob { display: flex; flex-direction: column; align-items: center; width: 96px; }
 .name { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,6 +1,7 @@
 // The file of the song (KD-6): what is played over time and is no code. The time is one for the whole project
-// (KD-27), so its tempo, its bars and its loop are at the top. Without the file the flows are the same, and only
-// what was played is gone.
+// (KD-27), so its tempo, its bars and its loop are at the top. The notes are of the flow that hears them. Without the
+// file the flows are the same, and only what was played is gone.
+import type { Note } from '../audio/notes.ts';
 import { SONG } from '../host/paths.ts';
 import type { Project } from './project.ts';
 
@@ -22,11 +23,46 @@ export const REST: Timing = { tempo: 120, meter: [4, 4], loop: { from: 0, to: 16
 export const TEMPO = { min: 20, max: 400 };
 export const UNITS = [1, 2, 4, 8, 16] as const;
 
+/** By the name of the input. */
+export type Notes = Readonly<Record<string, readonly Note[]>>;
+
+/** What a hand has placed for one flow. */
+export interface Part {
+  notes: Notes;
+  /** What this version does not know, which goes back as it was. */
+  rest?: Record<string, unknown>;
+}
+
 const VERSION = 1;
 
-export function readSongFile(text: string): { timing: Timing; rest: Record<string, unknown> } {
+const isTable = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const isNote = (n: unknown): n is Note => {
+  if (!Array.isArray(n) || n.length !== 4 || !n.every(Number.isFinite)) return false;
+  const [at, long, key, velocity] = n as unknown as Note;
+  return at >= 0 && long > 0 && Number.isInteger(key) && key >= 0 && key <= 127 && Number.isInteger(velocity) && velocity >= 1 && velocity <= 127;
+};
+
+/** In the order of the time, and of the keys at the same time. */
+export const inOrder = (notes: readonly Note[]): Note[] => [...notes].sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+
+function readPart(flow: string, part: unknown): Part {
+  if (!isTable(part)) throw new Error(`flows の ${flow} を読めません`);
+  const { notes = {}, ...rest } = part;
+  if (!isTable(notes)) throw new Error(`${flow} の notes を読めません`);
+  return {
+    notes: Object.fromEntries(Object.entries(notes).map(([input, list]) => {
+      const bad = Array.isArray(list) ? list.findIndex((n) => !isNote(n)) : 0;
+      if (bad >= 0) throw new Error(`${flow} の ${input} の ${bad + 1} 番目のノートを読めません。[拍, 長さ, 鍵, 強さ] の形です`);
+      return [input, inOrder(list as Note[])];
+    })),
+    ...(Object.keys(rest).length > 0 && { rest }),
+  };
+}
+
+export function readSongFile(text: string): { timing: Timing; flows: Record<string, Part>; rest: Record<string, unknown> } {
   const all = JSON.parse(text) as Record<string, unknown>;
-  const { version, tempo = [[0, REST.tempo]], meter = [[0, ...REST.meter]], loop = REST.loop, ...rest } = all;
+  const { version, tempo = [[0, REST.tempo]], meter = [[0, ...REST.meter]], loop = REST.loop, flows = {}, ...rest } = all;
   if (version !== VERSION) throw new Error(`version が ${String(version)} です。この版が読めるのは ${VERSION} です`);
   /** A list of changes, each with its place first. There is only the one at the head yet, and the others are kept. */
   const head = (what: string, list: unknown, good: (values: number[]) => boolean): number[] => {
@@ -38,45 +74,90 @@ export function readSongFile(text: string): { timing: Timing; rest: Record<strin
   const [count, unit] = head('meter', meter, ([a, b]) => Number.isInteger(a) && a! >= 1 && a! <= 32 && UNITS.some((u) => u === b));
   const { from, to, on } = loop as Loop;
   if (!(from >= 0 && to > from && to < Infinity) || typeof on !== 'boolean') throw new Error('loop を読めません');
+  if (!isTable(flows)) throw new Error('flows を読めません');
   const later = (list: unknown) => (list as unknown[]).slice(1);
   return {
     timing: { tempo: bpm!, meter: [count!, unit!], loop: { from, to, on } },
+    flows: Object.fromEntries(Object.entries(flows).map(([flow, part]) => [flow, readPart(flow, part)])),
     rest: { ...(later(tempo).length > 0 && { tempo: later(tempo) }), ...(later(meter).length > 0 && { meter: later(meter) }), ...rest },
   };
 }
 
+const empty = ({ notes, rest }: Part): boolean => rest === undefined && Object.values(notes).every((n) => n.length === 0);
+
+/** One line for each note, so that a merge of two of these files can work. */
+function writePart({ notes, rest = {} }: Part): string {
+  const inputs = Object.entries(notes).filter(([, list]) => list.length > 0).sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([input, list]) => `\n        ${JSON.stringify(input)}: [${inOrder(list).map((n) => `\n          [${n.join(', ')}]`).join(',')}\n        ]`);
+  const parts = [
+    ...(inputs.length > 0 ? [`"notes": {${inputs.join(',')}\n      }`] : []),
+    ...Object.entries(rest).map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`),
+  ];
+  return `{\n      ${parts.join(',\n      ')}\n    }`;
+}
+
 /** What stands as it does without a file is not in it. */
-export function writeSongFile({ tempo, meter, loop }: Timing, { tempo: tempos = [], meter: meters = [], ...rest }: Record<string, unknown>): string {
+export function writeSongFile({ tempo, meter, loop }: Timing, flows: Readonly<Record<string, Part>>, { tempo: tempos = [], meter: meters = [], ...rest }: Record<string, unknown>): string {
+  const parts = Object.entries(flows).filter(([, part]) => !empty(part)).sort(([a], [b]) => (a < b ? -1 : 1));
   const lines = [
     ...(tempo !== REST.tempo || (tempos as []).length > 0 ? [['tempo', [[0, tempo], ...tempos as []]]] : []),
     ...(meter.join() !== REST.meter.join() || (meters as []).length > 0 ? [['meter', [[0, ...meter], ...meters as []]]] : []),
     ...(JSON.stringify(loop) !== JSON.stringify(REST.loop) ? [['loop', loop]] : []),
     ...Object.entries(rest),
   ] as [string, unknown][];
-  return `{\n${[['version', VERSION], ...lines].map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)}`).join(',\n')}\n}\n`;
+  return `{\n${[
+    ...[['version', VERSION], ...lines].map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)}`),
+    ...(parts.length > 0 ? [`  "flows": {\n${parts.map(([flow, part]) => `    ${JSON.stringify(flow)}: ${writePart(part)}`).join(',\n')}\n  }`] : []),
+  ].join(',\n')}\n}\n`;
 }
 
 export class SongFile {
   /** Why the file cannot be read. While it is so, it is not written either. */
   trouble: string | undefined;
   timing: Timing = REST;
+  #flows: Record<string, Part> = {};
   #project: Project;
   #rest: Record<string, unknown> = {};
   #seen: string | undefined;
+  #heard = new Set<() => void>();
 
-  /** `told` hears of what someone else wrote. */
-  constructor(project: Project, told: () => void) {
+  constructor(project: Project) {
     this.#project = project;
     this.#read();
-    project.listen(() => { if (this.#read()) told(); });
+    project.listen(() => { if (this.#read()) for (const heard of [...this.#heard]) heard(); });
   }
 
-  write(timing: Timing): void {
+  /** Hears of what someone else wrote. */
+  listen(heard: () => void): void {
+    this.#heard.add(heard);
+  }
+
+  notes(flow: string): Notes {
+    return this.#flows[flow]?.notes ?? {};
+  }
+
+  setTiming(timing: Timing): void {
     this.timing = timing;
+    this.#put();
+  }
+
+  setNotes(flow: string, notes: Notes): void {
+    this.#flows = { ...this.#flows, [flow]: { ...this.#flows[flow], notes } };
+    this.#put();
+  }
+
+  /** The file of the flows has another name. */
+  move(moved: (flow: string) => string): void {
+    if (Object.keys(this.#flows).length === 0) return;
+    this.#flows = Object.fromEntries(Object.entries(this.#flows).map(([flow, part]) => [moved(flow), part]));
+    this.#put();
+  }
+
+  #put(): void {
     if (this.trouble !== undefined) return;
-    const text = writeSongFile(timing, this.#rest);
+    const text = writeSongFile(this.timing, this.#flows, this.#rest);
     // No file is made to say nothing.
-    const some = text !== writeSongFile(REST, {}) || !!this.#project.file(SONG)?.stamp;
+    const some = text !== writeSongFile(REST, {}, {}) || !!this.#project.file(SONG)?.stamp;
     if (!some && !this.#project.file(SONG)) return;
     this.#seen = some ? text : '';
     this.#project.put(SONG, this.#seen, this);
@@ -89,7 +170,7 @@ export class SongFile {
     this.#seen = text;
     this.trouble = undefined;
     try {
-      ({ timing: this.timing, rest: this.#rest } = text ? readSongFile(text) : { timing: REST, rest: {} });
+      ({ timing: this.timing, flows: this.#flows, rest: this.#rest } = text ? readSongFile(text) : { timing: REST, flows: {}, rest: {} });
     } catch (e) {
       this.trouble = e instanceof Error ? e.message : String(e);
     }

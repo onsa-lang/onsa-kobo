@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { extname, join, posix, relative, sep } from 'node:path';
+import { SONG } from '../src/host/paths.ts';
 
 const app = join(import.meta.dirname, '..');
 const root = join(app, '..');
@@ -52,7 +53,7 @@ function page(): string {
 /** `{ 'onsa.toml': '…', 'voice.onsa': '…' }` */
 function sources(at: string): Record<string, string> {
   return Object.fromEntries(readdirSync(at, { recursive: true, encoding: 'utf8' })
-    .filter((p) => p.endsWith('.onsa') || p.endsWith('onsa.toml'))
+    .filter((p) => p.endsWith('.onsa') || p.endsWith('onsa.toml') || p === SONG)
     .map((p) => [p.split(sep).join('/'), readFileSync(join(at, p), 'utf8')]));
 }
 

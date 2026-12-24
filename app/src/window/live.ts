@@ -11,6 +11,7 @@ import type { Knob } from '../audio/table.ts';
 import { fit } from '../audio/table.ts';
 import type { Project } from '../project/project.ts';
 import { KnobFile } from '../project/knob-file.ts';
+import type { SongFile } from '../project/song-file.ts';
 import type { Held } from '../wiring/knobs.ts';
 import { inRange, withDefault, withKnobs } from '../wiring/knobs.ts';
 import type { Column } from '../wiring/mixer.ts';
@@ -18,6 +19,7 @@ import { columnsOf, hushedBy } from '../wiring/mixer.ts';
 import { numberAt } from '../wiring/numbers.ts';
 import type { Source } from './flow-window.ts';
 import { FlowWindow, sameTree } from './flow-window.ts';
+import { Composer } from './composer.ts';
 
 /** Milliseconds from the last change to the change of the sound. Longer than the wait for the errors, so that a half-written flow is not heard (KD-17). */
 export const SOUND_WAIT = 2000;
@@ -61,6 +63,9 @@ export class Live {
   #knobs: KnobFile | undefined;
   /** By flow: the values of the knobs stay when a window is closed and opened again. */
   #models = new Map<string, FlowWindow>();
+  #song: SongFile | undefined;
+  /** The notes of each of them. */
+  #composers = new Map<FlowWindow, Composer>();
   #held: Held | undefined;
   #hands = 0;
   /** The text is changed by `write` of a number. */
@@ -83,10 +88,13 @@ export class Live {
   set wait(wait: number) { this.#checker.wait = wait; }
 
   /** Another project: nothing of the old one stays. Resolves after its first check. The page then calls `rebuild`. */
-  async open(project: Project): Promise<void> {
+  async open(project: Project, song: SongFile): Promise<void> {
     this.#round++;
     clearTimeout(this.#swap);
     this.#models.clear();
+    this.#composers.clear();
+    this.#song = song;
+    song.listen(() => { if (this.#song === song) for (const composer of this.#composers.values()) composer.recall(); });
     this.#held = undefined;
     this.#project = project;
     this.#knobs = new KnobFile(project, () => {
@@ -130,11 +138,17 @@ export class Live {
       const made: FlowWindow = new FlowWindow(flow, this.#compiler, this.#audio, () => this.#sourceOf(made.flow));
       this.#models.set(flow, model = made);
       made.recall(this.#knobs?.of(flow) ?? {});
+      if (this.#song) this.#composers.set(made, new Composer(this.#song, made));
     }
     return model;
   }
 
-  /** The file of the flows has another name: they go on, with their knobs. */
+  /** The notes that are placed for a flow. */
+  composer(model: FlowWindow): Composer {
+    return this.#composers.get(model)!;
+  }
+
+  /** The file of the flows has another name: they go on, with their knobs and notes. */
   move(moved: (flow: string) => string): void {
     const models = [...this.#models.values()];
     this.#models.clear();
@@ -143,6 +157,7 @@ export class Live {
       this.#models.set(model.flow, model);
     }
     this.#knobs?.move(moved);
+    this.#song?.move(moved);
   }
 
   /** An error of the syntax can hide a flow from the compiler, so this looks for the words too. */

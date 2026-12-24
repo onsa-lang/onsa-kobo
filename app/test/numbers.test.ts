@@ -4,6 +4,7 @@ import { after, test } from 'node:test';
 import type { Answer, Query, Tree } from '../src/compiler/protocol.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
 import { Project } from '../src/project/project.ts';
+import { SongFile } from '../src/project/song-file.ts';
 import { Live } from '../src/window/live.ts';
 import { numberAt } from '../src/wiring/numbers.ts';
 import { check, example, request, single } from './compiler.ts';
@@ -22,7 +23,7 @@ async function live(files: Tree, ...shown: string[]) {
   } };
   const it = new Live(compiler, audio, { shown: () => shown, checked() {}, recalled() {} });
   const project = await Project.open(new MemoryFolder('p', files));
-  await it.open(project);
+  await it.open(project, new SongFile(project));
   await it.rebuild();
   const text = (path: string) => project.file(path)!.text;
   return {
