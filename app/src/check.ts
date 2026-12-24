@@ -1610,7 +1610,7 @@ ${more}  let osc = tone~(${hz} * 1.0)
       return `絵が出るまで ${ms(shown)}、引いてから値が変わるまで ${ms(turned)}、音が変わるまで ${ms(heard)}（大きさ ${bright.toFixed(2)} → ${loudness().toFixed(2)}）、画面の一コマは ${usual} ms（長い時 ${longest} ms）、音が間に合わなかったのは ${times(lost, late())}`;
     }],
     ['Onsa で書いた画面の計算と描く時間が、一コマに収まる', async () => {
-      /** Of so many frames, after so many others. What has run for a few seconds only is several times slower: the browser is still making it fast. */
+      /** Of so many frames, after so many others: right after the opening the numbers differ, in Node several times. */
       const cost = async (points: number, before: number, count: number) => {
         const after = async (frames: number) => {
           const end = app.screenTimes!.frames + frames;
