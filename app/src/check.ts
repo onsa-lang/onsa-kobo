@@ -58,6 +58,42 @@ async function until(trouble: string, holds: () => boolean, limit = 10_000): Pro
   return performance.now() - from;
 }
 
+/** The steps from the one that plays to the one before it stops: they go on with one sound. */
+const PLAYS_ON = new Set(['鳴らす', 'つまみを回す', '面を行き来しても鳴り続ける', '書き間違いが見え、前の音が続く', '直すと誤りが消える', '続きの候補が出て、Tab で入る', 'vim のキーに切り替え、戻す']);
+
+/** Whatever a step has left sounding. */
+async function silence(root: HTMLElement): Promise<void> {
+  for (const button of root.querySelectorAll<HTMLButtonElement>('header button')) if (button.textContent!.includes('全て止める')) button.click();
+  await until('音が止まりません', () => loudness() === 0, 2000).catch(() => {});
+}
+
+/** The example anew, in the place of what a step has typed: a question about that would stop the steps after it. */
+async function discard(app: App, root: HTMLElement): Promise<void> {
+  if (!app.unsaved) return;
+  const ask = globalThis.confirm;
+  try {
+    globalThis.confirm = () => true;
+    for (const button of root.querySelectorAll<HTMLButtonElement>('header button')) if (button.textContent!.includes('見本')) button.click();
+    await until('見本が開きません', () => !app.unsaved, 5000).catch(() => {});
+  } finally {
+    globalThis.confirm = ask;
+  }
+}
+
+/** What there is to see when a step fails, for who reads the result elsewhere. */
+function stateOf(root: HTMLElement): string {
+  const all = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].map((e) => (e.textContent ?? '').trim());
+  const values = all('.window.front .line-value');
+  const places = all('.window.front .whose select:not([hidden]) option, .window.front .whose span:not(:empty)');
+  return [
+    `手前は ${root.querySelector('.window.front')?.getAttribute('aria-label') ?? 'なし'}`,
+    `鳴っている flow ${root.querySelectorAll('.play.on').length} つ、音の大きさ ${loudness().toFixed(3)}、${context ? `${context.sampleRate} Hz` : '音の出口はまだ無い'}`,
+    all('.errors h2')[0],
+    values.length > 0 && `行の値 ${values.length} 個、うち読めた物 ${values.filter((v) => v !== '' && !v.endsWith('–')).length} 個（${values.slice(0, 24).join('、')}）`,
+    places.length > 0 && `値の所 ${places.join('／')}`,
+  ].filter(Boolean).join('。');
+}
+
 export function offer(app: App, root: HTMLElement): void {
   const lines: string[] = [];
   // It scrolls in itself, so that the window stays in the page however long the list gets.
@@ -66,23 +102,35 @@ export function offer(app: App, root: HTMLElement): void {
   const start = h('button', {
     class: 'play',
     onclick: async () => {
+      // The steps open other projects and type in them.
+      if (app.unsaved) return put(list, '保存していない変更があります。先に保存してから始めてください');
       start.disabled = true;
       let failed = 0;
-      // The steps type as an editor without a mode is typed in.
-      const vim = root.querySelector<HTMLInputElement>('.vim input')!;
-      const modes = vim.checked;
-      if (modes) vim.click();
-      for (const [name, step] of steps(app, root)) {
-        try {
-          lines.push(`○ ${name}: ${await step()}`);
-        } catch (e) {
-          failed++;
-          lines.push(`× ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      const switches = [...root.querySelectorAll<HTMLInputElement>('.over input, .vim input')].map((box) => [box, box.checked] as const);
+      const restore = () => { for (const [box, was] of switches) if (box.checked !== was) box.click(); };
+      // The steps look at all that is laid over the code, and type as an editor without a mode is typed in.
+      for (const [box] of switches) if (box.checked !== (box.closest('.vim') === null)) box.click();
+      try {
+        for (const [name, step] of steps(app, root)) {
+          try {
+            lines.push(`○ ${name}: ${await step()}`);
+          } catch (e) {
+            failed++;
+            lines.push(`× ${name}: ${e instanceof Error ? e.message : String(e)}\n    その時: ${stateOf(root)}`);
+          }
+          // What a failed step has left would trouble the ones after it.
+          if (failed > 0 && !PLAYS_ON.has(name)) {
+            await silence(root);
+            await discard(app, root);
+          }
+          put(list, lines.join('\n'));
+          list.scrollTop = list.scrollHeight;
         }
-        put(list, lines.join('\n'));
-        list.scrollTop = list.scrollHeight;
+      } finally {
+        await silence(root);
+        await discard(app, root);
+        restore();
       }
-      if (vim.checked !== modes) vim.click();
       lines.push(failed ? `${failed} 個が通りませんでした` : '全て通りました', navigator.userAgent);
       put(list, lines.join('\n'));
       list.scrollTop = list.scrollHeight;
@@ -949,19 +997,22 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('.sidebar button', 'parts.onsa').click();
       await until('部品が開きません', () => front('')?.getAttribute('aria-label') === 'parts.onsa' && front('.line-value') !== null);
       find('.window.front [aria-label="広げる、戻す"]').click();
+      // What the code gives to each of the two. The other values of a resonator are other ones at another sample rate.
+      const fc = () => [...find('.window.front .cm-line', 'pub flow resonator').querySelectorAll('.line-value')].find((v) => v.querySelector('.label')?.textContent === 'fc')?.querySelector('.figures')?.textContent;
       const b1 = () => find('.window.front .cm-line', 'let b1 =').querySelector('.line-value')?.textContent;
-      await until('f1 の値が出ません', () => b1() === '1.981');
+      await until('f1 の値が出ません', () => fc() === '700' && /\d/.test(b1() ?? ''));
+      const first = b1();
       const choice = root.querySelector<HTMLSelectElement>('.window.front .whose select:not([hidden])')!;
       choice.value = 'voice.voice|f2';
       choice.dispatchEvent(new Event('change', { bubbles: true }));
-      const chosen = await until('f2 の値になりません', () => b1() === '1.959');
+      const chosen = await until('f2 の値になりません', () => fc() === '1220' && b1() !== first);
       const lost = late();
       const heard = most(1500);
       box.click();
       const gone = await until('切っても、値が残っています', () => root.querySelector('.line-value') === null);
       await pause(500);
       box.click();
-      const back = await until('入れても、値が戻りません', () => b1() === '1.959');
+      const back = await until('入れても、値が戻りません', () => fc() === '1220');
       if ((await heard).silent) throw new Error('音が途切れました');
       play.click();
       await until('音が止まりません', () => loudness() === 0);
