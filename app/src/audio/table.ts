@@ -84,6 +84,26 @@ export function readTable(module: WebAssembly.Module): Table {
   return JSON.parse(new TextDecoder().decode(section)) as Table;
 }
 
+/** Whether two builds compute the same with the same memory. What a build says about itself, the names of the knobs, can differ. */
+export function sameCode(a: Uint8Array, b: Uint8Array): boolean {
+  const [x, y] = [codeOf(a), codeOf(b)];
+  return x.length === y.length && x.every((part, i) => part.length === y[i]!.length && part.every((v, k) => v === y[i]![k]));
+}
+
+/** The sections of a `.wasm` that are not custom ones. */
+function codeOf(wasm: Uint8Array): Uint8Array[] {
+  const sections: Uint8Array[] = [];
+  // After the magic word and the version: the kind of a section, its length in LEB128, and as many bytes.
+  for (let at = 8; at < wasm.length;) {
+    const start = at++;
+    let [length, shift] = [0, 0];
+    for (let byte = 0x80; byte & 0x80; shift += 7) length |= ((byte = wasm[at++]!) & 0x7f) << shift;
+    at += length;
+    if (wasm[start] !== 0) sections.push(wasm.subarray(start, at));
+  }
+  return sections;
+}
+
 export function readKnobs(flow: FlowTable): Knob[] {
   const knobs: Knob[] = [];
   for (const { name, ty, offset, param, host } of flow.params?.fields ?? []) {

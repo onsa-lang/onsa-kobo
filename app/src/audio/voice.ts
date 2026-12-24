@@ -23,6 +23,7 @@ export type ToVoice =
   | { type: 'event'; input: string; value: number }
   | { type: 'signal'; input: string; signal: Signal }
   | { type: 'swap'; to: VoiceOptions; along: Along | undefined }
+  | { type: 'rename'; table: FlowTable }
   | { type: 'stop' };
 
 export type FromVoice =
@@ -72,6 +73,7 @@ export async function openVoice(
       if (how === 'moved' || how === 'anew') table = next.table;
       return { how, ...more } as Swapped;
     },
+    rename: (next) => port.postMessage({ type: 'rename', table: table = next }),
     stop: () => port.postMessage({ type: 'stop' }),
   };
 }

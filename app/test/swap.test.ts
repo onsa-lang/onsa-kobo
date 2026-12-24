@@ -4,6 +4,8 @@ import { after, test } from 'node:test';
 import type { Tree } from '../src/compiler/protocol.ts';
 import type { Signal } from '../src/audio/signals.ts';
 import { FlowWindow } from '../src/window/flow-window.ts';
+import { Trouble, edit } from '../src/wiring/edit.ts';
+import type { Step } from '../src/wiring/edit.ts';
 import { withKnobs } from '../src/wiring/knobs.ts';
 import { check, example, request, single } from './compiler.ts';
 import { NodeAudio, peak } from './node-audio.ts';
@@ -97,6 +99,47 @@ test('an edit that is not to be heard is not heard, to the bit', async () => {
     assert.equal(b.window.anew, undefined, name);
     if (name !== 'another name') assert.equal(b.audio.sounds.length, 2, name);
   }));
+});
+
+test('boxes that come, go and get other names in the diagram are not heard, to the bit', async () => {
+  let seed = Number(process.env.SEED ?? 5);
+  const rounds = Number(process.env.ROUNDS ?? 40);
+  const pick = <T>(all: readonly T[]) => all[(seed = (seed * 48271) % 2147483647) % all.length]!;
+  let files = changed(wiring, 'patch.onsa', ['use std.midi', 'use parts.{resonator, saw}\nuse std.midi'], ['  keys1 + echo1', '  let low = resonator~(echo1, 500.0, 200.0)\n  let back = prev~(low)\n  keys1 + echo1 + 0.1 * back']);
+  const [a, b] = [await sounding(files, 'patch.patch'), await sounding(files, 'patch.patch')];
+  for (const s of [a, b]) {
+    s.window.send('m', 0x903064);
+    await s.go(20);
+  }
+  const heard = new Set(['keys1', 'echo1', 'low', 'back']);
+  for (let round = 0; round < rounds; round++) {
+    const { shapes } = check(files);
+    const shape = shapes.find((s) => s.path === 'patch.patch')!;
+    const boxes = shape.lets.flatMap((l) => l.names);
+    const flow = (path: string) => shapes.find((s) => s.path === path)!;
+    const more = boxes.filter((n) => !heard.has(n));
+    const box = pick(boxes);
+    const step = pick<Step>([
+      { do: 'add', what: pick([flow('parts.saw'), flow('echo.echo'), 'prev', 'delay', 'expr'] as const) }, { do: 'rename', box, name: `name${round}` },
+      ...(more.length > 0 ? [{ do: 'remove', box: pick(more) } as const] : []),
+    ]);
+    let text: string;
+    try {
+      ({ text } = edit(shape, files, step, shapes));
+    } catch (e) {
+      if (!(e instanceof Trouble)) throw e;
+      continue;
+    }
+    files = { ...files, 'patch.onsa': text };
+    if (step.do === 'rename' && heard.delete(box)) heard.add(step.name);
+    await b.edit(files);
+    assert.equal(b.window.anew, undefined, text);
+  }
+  await b.go(20);
+  await a.go(b.out.length / 128 - a.out.length / 128);
+  assert.ok(peak(Float32Array.from(a.out.slice(-9000))) > 0.05);
+  assert.equal(b.out.findIndex((v, i) => v !== a.out[i]), -1);
+  assert.ok(b.audio.sounds.length > rounds / 3, `${b.audio.sounds.length} builds`);
 });
 
 const SINE = `use std.math.{floor, sin}

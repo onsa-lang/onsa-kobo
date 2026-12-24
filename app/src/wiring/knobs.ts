@@ -8,9 +8,12 @@ import { idsOf } from './diagram.ts';
 
 /** The knob of a part, by its box and input. With a dot in front: the flow may have a knob with the id `filter1.cutoff` itself. */
 export const partId = (box: string, input: string): string => `.${box}.${input}`;
+export const isPart = (id: string): boolean => id.startsWith('.');
 
 export interface PartKnob {
   id: string;
+  /** Its id in the build, which is only a number: the code of a build has the ids in it, and stays the same when a box gets another name. */
+  built: string;
   /** The value that the code has. It may be out of the range. */
   value: number;
   /** As the `@param` of the part says, for the eye and the hand. */
@@ -49,13 +52,14 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
       const text = source.slice(from, to);
       if (clock !== 'param' || !(ty === 'Bool' ? /^(?:true|false)$/ : NUMBER).test(text) || ty !== 'Bool' && !LIMITS[ty]) return;
       const id = partId(box, name);
+      const built = `.${parts.length}`;
       // Without the range of the part: the code may have a number out of it, and that is what has to be heard.
-      const keys = { ...(ty === 'Bool' ? { default: 'false' } : { min: LIMITS[ty]![0], max: LIMITS[ty]![1], default: ty.startsWith('F') ? '0.0' : '0' }), id: `"${id}"` };
+      const keys = { ...(ty === 'Bool' ? { default: 'false' } : { min: LIMITS[ty]![0], max: LIMITS[ty]![1], default: ty.startsWith('F') ? '0.0' : '0' }), id: `"${built}"` };
       let own = `${box}_${name}`.replace(/^_+/, 'part_').replace(/_+/g, '_').replace(/_$/, '');
       while (new RegExp(`\\b${own}\\b`).test(source) || inputs.some((n) => n.includes(` ${own}:`))) own += '_x';
       inputs.push(`${written(keys)} ${own}: ${ty} at param`);
       edits.push({ from, to, insert: own });
-      parts.push({ id, value: ty === 'Bool' ? Number(text === 'true') : Number(text.replaceAll('_', '')), knob: knobOf(id, name, ty, called && attributeOf(called, i, files)) });
+      parts.push({ id, built, value: ty === 'Bool' ? Number(text === 'true') : Number(text.replaceAll('_', '')), knob: knobOf(id, name, ty, called && attributeOf(called, i, files)) });
     });
   }
   if (parts.length === 0) return { files, parts };

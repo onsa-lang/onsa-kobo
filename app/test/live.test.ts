@@ -109,6 +109,12 @@ test('another number for a part is heard without a new build', async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual(p.builds(), []);
   assert.equal(model.value(model.part('.f1.bw')!), 90);
+  // Between the check and the new sound, the knob of a part that is gone is none of the flow.
+  const own = model.knobs.map((k) => k.id);
+  p.edit('voice.onsa', 'vowel_f1, 90.0', 'vowel_f1, 90.0 + gain');
+  await p.live.recheck();
+  assert.equal(model.part('.f1.bw'), undefined);
+  assert.deepEqual(model.knobs.map((k) => k.id), own);
 });
 
 test('a flow keeps its knobs when its file gets another name', async () => {

@@ -4,8 +4,9 @@ import type { Panic, Playing, Audio, Sound } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
 import type { Plan, Tree } from '../compiler/protocol.ts';
 import type { Heard, PartKnob } from '../wiring/knobs.ts';
+import { isPart } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
-import { fit, readKnobs, readTable } from '../audio/table.ts';
+import { fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
 import { unplayable } from '../audio/runner.ts';
@@ -16,6 +17,8 @@ interface Built {
   table: FlowTable;
   knobs: Knob[];
   plan: Plan | undefined;
+  /** The ids of the parts whose knobs are in it, in order. */
+  parts: string;
 }
 
 /** What the sound did not take along into its new version. */
@@ -68,8 +71,8 @@ export class FlowWindow {
   }
 
   get table(): FlowTable | undefined { return this.#built?.table; }
-  /** Those of the flow itself. */
-  get knobs(): readonly Knob[] { return this.#built?.knobs.filter((k) => !this.#parts.has(k.id)) ?? []; }
+  /** Those of the flow itself. The build can still have the knob of a part that is gone from the code. */
+  get knobs(): readonly Knob[] { return this.#built?.knobs.filter((k) => !this.#parts.has(k.id) && !isPart(k.id)) ?? []; }
   get wanted(): boolean { return this.#wanted; }
   get sounding(): boolean { return this.#playing !== undefined; }
 
@@ -180,7 +183,7 @@ export class FlowWindow {
       try {
         this.#from = wasm && files;
         if (wasm) {
-          await this.#take(wasm, answer.plan);
+          await this.#take(wasm, answer.plan, parts);
         } else {
           this.problem = answer.diagnostics ? '誤りがあるので、鳴らせる形にできません' : answer.error ?? `終了コード ${answer.exit}`;
           // Nothing sounds and nothing will: the button goes back.
@@ -194,12 +197,21 @@ export class FlowWindow {
     }
   }
 
-  async #take(wasm: Uint8Array, plan: Plan | undefined): Promise<void> {
-    if (!this.#built || !same(this.#built.wasm, wasm)) {
+  async #take(wasm: Uint8Array, plan: Plan | undefined, own: readonly PartKnob[]): Promise<void> {
+    const parts = own.map((p) => p.id).join();
+    if (!this.#built || this.#built.parts !== parts || !same(this.#built.wasm, wasm)) {
       const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
       const table = readTable(module).flows[0];
       if (!table) throw new Error('この .wasm には flow がありません');
-      this.#built = { wasm, module, table, knobs: readKnobs(table), plan };
+      for (const { param } of table.params?.fields ?? []) if (param) param.id = own.find((p) => p.built === param.id)?.id ?? param.id;
+      const playing = this.#playing;
+      this.#built = { wasm, module, table, knobs: readKnobs(table), plan, parts };
+      if (playing && sameCode(playing.built.wasm, wasm)) {
+        // A box has another name, and its knobs with it. The sound itself need not hear of it.
+        playing.built = this.#built;
+        playing.voice.rename(table);
+        for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.value(knob));
+      }
       // From here on it follows the `default` of the code again.
       for (const k of this.knobs) if (this.#values.has(k.id) && this.value(k) === k.initial) this.#values.delete(k.id);
     } else {

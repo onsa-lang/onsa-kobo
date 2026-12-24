@@ -76,6 +76,8 @@ export interface Playing {
    * The old version goes on when the new one cannot begin.
    */
   swap(sound: Sound, along: Along | undefined): Promise<Swapped>;
+  /** The same version, whose knobs have other names from now on. */
+  rename(table: FlowTable): void;
   /** Fades out, then ends. */
   stop(): void;
 }

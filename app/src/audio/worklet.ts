@@ -7,7 +7,7 @@ import { FlowRunner, RunnerPanic } from './runner.ts';
 import type { Signal } from './signals.ts';
 import { SignalSource } from './signals.ts';
 import { moveState } from './state.ts';
-import type { Knob } from './table.ts';
+import type { FlowTable, Knob } from './table.ts';
 import { fit, readKnobs } from './table.ts';
 import type { FromVoice, ToVoice, VoiceOptions } from './voice.ts';
 
@@ -35,17 +35,21 @@ class Version {
   readonly runner: FlowRunner;
   readonly left = new Float32Array(FRAMES);
   readonly right = new Float32Array(FRAMES);
-  #knobs: Map<string, Knob>;
+  #knobs = new Map<string, Knob>();
   #events: string[];
   /** For each channel of the inputs. */
   #inputs: Heard[];
 
   constructor({ module, table, values }: VoiceOptions, heard: (input: string) => Heard) {
-    this.#knobs = new Map(readKnobs(table).map((k) => [k.id, k]));
+    this.rename(table);
     this.#events = (table.events?.inputs ?? []).map((e) => e.name);
     this.#inputs = (table.input?.signals ?? []).flatMap((s) => Array.from({ length: s.channels ?? 1 }, () => heard(s.name)));
     this.runner = new FlowRunner(module, table, sampleRate, FRAMES);
     for (const [knob, value] of values) this.set(knob, value);
+  }
+
+  rename(table: FlowTable): void {
+    this.#knobs = new Map(readKnobs(table).map((k) => [k.id, k]));
   }
 
   set(id: string, value: number): void {
@@ -100,6 +104,7 @@ class Voice extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       const newest = this.#next?.version ?? this.#now;
       if (data.type === 'set') newest?.set(data.id, data.value);
+      else if (data.type === 'rename') newest?.rename(data.table);
       else if (data.type === 'event') this.#events.push(data);
       else if (data.type === 'signal') {
         const heard = this.#heard.get(data.input);
