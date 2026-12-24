@@ -105,6 +105,21 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 /* Only the wires take the hand, and not the room between them. */
 .grip { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
 .wire.chosen { stroke: var(--accent); stroke-width: 3; }
+/* The colour of a group is on the head of its boxes, on its column of the mixer and on its row of the timeline. */
+.box.grouped .head { background: color-mix(in srgb, hsl(var(--group) 65% 50%) 26%, transparent); border-radius: 5px 5px 0 0; }
+.box.input.grouped .head { border-radius: 13px; }
+.box.group { border-width: 1px 1px 3px; border-color: hsl(var(--group) 45% 55%); }
+.box.group.chosen { border-color: var(--accent); }
+.diagram .choice { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; z-index: 3; }
+.groups { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.groups > button { padding: 1px 8px; }
+.chip { display: inline-flex; align-items: center; border-radius: 6px; background: color-mix(in srgb, hsl(var(--group) 65% 50%) 26%, transparent); }
+.chip button { padding: 1px 6px; font-size: 12px; }
+.actions label { display: flex; align-items: center; gap: 4px; }
+.group-name { width: 90px; padding: 1px 6px; }
+.actions input[type=range] { width: 80px; padding: 0; accent-color: var(--accent); }
+.column.grouped { border-top: 3px solid hsl(var(--group) 60% 52%); }
+.lane.grouped { box-shadow: inset 4px 0 hsl(var(--group) 60% 52%); }
 .loose { fill: none; stroke-width: 1.6; stroke: var(--accent); opacity: 1; }
 .diagram:focus { outline: none; }
 .box.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

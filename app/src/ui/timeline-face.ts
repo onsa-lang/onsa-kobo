@@ -38,7 +38,7 @@ const nameOf = (key: number): string => `${NAMES[key % 12]}${Math.floor(key / 12
 /** What was copied last, from its first beat on. It goes from one window to another. */
 let copied: readonly Note[] = [];
 
-export function timelineFace(model: FlowWindow, composer: Composer, time: Transport): TimelineFace {
+export function timelineFace(model: FlowWindow, composer: Composer, time: Transport, groupOf: (input: string) => { name: string; hue: number } | undefined): TimelineFace {
   let input: string | undefined;
   let chosen = new Set<Note>();
   /** Under a hand: the notes as they will be when it lets go. */
@@ -159,7 +159,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
         ...list.map(([at, length, key]) => svg('rect', { x: at, width: length, y: high === low ? 11 : 2 + 18 * (high - key) / (high - low), height: 2 })));
     };
     put(lanes,
-      ...has.map((name) => h('button', { class: 'lane', 'aria-pressed': name === input ? 'true' : 'false', onclick: () => choose(name) },
+      ...has.map((name) => h('button', { class: `lane${groupOf(name) ? ' grouped' : ''}`, style: `--group: ${groupOf(name)?.hue ?? 0}`, 'aria-pressed': name === input ? 'true' : 'false', onclick: () => choose(name) },
         h('span', { class: 'name', title: name }, name), h('span', { class: 'picture' }, picture(composer.of(name)), h('i', { class: 'playline' })))),
       ...lost.map(([name, list]) => {
         const to: HTMLSelectElement = h('select', { 'aria-label': `${name} のノートを移す入力`, onchange: () => { if (to.value) composer.give(name, to.value); } },

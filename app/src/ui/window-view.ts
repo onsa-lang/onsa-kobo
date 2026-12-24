@@ -13,6 +13,7 @@ import type { MixerFace } from './mixer-face.ts';
 import { mixerFace } from './mixer-face.ts';
 import type { TimelineFace } from './timeline-face.ts';
 import { timelineFace } from './timeline-face.ts';
+import type { Grouping } from '../window/grouping.ts';
 import type { Composer } from '../window/composer.ts';
 import type { Transport } from '../window/transport.ts';
 import type { WiringFace } from './wiring-face.ts';
@@ -25,7 +26,7 @@ export interface WindowView {
   element: HTMLElement;
   code: CodePane;
   /** Only the window of a flow has it. */
-  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; mixer: MixerFace; timeline: TimelineFace; relate(family: Family): void; shape(shape: FlowShape | undefined): void };
+  flow?: { name: Omit<FlowName, 'exported'>; model: FlowWindow; gui: GuiFace; wiring: WiringFace; grouping: Grouping; mixer: MixerFace; timeline: TimelineFace; relate(family: Family): void; shape(shape: FlowShape | undefined): void };
   close(): void;
 }
 
@@ -87,11 +88,11 @@ export function fileView(path: string, code: CodePane, around: Around): WindowVi
   };
 }
 
-export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, code: CodePane, wiring: WiringFace, around: Around): WindowView {
+export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, code: CodePane, wiring: WiringFace, grouping: Grouping, around: Around): WindowView {
   const gui = guiFace(model, around.knobs);
   const face = (which: WindowFace, label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
-  const mixer = mixerFace(model, { ...around, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });
-  const timeline = timelineFace(model, around.composer(), around.time);
+  const mixer = mixerFace(model, { ...around, group: (box) => grouping.of(box)?.hue, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });
+  const timeline = timelineFace(model, around.composer(), around.time, (input) => grouping.of(input));
   const tabs = { code: face('code', 'コード'), diagram: face('diagram', '図'), mixer: face('mixer', 'ミキサー'), timeline: face('timeline', '並び'), gui: face('gui', 'GUI') };
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });
   const tidy = tidyButton(name.file, around);
@@ -130,7 +131,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
     timeline.update();
     for (const view of [meter, trace]) view.run(model.sounding && model.watched);
   };
-  const stop = model.listen(() => { update(); around.changed(); });
+  const stops = [model.listen(() => { update(); around.changed(); }), grouping.listen(() => { mixer.update(); timeline.update(); })];
   update();
   const element = h('section', { class: 'window', tabindex: '-1', 'aria-label': name.path },
     h('div', { class: 'bar' }, parents, own, h('h2', { title: name.path }, name.name), role, play, meter.element, anew,
@@ -146,10 +147,10 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   return {
     target: { flow: name.path },
     code,
-    flow: { name, model, gui, wiring, mixer, timeline, relate, shape: (shape) => code.beside(trace.element, shape?.output?.span) },
+    flow: { name, model, gui, wiring, grouping, mixer, timeline, relate, shape: (shape) => code.beside(trace.element, shape?.output?.span) },
     element,
     close() {
-      stop();
+      for (const stop of stops) stop();
       for (const view of [meter, trace]) view.run(false);
       gui.close();
       mixer.close();

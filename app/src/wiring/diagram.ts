@@ -6,7 +6,8 @@ import type { FlowShape, ReadShape, ValueShape } from '../compiler/protocol.ts';
 export interface Box {
   /** The name of the `let` or of the input. `_out` for the output, `_0`, `_1` for a `let` without a name. */
   id: string;
-  kind: 'input' | 'flow' | 'delay' | 'expr' | 'output';
+  /** `group`: it stands for a folded group (groups.ts), and the code has no such box. */
+  kind: 'input' | 'flow' | 'delay' | 'expr' | 'output' | 'group';
   title: string;
   /** The flow or the delay that it calls, as it is written. */
   calls?: string;
@@ -177,13 +178,20 @@ export function outletAt(box: Box, place: BoxPlace, outlet: number): { x: number
  */
 export function follow(before: Diagram, after: Diagram, places: Places): Places {
   const next = { ...places };
-  if (before.boxes.length !== after.boxes.length) return next;
-  const [was, is] = [new Set(before.boxes.map((b) => b.id)), new Set(after.boxes.map((b) => b.id))];
-  before.boxes.forEach(({ id }, i) => {
-    const to = after.boxes[i]!.id;
-    if (id === to || is.has(id) || was.has(to) || !places[id]) return;
+  for (const [id, to] of renamedBoxes(before, after)) {
+    if (!places[id]) continue;
     next[to] = places[id]!;
     delete next[id];
-  });
+  }
   return next;
+}
+
+/** The boxes that have another name now. */
+export function renamedBoxes(before: Diagram, after: Diagram): Map<string, string> {
+  if (before.boxes.length !== after.boxes.length) return new Map();
+  const [was, is] = [new Set(before.boxes.map((b) => b.id)), new Set(after.boxes.map((b) => b.id))];
+  return new Map(before.boxes.flatMap(({ id }, i) => {
+    const to = after.boxes[i]!.id;
+    return id === to || is.has(id) || was.has(to) ? [] : [[id, to] as const];
+  }));
 }

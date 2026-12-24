@@ -31,6 +31,8 @@ export interface MixerHands {
   reveal(box: string): void;
   alone(box: string, on: boolean): void;
   hue(flow: string): number | undefined;
+  /** The colour of the group that a box is in. */
+  group(box: string): number | undefined;
   knobs: KnobHands;
 }
 
@@ -115,7 +117,11 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
       // The numbers are not in it, and neither is where a knob is in the memory of a build.
       const form = JSON.stringify([{ ...column, joined: undefined }, ports.map((p) => ('knob' in p ? { ...p, text: '', knob: { ...p.knob, offset: 0 } } : p)), column.flow !== undefined && hands.hue(column.flow)]);
       if (views.get(column.id)?.form !== form) views.set(column.id, { form, view: make(column, ports) });
-      views.get(column.id)!.view.refresh(column);
+      const { view } = views.get(column.id)!;
+      view.refresh(column);
+      const group = hands.group(column.id);
+      view.element.classList.toggle('grouped', group !== undefined);
+      if (group !== undefined) view.element.style.setProperty('--group', String(group));
     }
     const elements = all.map((c) => views.get(c.id)!.view.element);
     if (elements.length !== board.children.length || elements.some((e, i) => board.children[i] !== e)) put(board, ...elements);

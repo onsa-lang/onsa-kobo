@@ -1140,6 +1140,26 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('.window.front > .bar [role=tab]', 'コード').click();
       return `フェーダーの高さ ${tall.toFixed(0)} px、鳴ってから棒が動くまで ${ms(moved)}、S からほかの棒が消えるまで ${ms(alone)}、下げてから棒が下がるまで ${ms(quiet)}`;
     }],
+    ['図の組を畳み、開くと元の図に戻る', async () => {
+      await discard(app, root);
+      find('header button', '曲の見本').click();
+      await until('曲が開きません', () => root.querySelector('.window[aria-label="song.song"] .cm-instance') !== null);
+      const code = app.source('song.onsa');
+      find('.window.front > .bar [role=tab]', '図').click();
+      await until('組が出ません', () => root.querySelectorAll('.chip').length === 4 && front('.box[data-id=hits]') !== null);
+      const places = () => [...root.querySelectorAll<HTMLElement>('.window.front .box')].map((b) => `${b.dataset.id} ${b.style.left} ${b.style.top}`).sort().join();
+      const before = places();
+      const wide = (selector: string) => find(selector).getBoundingClientRect().width / find('.window.front .box').getBoundingClientRect().width;
+      if (wide('.box[data-id=hits] .head') < 0.9) throw new Error('箱の頭が、箱の幅に広がっていません');
+      find('.groups button', '全て畳む').click();
+      const time = await until('組が一つの箱になりません', () => root.querySelectorAll('.box.group').length === 4 && front('.box[data-id=hits]') === null);
+      if (wide('.box.group .head') < 0.9) throw new Error('組の箱の頭が、箱の幅に広がっていません');
+      find('.groups button', '全て開く').click();
+      if (places() !== before) throw new Error('開いた後の箱の場所が、畳む前と違います');
+      if (app.source('song.onsa') !== code) throw new Error('コードが変わりました');
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `畳むまで ${ms(time)}`;
+    }],
     ['手で置いたノートが、置いた時に鳴り、止めると残らない', async () => {
       await discard(app, root);
       await reopen();

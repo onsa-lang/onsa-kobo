@@ -3,6 +3,7 @@
 // are placed anew. Its name, its form and when it is written are in KD-18.
 import { LAYOUT } from '../host/paths.ts';
 import type { Places } from '../wiring/diagram.ts';
+import type { KeptGroup } from '../wiring/groups.ts';
 import type { WindowFace } from '../window/flow-window.ts';
 import type { Project } from './project.ts';
 
@@ -37,12 +38,14 @@ export interface Layout {
   grid?: GridColumn[];
   /** By the path of the flow, and then by the id of the box. */
   boxes: Record<string, Places>;
+  /** By the path of the flow: how its boxes go together, once a hand has changed it (KD-26). */
+  groups?: Record<string, readonly KeptGroup[]>;
   /** What this version does not know, which goes back as it was. */
   rest: Record<string, unknown>;
 }
 
 export function readLayout(text: string): Layout {
-  const { version, windows, free, grid, diagram, boxes = {}, ...rest } = JSON.parse(text) as Record<string, unknown>;
+  const { version, windows, free, grid, diagram, boxes = {}, groups, ...rest } = JSON.parse(text) as Record<string, unknown>;
   if (version !== VERSION) throw new Error(`version が ${String(version)} です。この版が読めるのは ${VERSION} です`);
   if (!Array.isArray(windows)) throw new Error('windows の並びがありません');
   for (const [i, w] of windows.entries()) {
@@ -62,17 +65,20 @@ export function readLayout(text: string): Layout {
       if (!sized || ![p?.x, p?.y].every((n) => Number.isFinite(n))) throw new Error(`boxes の ${flow} の ${id} を読めません`);
     }
   }
-  return { windows, ...(free && { free }), ...(grid !== undefined && { grid: grid as GridColumn[] }), boxes: boxes as Record<string, Places>, rest };
+  const isGroup = (g: Partial<KeptGroup> | null) => typeof g === 'object' && g !== null && ['string', 'undefined'].includes(typeof g.name) && (g.hue === undefined || Number.isFinite(g.hue)) && Array.isArray(g.boxes) && g.boxes.every((b) => typeof b === 'string');
+  if (groups !== undefined && !(typeof groups === 'object' && groups !== null && Object.values(groups).every((list) => Array.isArray(list) && list.every(isGroup)))) throw new Error('groups を読めません');
+  return { windows, ...(groups !== undefined && { groups: groups as Record<string, KeptGroup[]> }), ...(free && { free }), ...(grid !== undefined && { grid: grid as GridColumn[] }), boxes: boxes as Record<string, Places>, rest };
 }
 
 /** One line for each window, column and box, so that a merge of two of these files can work. */
-export function writeLayout({ windows, free, grid = [], boxes, rest }: Layout): string {
+export function writeLayout({ windows, free, grid = [], boxes, groups = {}, rest }: Layout): string {
   const line = (w: object) => Object.entries(w).filter(([, v]) => v !== undefined).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`);
   const lines = windows.map((w) => `\n    { ${line(w).join(', ')} }`);
   const drawn = Object.entries(boxes).filter(([, places]) => Object.keys(places).length > 0).map(([flow, places]) =>
     `\n    ${JSON.stringify(flow)}: {${Object.entries(places).map(([id, p]) => `\n      ${JSON.stringify(id)}: { ${line(p).join(', ')} }`).join(',')}\n    }`);
   const columns = grid.map((c) => `\n    { "width": ${c.width}, "cells": [${c.cells.map((e) => `{ ${line(e).join(', ')} }`).join(', ')}] }`);
-  const more = (free ? ',\n  "free": true' : '') + (columns.length ? `,\n  "grid": [${columns.join(',')}\n  ]` : '') + (drawn.length ? `,\n  "boxes": {${drawn.join(',')}\n  }` : '');
+  const bound = Object.entries(groups).map(([flow, list]) => `\n    ${JSON.stringify(flow)}: [${list.map((g) => `\n      { ${line(g).join(', ')} }`).join(',')}\n    ]`);
+  const more = (free ? ',\n  "free": true' : '') + (columns.length ? `,\n  "grid": [${columns.join(',')}\n  ]` : '') + (drawn.length ? `,\n  "boxes": {${drawn.join(',')}\n  }` : '') + (bound.length ? `,\n  "groups": {${bound.join(',')}\n  }` : '');
   const others = Object.entries(rest).map(([k, v]) => `,\n  ${JSON.stringify(k)}: ${JSON.stringify(v, null, 2).replaceAll('\n', '\n  ')}`);
   return `{\n  "version": ${VERSION},\n  "windows": [${lines.join(',')}${lines.length ? '\n  ' : ''}]${more}${others.join('')}\n}\n`;
 }
@@ -111,7 +117,24 @@ export class LayoutFile {
   write({ boxes, ...now }: Pick<Layout, 'windows' | 'free' | 'grid' | 'boxes'>, is: (flow: string) => boolean): void {
     if (this.trouble !== undefined) return;
     const kept = Object.entries(this.#layout.boxes).filter(([flow]) => is(flow));
-    this.#layout = { ...now, boxes: { ...Object.fromEntries(kept), ...boxes }, rest: this.#layout.rest };
+    const groups = Object.entries(this.#layout.groups ?? {}).filter(([flow]) => is(flow));
+    this.#layout = { ...now, boxes: { ...Object.fromEntries(kept), ...boxes }, ...(groups.length > 0 && { groups: Object.fromEntries(groups) }), rest: this.#layout.rest };
+    this.#put();
+  }
+
+  groups(flow: string): readonly KeptGroup[] | undefined {
+    return this.#layout.groups?.[flow];
+  }
+
+  /** `undefined`: they come from the wires again. */
+  setGroups(flow: string, groups: readonly KeptGroup[] | undefined): void {
+    if (this.trouble !== undefined) return;
+    const { [flow]: _, ...others } = this.#layout.groups ?? {};
+    this.#layout = { ...this.#layout, groups: { ...others, ...(groups && { [flow]: groups }) } };
+    this.#put();
+  }
+
+  #put(): void {
     this.#seen = writeLayout(this.#layout);
     this.#project.put(LAYOUT, this.#seen, this);
   }
@@ -120,10 +143,12 @@ export class LayoutFile {
   moveBoxes(from: string, to: string): void {
     const { [from]: places, ...others } = this.#layout.boxes;
     if (places) this.#layout = { ...this.#layout, boxes: { ...others, [to]: places } };
+    const { [from]: groups, ...rest } = this.#layout.groups ?? {};
+    if (groups) this.#layout = { ...this.#layout, groups: { ...rest, [to]: groups } };
   }
 
   get drawn(): string[] {
-    return Object.keys(this.#layout.boxes);
+    return [...new Set([...Object.keys(this.#layout.boxes), ...Object.keys(this.#layout.groups ?? {})])];
   }
 
   /** True when there is another text than the last one seen here. */

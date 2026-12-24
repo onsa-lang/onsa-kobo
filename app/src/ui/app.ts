@@ -34,6 +34,7 @@ import type { Speed } from '../wiring/speeds.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
 import { LineScopes } from './line-scopes.ts';
+import { Grouping } from '../window/grouping.ts';
 import type { Site } from './wiring-face.ts';
 import { WiringFace } from './wiring-face.ts';
 import type { MakeEditor } from './editor.ts';
@@ -366,7 +367,12 @@ export class App {
         this.#open(w, w);
       }
     }
-    for (const { target: { flow: path }, flow } of this.#views.values()) if (path !== undefined) flow?.wiring.placed(this.#layout!.boxes(path));
+    for (const { target: { flow: path }, flow } of this.#views.values()) {
+      if (path === undefined || !flow) continue;
+      flow.grouping.update();
+      flow.wiring.placed(this.#layout!.boxes(path));
+      flow.wiring.draw();
+    }
     // While there is no file, or none that can be read, they stand as they do.
     if (this.#layout!.trouble === undefined && this.#project!.file(LAYOUT)) this.#setFree(this.#layout!.free);
     if (this.#layout!.grid.length > 0) this.#surface.grid = gridOf(this.#layout!.grid);
@@ -428,7 +434,12 @@ export class App {
       if (placed?.face) model.setFace(placed.face);
       model.watch(this.#scopes);
       const code = this.#pane(flow.file, { model });
-      this.#views.set(key, flowView(flow, model, code, new WiringFace(flow.path, model, code, this.#site(flow, code)), around));
+      const grouping = new Grouping(flow.path, {
+        check: () => this.#check,
+        kept: () => this.#layout?.groups(flow.path),
+        keep: (groups) => this.#layout?.setGroups(flow.path, groups),
+      });
+      this.#views.set(key, flowView(flow, model, code, new WiringFace(flow.path, model, code, this.#site(flow, code, grouping)), grouping, around));
     } else {
       this.#views.set(key, fileView(target.file!, this.#pane(target.file!, {}), around));
     }
@@ -495,9 +506,10 @@ export class App {
   }
 
   /** What the diagram of a flow needs of the page. */
-  #site({ path, file }: { path: string; file: string }, code: CodePane): Site {
+  #site({ path, file }: { path: string; file: string }, code: CodePane, grouping: Grouping): Site {
     const app = this;
     return {
+      grouping,
       get check() { return app.#check; },
       text: (of) => this.#project?.file(of)?.text,
       recheck: () => this.#live.recheck(),
@@ -849,6 +861,7 @@ export class App {
       if (!result.failure) pane.colour(result, this.#speedColours);
     }
     if (!result.failure) for (const view of this.#views.values()) {
+      view.flow?.grouping.update();
       view.flow?.wiring.draw();
       view.flow?.mixer.update();
       this.#drawOutput(view);

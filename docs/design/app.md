@@ -57,6 +57,8 @@ main ──> 全部と host/browser
 | `src/ui/line-scopes.ts` | それを行の後ろに描く。見えている行だけを、音のスレッドに読ませる |
 | `src/wiring/speeds.ts` | 行ごとの速さ（クロック）。画面を知らない |
 | `src/ui/code-number.ts` | 編集画面の側。数の上に浮くつまみ |
+| `src/wiring/groups.ts` | 箱の組。線から作る初めの組、手で変えた組との合わせ方、畳んだ図。画面を知らない |
+| `src/window/grouping.ts` | flow 一つの組と、手の操作。`onsa-kobo.json` の `groups` に書く。画面を知らない |
 | `src/wiring/mixer.ts` | ミキサーの列をコードから決める。S の時に、どのつまみを切るか。画面を知らない |
 | `src/ui/mixer-face.ts` | ウィンドウのミキサーの面。値とコードへの書き込みは、箱の中のつまみと同じ所を通る |
 | `src/ui/scope-view.ts` | 波形と大きさの棒。画面の一コマごとに描き、鳴っていない時は休む |

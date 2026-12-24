@@ -9,8 +9,8 @@ import { flowAt } from '../compiler/protocol.ts';
 import type { First } from '../window/sight.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
-import type { Box, Face, Places } from '../wiring/diagram.ts';
-import { BOX, diagramOf, follow, idsOf } from '../wiring/diagram.ts';
+import type { Box, Diagram, Face, Places } from '../wiring/diagram.ts';
+import { BOX, follow, idsOf, sizeOf } from '../wiring/diagram.ts';
 import { attributeOf, partId, withKnobs } from '../wiring/knobs.ts';
 import type { Port } from './box-face.ts';
 import { boxFace } from './box-face.ts';
@@ -18,6 +18,9 @@ import type { CodePane } from './code-pane.ts';
 import type { Inside } from './diagram-view.ts';
 import { DiagramView } from './diagram-view.ts';
 import type { KnobHands } from './flow-knob.ts';
+import type { Grouping } from '../window/grouping.ts';
+import { fold, foldedId } from '../wiring/groups.ts';
+import type { Folded, Group } from '../wiring/groups.ts';
 import { GAP, spotIn } from './free-place.ts';
 import { isIn } from '../wiring/family.ts';
 import { h, put, set } from './dom.ts';
@@ -25,6 +28,7 @@ import { h, put, set } from './dom.ts';
 /** What the face needs of the page. */
 export interface Site {
   readonly check: CheckResult;
+  readonly grouping: Grouping;
   text(file: string): string | undefined;
   recheck(): Promise<void>;
   /** Checks and plays at once: what a hand does in the diagram is whole when it is done. */
@@ -65,6 +69,11 @@ export class WiringFace {
   /** Drawn since the face was first seen. */
   #begun = false;
   #note = h('span', { class: 'note' });
+  /** With no group folded: what the places are of. */
+  #full: Diagram = { boxes: [], wires: [] };
+  #ends: Folded['ends'] = new Map();
+  /** A button for each group. */
+  #groups = h('div', { class: 'groups', role: 'group', 'aria-label': '組', hidden: true });
   /** What can be done with what is chosen. */
   #actions = h('span', { class: 'actions' });
   /** The flows that a new box can call. */
@@ -118,6 +127,8 @@ export class WiringFace {
     this.view = new DiagramView({
       hue: (box) => (box.flow === undefined ? undefined : site.hue(box.flow)),
       opens: (box) => site.check.shapes.some((s) => s.path === box.flow),
+      group: (box) => (box.kind === 'group' ? this.#groupOf(box.id) : site.grouping.of(box.id))?.hue,
+      unfold: (box) => this.#fold(this.#groupOf(box.id)!, false),
       inside: (box, face, show) => this.#inside(box, face, show),
       step: (step) => void this.#step(step),
       chosen: () => this.#drawActions(),
@@ -127,7 +138,7 @@ export class WiringFace {
     this.#room.append(this.view.element);
     this.element = h('div', { class: 'wiring-face' },
       h('div', { class: 'tools' }, this.#choice, this.#input, h('button', { title: '箱を、つながりの順に並べ直す', onclick: () => { this.draw({}); site.keep(); } }, '並べ直す'), this.#whole, this.#actions, this.#note),
-      this.#scroll);
+      this.#groups, this.#scroll);
     this.#scroll.addEventListener('wheel', (e) => {
       // A pinch on a trackpad comes as a wheel with Ctrl.
       if (!e.ctrlKey && !e.metaKey) return;
@@ -136,13 +147,16 @@ export class WiringFace {
       this.#zoom(this.view.scale * Math.exp(-e.deltaY / 200), e);
     }, { passive: false });
     this.#watch?.observe(this.#scroll);
-    this.#deaf = model.listen(() => { for (const inside of this.view.insides) inside.update(); });
+    const stops = [model.listen(() => { for (const inside of this.view.insides) inside.update(); }), site.grouping.listen(() => { this.draw(); site.keep(); })];
+    this.#deaf = () => { for (const stop of stops) stop(); };
     this.#zoom(1);
   }
 
-  /** The places of the boxes, once there are some. */
+  /** The places of the boxes, once there are some: also of those in a folded group, and of the groups. */
   get places(): Places | undefined {
-    return this.#begun && this.#kept === undefined ? this.view.places : undefined;
+    if (!this.#begun || this.#kept !== undefined) return undefined;
+    const ids = [...this.#full.boxes.map((b) => b.id), ...this.#site.grouping.groups.map((g) => foldedId(g.name))];
+    return { ...Object.fromEntries(ids.flatMap((id) => (this.#seen[id] ? [[id, this.#seen[id]!]] : []))), ...this.view.places };
   }
 
   /** The flow that the chosen box calls. */
@@ -179,23 +193,74 @@ export class WiringFace {
     this.#drawFields();
     // Before the knobs are drawn: they show the numbers of the code.
     this.#model.adopt(withKnobs(shape, shapes, files).parts);
-    const next = diagramOf(shape, files[shape.file] ?? '');
+    const { diagram, groups } = this.#site.grouping;
+    const { diagram: next, ends } = fold(diagram, groups);
     Object.assign(this.#seen, this.view.places);
-    const count = this.view.diagram.boxes.length;
-    const places = arrange(next, given ?? this.#kept ?? { ...this.#seen, ...follow(this.view.diagram, next, this.view.places) });
-    const fresh = given !== undefined || this.#kept !== undefined;
-    this.#kept = undefined;
+    const fresh = given ?? this.#kept;
+    if (fresh) Object.assign(this.#seen, fresh);
+    else Object.assign(this.#seen, follow(this.#full, diagram, Object.fromEntries(this.#full.boxes.flatMap(({ id }) => (this.#seen[id] ? [[id, this.#seen[id]!]] : [])))));
+    const before = new Set(this.view.diagram.boxes.map((b) => b.id));
+    const were = new Set(this.#full.boxes.map((b) => b.id));
+    [this.#full, this.#ends, this.#kept] = [diagram, ends, undefined];
+    const places = arrange(next, fresh ?? this.#roomFor(next, before, were));
     this.view.show(next, fresh ? cornered(places) : places);
-    if (this.#fits && count !== next.boxes.length) this.#fit();
+    this.#drawGroups();
+    if (this.#fits && (before.size !== next.boxes.length || next.boxes.some((b) => !before.has(b.id)))) this.#fit();
     // A name was changed in the code: the file goes along, once it is a whole program again.
     const known = Object.keys(this.#site.boxes());
-    const now = Object.keys(this.view.places);
+    const now = Object.keys(this.places!);
     if (known.length > 0 && diagnostics.length === 0 && (known.length !== now.length || now.some((id) => !known.includes(id)))) this.#site.keep();
+  }
+
+  /**
+   * The places that are known, for the boxes that are shown now. A box that comes out of a folded group, or a group
+   * that is folded, stands where it was before, unless something else stands there now. `were`: the boxes of the code
+   * of before, shown or not.
+   */
+  #roomFor(next: Diagram, before: ReadonlySet<string>, were: ReadonlySet<string>): Places {
+    const known: Places = {};
+    const taken: { x: number; y: number; width: number; height: number }[] = [];
+    for (const box of [...next.boxes].sort((a, b) => Number(before.has(b.id)) - Number(before.has(a.id)))) {
+      const boxes = box.kind === 'group' ? this.#groupOf(box.id)!.boxes.flatMap((b) => this.#seen[b] ?? []) : [];
+      const middle = (side: 'x' | 'y') => Math.round(boxes.reduce((sum, p) => sum + p[side], 0) / boxes.length);
+      const place = this.#seen[box.id] ?? (boxes.length > 0 ? { x: middle('x'), y: middle('y') } : undefined);
+      if (!place) continue;
+      const own = { ...place, ...sizeOf(box, place) };
+      const comes = !before.has(box.id) && (box.kind === 'group' || were.has(box.id)) && before.size > 0;
+      if (comes && taken.some((t) => own.x < t.x + t.width && t.x < own.x + own.width && own.y < t.y + t.height && t.y < own.y + own.height)) continue;
+      known[box.id] = place;
+      taken.push(own);
+    }
+    return known;
+  }
+
+  #groupOf(id: string): Group | undefined {
+    return this.#site.grouping.groups.find((g) => foldedId(g.name) === id);
+  }
+
+  #fold(group: Group, folded: boolean): void {
+    this.#site.grouping.change(group.name, { folded });
+    const ids = folded ? [foldedId(group.name)] : group.boxes;
+    this.view.choose(ids.length === 1 ? { box: ids[0]! } : { boxes: ids });
+  }
+
+  /** Each group with its colour: a press folds it, and its name chooses its boxes. */
+  #drawGroups(): void {
+    const { groups } = this.#site.grouping;
+    set(this.#groups, { hidden: groups.length === 0 });
+    const some = groups.some((g) => !g.folded);
+    put(this.#groups, h('span', { class: 'note' }, '組'), ...groups.map((g) => h('span', { class: 'chip', style: `--group: ${g.hue}` },
+      h('button', { class: 'plain', 'aria-expanded': g.folded ? 'false' : 'true', 'aria-label': `${g.name} を${g.folded ? '開く' : '畳む'}`, title: g.folded ? '開く' : '一つの箱に畳む', onclick: () => this.#fold(g, !g.folded) }, g.folded ? '▸' : '▾'),
+      h('button', { class: 'plain name', title: '組の箱を選ぶ', onclick: () => this.view.choose(g.folded || g.boxes.length === 1 ? { box: g.folded ? foldedId(g.name) : g.boxes[0]! } : { boxes: g.boxes }) }, g.name))),
+    groups.length > 1 && h('button', { onclick: () => {
+      for (const g of groups) this.#site.grouping.change(g.name, { folded: some });
+    } }, some ? '全て畳む' : '全て開く'),
+    this.#site.grouping.made && h('button', { title: '手で変えた組を捨て、つながりから作った初めの組にする', onclick: () => this.#site.grouping.reset() }, '初めの組に戻す'));
   }
 
   /** What another editor wrote into the file of the places. */
   placed(places: Places): void {
-    if (this.#begun && Object.keys(places).length > 0 && !same(places, this.view.places)) this.draw(places);
+    if (this.#begun && Object.keys(places).length > 0 && !same(places, this.places ?? {})) this.draw(places);
   }
 
   /** Closes the boxes that show a file which is gone. */
@@ -219,6 +284,7 @@ export class WiringFace {
     else if (command || e.altKey || !chosen) return false;
     else if (e.key === 'Delete' || e.key === 'Backspace') this.#removeChosen();
     else if (e.key === 'Escape') this.view.choose(undefined);
+    else if (command === false && e.code === 'KeyG' && !('wire' in chosen)) this.#makeGroup();
     else if (e.key === 'Enter' && 'box' in chosen && !(e.target as Element).closest('button')) this.view.rename(chosen.box);
     else return false;
     return true;
@@ -324,8 +390,54 @@ export class WiringFace {
     void this.#step({ do: 'write', to: { box, port }, text });
   }
 
+  /** What a hand did at a folded group is meant for the boxes in it. The name of the group is no word of the code. */
+  #within(step: Step): Step | undefined {
+    const end = <E extends { box: string; port: number }>(e: E, side: 'ins' | 'outs') => {
+      const list = this.#ends.get(e.box);
+      return list ? list[side][e.port] : e;
+    };
+    if (step.do === 'connect' || step.do === 'cut') {
+      const [from, to] = [end(step.from, 'outs'), end(step.to, 'ins')];
+      return from && to && { ...step, from, to };
+    }
+    if (step.do === 'write' || step.do === 'expose') {
+      const to = end(step.to, 'ins');
+      return to && { ...step, to };
+    }
+    const group = 'box' in step ? this.#groupOf(step.box) : undefined;
+    if (!group || !('box' in step) || !this.#ends.has(step.box)) return step;
+    if (step.do === 'rename') this.#renameGroup(group, step.name);
+    return undefined;
+  }
+
+  #renameGroup(group: Group, to: string): void {
+    const { grouping } = this.#site;
+    const [from, name] = [foldedId(group.name), grouping.nameFor(group.name, to)];
+    const place = this.view.places[from] ?? this.#seen[from];
+    if (place) this.#seen[foldedId(name)] = place;
+    const { chosen } = this.view;
+    grouping.rename(group.name, name);
+    this.view.choose(group.folded ? { box: foldedId(name) } : chosen);
+  }
+
+  /** The chosen boxes, also those in a folded group. */
+  #meant(): string[] {
+    const { chosen } = this.view;
+    const ids = !chosen || 'wire' in chosen ? [] : 'box' in chosen ? [chosen.box] : [...chosen.boxes];
+    return ids.flatMap((id) => (this.#ends.has(id) ? this.#groupOf(id)!.boxes : id === '_out' ? [] : [id]));
+  }
+
+  #makeGroup(): void {
+    const boxes = this.#meant();
+    if (boxes.length === 0) return;
+    this.#site.grouping.make(boxes);
+    this.view.choose({ boxes });
+  }
+
   /** Writes what a hand did into the code. */
-  async #step(step: Step): Promise<void> {
+  async #step(given: Step): Promise<void> {
+    const step = this.#within(given);
+    if (!step) return;
     const { file } = flowAt(this.#flow);
     const whole = () => this.#site.text(file) === this.#site.check.files[file];
     // The places of the compiler are of the text that it checked.
@@ -401,6 +513,12 @@ export class WiringFace {
     const button = (label: string, title: string, onclick: () => void) => h('button', { title, onclick }, label);
     if (!chosen) return put(this.#actions);
     if ('wire' in chosen) return put(this.#actions, button('線を外す', 'Delete', () => this.#removeChosen()));
+    const boxes = this.#meant();
+    const { groups } = this.#site.grouping;
+    const own = groups.find((g) => g.boxes.length === boxes.length && g.boxes.every((b) => boxes.includes(b)));
+    if ('boxes' in chosen || this.#ends.has(chosen.box)) {
+      return put(this.#actions, ...(own ? this.#groupActions(own) : [h('span', { class: 'note' }, `${boxes.length} 個の箱`), this.#groupChoice(boxes)]));
+    }
     const box = this.view.diagram.boxes.find((b) => b.id === chosen.box);
     const called = this.#site.check.shapes.find((s) => s.path === box?.flow);
     put(this.#actions,
@@ -408,14 +526,42 @@ export class WiringFace {
       box?.kind !== 'output' && button('名前', '名前を変える（Enter か、名前を二度押す）', () => this.view.rename(chosen.box)),
       button('行を見る', 'コードのその行を見る', () => this.reveal(chosen.box)),
       called && button('別に開く', `${called.name} のウィンドウを開く`, () => this.#site.openFlow(called.path)),
-      box?.kind !== 'output' && button('消す', 'Delete', () => this.#removeChosen()));
+      box?.kind !== 'output' && button('消す', 'Delete', () => this.#removeChosen()),
+      box?.kind !== 'output' && this.#groupChoice(boxes));
+  }
+
+  /** Into which group the boxes go. */
+  #groupChoice(boxes: readonly string[]): HTMLElement {
+    const { grouping } = this.#site;
+    const now = grouping.of(boxes[0]!);
+    const same = boxes.every((b) => grouping.of(b) === now) ? now?.name ?? '-' : '';
+    const [none, made] = ['-', '+'];
+    const choice: HTMLSelectElement = h('select', { 'aria-label': '組', title: '箱を束ねる。コードも音も変わらない（G で新しい組）', onchange: () => {
+      const to = choice.value;
+      if (to === made) return this.#makeGroup();
+      grouping.move(boxes, to === none ? undefined : to.slice(1));
+      this.#drawActions();
+    } }, h('option', { value: '', disabled: true }, '組を選ぶ'), h('option', { value: none }, '組に入れない'), ...grouping.groups.map((g) => h('option', { value: `:${g.name}` }, g.name)), h('option', { value: made }, '＋ 新しい組'));
+    choice.value = same === '' || same === none ? same : `:${same}`;
+    return h('label', { class: 'of-group' }, '組', choice);
+  }
+
+  #groupActions(group: Group): (HTMLElement | string)[] {
+    const { grouping } = this.#site;
+    const name: HTMLInputElement = h('input', { class: 'group-name', 'aria-label': '組の名前', value: group.name, spellcheck: 'false', autocomplete: 'off', onchange: () => this.#renameGroup(group, name.value) });
+    const hue: HTMLInputElement = h('input', { type: 'range', min: 0, max: 359, value: group.hue, 'aria-label': '組の色', onchange: () => grouping.change(group.name, { hue: hue.valueAsNumber }) });
+    return [
+      h('label', {}, '名前', name), h('label', {}, '色', hue),
+      h('button', { onclick: () => this.#fold(group, !group.folded) }, group.folded ? '開く' : '畳む'),
+      h('button', { title: '箱は残り、どの組にも入らなくなる', onclick: () => { grouping.dissolve(group.name); this.#drawActions(); } }, '組を解く'),
+    ];
   }
 
   #removeChosen(): void {
     const { chosen } = this.view;
     if (!chosen) return;
     if ('box' in chosen) void this.#step({ do: 'remove', box: chosen.box });
-    else void this.#step({ do: 'cut', from: { box: chosen.wire.from, port: chosen.wire.outlet }, to: { box: chosen.wire.to, port: chosen.wire.inlet } });
+    else if ('wire' in chosen) void this.#step({ do: 'cut', from: { box: chosen.wire.from, port: chosen.wire.outlet }, to: { box: chosen.wire.to, port: chosen.wire.inlet } });
   }
 
   /** The line of a box, in the code. */

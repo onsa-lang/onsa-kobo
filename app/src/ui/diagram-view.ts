@@ -22,6 +22,10 @@ export interface Around {
   opens(box: Box): boolean;
   /** The colour of the flow that the box calls. */
   hue(box: Box): number | undefined;
+  /** The colour of the group that the box is in, or that it stands for. */
+  group(box: Box): number | undefined;
+  /** A folded group is to be opened. */
+  unfold(box: Box): void;
   /** A change that is wanted in the code. */
   step(step: Step): void;
   /** Another box or wire is chosen, or none. */
@@ -33,7 +37,10 @@ export interface Around {
 }
 
 type Ends = Pick<Wire, 'from' | 'outlet' | 'to' | 'inlet'>;
-export type Chosen = { box: string } | { wire: Ends };
+/** Several boxes at once: to be made a group of. */
+export type Chosen = { box: string } | { wire: Ends } | { boxes: readonly string[] };
+
+const boxesOf = (chosen: Chosen | undefined): readonly string[] => (!chosen ? [] : 'box' in chosen ? [chosen.box] : 'boxes' in chosen ? chosen.boxes : []);
 
 interface Drawn {
   element: HTMLElement;
@@ -60,13 +67,35 @@ export class DiagramView {
   /** The wire in the hand. It is in the page only as long as a hand has it. */
   #loose = svg('path', { class: 'loose' });
   #held = false;
+  #band = h('div', { class: 'choice' });
   #field: { element: HTMLInputElement; close(): void } | undefined;
 
   constructor(around: Around) {
     this.#around = around;
     this.element.append(this.#wires);
-    // Beside all boxes and wires.
-    this.element.addEventListener('click', (e) => { if (e.target === this.element) this.choose(undefined); });
+    // Beside all boxes and wires. With shift, a hand goes around the boxes that it means.
+    this.element.addEventListener('click', (e) => { if (e.target === this.element && !e.shiftKey) this.choose(undefined); });
+    drag(this.element, (e) => {
+      if (e.target !== this.element || !e.shiftKey) return undefined;
+      const { left, top } = this.element.getBoundingClientRect();
+      const [x0, y0] = [(e.clientX - left) / this.scale, (e.clientY - top) / this.scale];
+      const before = boxesOf(this.#chosen);
+      this.element.append(this.#band);
+      set(this.#band, { style: 'width: 0' });
+      return {
+        move: (dx, dy) => {
+          const [x, y] = [x0 + dx / this.scale, y0 + dy / this.scale];
+          const [a, b, c, d] = [Math.min(x0, x), Math.max(x0, x), Math.min(y0, y), Math.max(y0, y)];
+          set(this.#band, { style: `left: ${a}px; top: ${c}px; width: ${b - a}px; height: ${d - c}px` });
+          const met = this.#diagram.boxes.filter((box, i) => {
+            const t = this.taken[i]!;
+            return box.kind !== 'output' && t.x < b && t.x + t.width > a && t.y < d && t.y + t.height > c;
+          });
+          this.#several([...new Set([...before, ...met.map((m) => m.id)])]);
+        },
+        end: () => this.#band.remove(),
+      };
+    });
   }
 
   get diagram(): Diagram {
@@ -94,10 +123,15 @@ export class DiagramView {
 
   choose(chosen: Chosen | undefined): void {
     this.#chosen = chosen;
-    for (const [id, { element }] of this.#drawn) element.classList.toggle('chosen', !!chosen && 'box' in chosen && chosen.box === id);
+    const boxes = boxesOf(chosen);
+    for (const [id, { element }] of this.#drawn) element.classList.toggle('chosen', boxes.includes(id));
     this.#drawWires();
     if (chosen) this.element.focus({ preventScroll: true });
     this.#around.chosen();
+  }
+
+  #several(boxes: readonly string[]): void {
+    this.choose(boxes.length === 0 ? undefined : boxes.length === 1 ? { box: boxes[0]! } : { boxes });
   }
 
   /** `places` has one for each box. */
@@ -120,7 +154,7 @@ export class DiagramView {
     for (const gone of before.values()) this.#drop(gone);
     for (const drawn of this.#drawn.values()) drawn.draw();
     const chosen = this.#chosen;
-    if (chosen && !('box' in chosen ? this.#drawn.has(chosen.box) : diagram.wires.some((w) => same(w, chosen.wire)))) {
+    if (chosen && !('wire' in chosen ? diagram.wires.some((w) => same(w, chosen.wire)) : boxesOf(chosen).every((id) => this.#drawn.has(id)))) {
       this.#chosen = undefined;
       this.#around.chosen();
     }
@@ -167,26 +201,38 @@ export class DiagramView {
       if (row) this.write(drawn.box.id, [...rows.children].indexOf(row));
       else if ((e.target as Element).closest('.head') && !(e.target as Element).closest('button')) this.rename(drawn.box.id);
     }, onclick: (e: Event) => {
-      if (!(e.target as Element).closest('button, .body, input')) this.choose({ box: drawn.box.id });
+      if ((e.target as Element).closest('button, .body, input')) return;
+      const { id, kind } = drawn.box;
+      if (!(e as MouseEvent).shiftKey || kind === 'output') return this.choose({ box: id });
+      const now = boxesOf(this.#chosen).filter((b) => b !== '_out');
+      this.#several(now.includes(id) ? now.filter((b) => b !== id) : [...now, id]);
     } }, head, rows, body, corner);
     this.element.append(element);
-    const hold = (to: (from: BoxPlace, x: number, y: number) => BoxPlace) => () => {
+    const hold = (to: (from: BoxPlace, x: number, y: number) => BoxPlace, all: boolean) => () => {
       const { id } = drawn.box;
-      const from = this.places[id]!;
+      const several = boxesOf(this.#chosen);
+      // Those that are chosen go together.
+      const from = new Map((all && several.includes(id) ? several : [id]).map((b) => [b, this.places[b]!]));
       this.#around.grown(true);
       return {
-        // The code may have changed under the hand.
-        move: (x: number, y: number) => { if (this.places[id]) this.#move(id, to(from, x / this.scale, y / this.scale)); },
+        move: (x: number, y: number) => {
+          const some = [...from].filter(([b]) => this.places[b]);
+          // Not beyond the corner, and all by as much.
+          const [dx, dy] = all ? [Math.max(x / this.scale, -Math.min(...some.map(([, p]) => p.x))), Math.max(y / this.scale, -Math.min(...some.map(([, p]) => p.y)))] : [x / this.scale, y / this.scale];
+          // The code may have changed under the hand.
+          for (const [b, p] of some) this.places = { ...this.places, [b]: to(p, dx, dy) };
+          for (const [b] of some) this.#drawn.get(b)!.draw();
+          this.#drawWires();
+        },
         end: () => {
           this.#around.grown(false);
-          const now = this.places[id];
-          if (now && JSON.stringify(now) !== JSON.stringify(from)) this.#around.moved();
+          if ([...from].some(([b, p]) => this.places[b] && JSON.stringify(this.places[b]) !== JSON.stringify(p))) this.#around.moved();
         },
       };
     };
     const side = (n: number) => Math.max(0, Math.round(n));
-    for (const handle of [head, rows]) drag(handle, hold((from, x, y) => ({ ...from, x: side(from.x + x), y: side(from.y + y) })));
-    drag(corner, hold((from, x, y) => ({ ...from, width: Math.max(LEAST.width, side(from.width! + x)), height: Math.max(LEAST.height, side(from.height! + y)) })));
+    for (const handle of [head, rows]) drag(handle, hold((from, x, y) => ({ ...from, x: side(from.x + x), y: side(from.y + y) }), true));
+    drag(corner, hold((from, x, y) => ({ ...from, width: Math.max(LEAST.width, side(from.width! + x)), height: Math.max(LEAST.height, side(from.height! + y)) }), false));
     const drawn: Drawn = { element, box: first, draw: () => {
       const { box } = drawn;
       const place = this.places[box.id]!;
@@ -208,8 +254,10 @@ export class DiagramView {
       drawn.inside?.update();
       const { width, height } = sizeOf(box, place);
       Object.assign(element.style, { left: `${place.x}px`, top: `${place.y}px`, width: `${width}px`, height: `${height}px` });
-      const chosen = this.#chosen && 'box' in this.#chosen && this.#chosen.box === box.id;
-      set(element, { class: `box ${box.kind}${chosen ? ' chosen' : ''}`, 'data-id': box.id, 'aria-label': box.title });
+      const chosen = boxesOf(this.#chosen).includes(box.id);
+      const group = this.#around.group(box);
+      if (group !== undefined) element.style.setProperty('--group', String(group));
+      set(element, { class: `box ${box.kind}${chosen ? ' chosen' : ''}${group === undefined ? '' : ' grouped'}`, 'data-id': box.id, 'aria-label': box.title });
       set(body, { hidden: !open });
       set(corner, { hidden: !open });
       put(head,
@@ -219,7 +267,8 @@ export class DiagramView {
           class: 'plain', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? '箱を閉じる' : '箱を開く', title: open ? '箱を閉じる' : '箱を開く',
           onclick: () => this.#open(box.id, !open),
         }, open ? '▾' : '▸'),
-        box.outs.length > 0 && this.#dot(box.id, 'out', 0));
+        box.kind === 'group' && h('button', { class: 'plain', 'aria-expanded': 'false', 'aria-label': '組を開く', title: '組を開く', onclick: () => this.#around.unfold(box) }, '▸'),
+        box.outs.length > 0 && box.kind !== 'group' && this.#dot(box.id, 'out', 0));
       const count = Math.max(box.ins.length, box.outs.length - 1);
       put(rows, ...Array.from({ length: count }, (_, i) => {
         const [inlet, outlet] = [box.ins[i], box.outs[i + 1]];
@@ -276,7 +325,7 @@ export class DiagramView {
   rename(id: string): void {
     const box = this.#drawn.get(id)?.box;
     if (!box || box.kind === 'output') return;
-    this.#ask(id, box.kind === 'input' ? '入力の名前' : '箱の名前', 0, BOX.head, box.id.startsWith('_') ? '' : box.id, (name) => this.#around.step({ do: 'rename', box: id, name: name.trim() }));
+    this.#ask(id, box.kind === 'group' ? '組の名前' : box.kind === 'input' ? '入力の名前' : '箱の名前', 0, BOX.head, box.id.startsWith('_') ? '' : box.kind === 'group' ? box.title : box.id, (name) => this.#around.step({ do: 'rename', box: id, name: name.trim() }));
   }
 
   /** A field over what goes into an inlet. */
