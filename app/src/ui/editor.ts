@@ -1,5 +1,6 @@
 // What the rest of the app knows of an editor. The kind of editor behind it can change (KD-4).
 import type { Completion } from '../compiler/complete.ts';
+import type { Look } from '../compiler/look.ts';
 import type { Project } from '../project/project.ts';
 
 export interface Mark {
@@ -33,8 +34,16 @@ export interface Editor {
 /** What an editor asks of the page around it. */
 export interface Around {
   complete(path: string, text: string, at: number, asked: boolean): Completion | undefined;
+  /** What the name at a place of a file is. */
+  look(path: string, at: number): Promise<Look | undefined>;
+  /** Goes to where it is declared. */
+  define(path: string, at: number): void;
+  /** Goes back to where the last `define` began. */
+  back(): void;
   /** For `:w` of vim. */
   save(): void;
+  /** The text is only to be read. */
+  readonly?: boolean;
 }
 
 export type MakeEditor = (project: Project, around: Around) => Editor;

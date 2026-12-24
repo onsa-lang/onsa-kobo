@@ -18,7 +18,7 @@ M7 はまだ終わっていない。口の細部は、答えの見本のテス�
 | 書き出し | `build`（`source` と `wasm-worklet`） | ある。flow を一つ選ぶ欄は無い（下） |
 | 修正候補 | `check` の診断の `fixes`（仕様 §18.1） | ある |
 | 補完 | 書ける物を返す口（下） | 無い。今は Kobo が字から作る |
-| ホバー、定義へ飛ぶ | `lsp`（LSP のメッセージを渡す） | ある。まだ使っていない（段 3） |
+| ホバー、定義へ飛ぶ、std の字 | `lsp`（`textDocument/hover`・`textDocument/definition`・`workspace/textDocumentContent`） | ある（KT-27） |
 | 状態を写す表 | `audition` の `plan` と、`map` | ある（KT-26） |
 | 鳴らしたままの差し替え | `onsa_state.js` の `moveState` | ある（KT-26） |
 | 波形の値 | `audition` の `probes` | onsalang M7-07 で作っている（段 4） |
@@ -71,6 +71,10 @@ Kobo の側が、決めたコミットの onsalang から `cargo web` で作る�
   - 入力: ファイルの木、ファイルの経路、カーソルの位置。書きかけで構文の誤りのあるコードが、いつもの入力になる。
   - 答え: その所に書ける名前ごとに、種類、見出し、説明、置き換える範囲、`use` が要るならその編集。`.` の後では、式の型のフィールドとメソッド。呼び出しの中では、引数の名前と型。
   - 速さ: 一字ごとに尋ねるので、5000 行で 50 ms くらいまで。
+- ホバーと定義（KT-27 で使って気付いた。どれも急がない）。
+  - 組み込みの形（`prev~`・`delay~`・`vdelay~`）と、型の名前（`F32`）には、ホバーの答えが無い。一言の説明が出ると助かる。
+  - std のファイルの中の場所（`onsa:///std/…`）には、ホバーも定義も答えない。std の中の呼び出しをたどれない。
+  - struct のフィールドのホバーに `// offset 4` が付く。Kobo は消して見せている。
 - 書き出す flow を選ぶ口が無い。`build` は、パッケージの `@export` の付いた flow を全て一組のファイルに出す（onsalang の仕様 §14.2・§15.3）。Kobo は、選んだ flow のほかの `@export` を外した写しを渡して、一つだけを出している（KT-14）。動いているので急がないが、`build` の要求に flow の名前を足してもらえれば、字を触らずに済む。
 - VS Code の版（KD-10、未決）の前提が変わった。拡張は onsalang の外の別のリポジトリ `onsa-vscode` にあり（onsalang D-21）、`onsa play` は第 2 期に送られた（onsalang M7-06）。
 - `audition` で `@export` の無い flow を作ると、`@param` の無い `at param` の入力が一つでもある時、`.wasm` に `_params_default` が出ない（仕様 §14.2 は、`param` の入力のある flow にあると書く）。Kobo は、無ければ表の `default` を自分で書く。このままでも困らないが、わざとなら約束に一文あるとよい。

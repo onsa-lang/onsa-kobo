@@ -30,6 +30,11 @@ export class CodePane {
     this.#editor.reveal(from, to);
   }
 
+  /** Like `reveal`, for a place that is counted as JavaScript does. */
+  go(from: number, to: number): void {
+    this.#editor.reveal(from, to);
+  }
+
   /** Those at the cursor, or else those of its line. */
   atCursor(diagnostics: readonly Diagnostic[]): Diagnostic[] {
     const text = this.#project.file(this.path)?.text ?? '';

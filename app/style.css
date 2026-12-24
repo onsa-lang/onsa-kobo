@@ -188,6 +188,10 @@ header { border-bottom: 1px solid var(--line); background: var(--panel); }
 .cm-error-line { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 
 .code-editor .cm-tooltip { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px #0003; overflow: hidden; z-index: 5; }
+.cm-look { max-width: min(560px, 80vw); max-height: 260px; overflow: auto; padding: 6px 10px; }
+.cm-look pre { margin: 0; white-space: pre-wrap; font: 13px/20px var(--mono); }
+.cm-look p { white-space: pre-line; margin-top: 4px; font: 12px/18px system-ui, "Hiragino Sans", sans-serif; }
+.cm-look .how { color: var(--soft); }
 .cm-choices { width: max-content; max-width: min(560px, 80vw); font: 13px/20px var(--mono); }
 .cm-choices ul { max-height: 224px; overflow: auto; }
 .cm-choices li { display: flex; gap: 8px; padding: 1px 10px 1px 6px; cursor: pointer; white-space: nowrap; }

@@ -1,6 +1,6 @@
 # app の作り
 
-段 3 の途中（KT-26）までの作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
+段 3（KT-28）までの作り。決めた理由は [KD-3](../decisions/KD-3.md)〜[KD-5](../decisions/KD-5.md)。
 
 ## 分け方
 
@@ -27,7 +27,7 @@ main ──> 全部と host/browser
 | `src/audio/state.ts` | onsalang の `moveState`。音のスレッドで動く、ただ一つの onsalang の JavaScript |
 | `src/window/live.ts` | 打った字から音まで。いつ検査し、いつ、どの順に、どのコードから音を作り直すか。flow ごとの実体と、つまみのファイルを持つ。画面を知らない |
 | `src/window/flow-window.ts` | ウィンドウ一つ分の、音、つまみの値、入れる音。画面を持たない |
-| `src/ui/` | 画面。編集の部品は `editor.ts` の型だけで扱う。CodeMirror を知るのは `code-editor.ts`・`code-popup.ts`・`code-vim.ts` だけ |
+| `src/ui/` | 画面。編集の部品は `editor.ts` の型だけで扱う。CodeMirror を知るのは `code-*.ts` のうち `code-pane.ts` のほかだけ |
 | `src/wiring/diagram.ts` | 図の箱と線を、コンパイラの答え（`FlowShape`）から作る。線の付く所の計算。画面を知らない |
 | `src/wiring/arrange.ts`、`route.ts` | 箱の並べ方と、線の通り道。並べ方は、音の進む列に分け、線の交差が減る順にし、線が水平に近づく高さに置く。線は、ほかの箱の下を通りそうなら上か下をよける |
 | `src/wiring/edit.ts` | 図の操作一つを、ファイルの新しい字にする。要る所だけを変え、できない時は理由を返す |
@@ -41,6 +41,9 @@ main ──> 全部と host/browser
 | `src/ui/window-view.ts` | 画面の上のウィンドウ一つ。flow の物（コード、図、GUI の面）と、ファイルの物 |
 | `src/compiler/shapes.ts` | コンパイラの `flows` の答えを、図の使う形（`FlowShape`、`let` ごとに箱一つ）に直す。答えの形を知るのは、ここと `protocol.ts` だけ |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
+| `src/compiler/look.ts` | 名前の型とクロック、定義の場所。LSP のメッセージを作って読むのは、ここだけ。std のファイルの経路は `onsa:///` で始まる |
+| `src/window/trail.ts` | 定義へ飛ぶ前にいた所の並び |
+| `src/ui/code-look.ts` | 編集画面の側。触れた時の表示と、飛ぶキー |
 | `src/compiler/export.ts` | flow 一つを書き出すための要求。`onsa.toml` から、書き出せる形を並べる |
 | `src/project/fixes.ts` | 修正候補を当てる。検査した時の字と違えば、何もしない |
 
@@ -60,9 +63,10 @@ main ──> 全部と host/browser
 |---|---|---|
 | `app.ts` の `open`・`save`・`refresh`・`#renameFile`・`#newFlow`・`export` | プロジェクトを開く、保存する、名前を変える、書き出す手順。`confirm` と `prompt` の問いが中に混ざる | その操作を直す時 |
 | `app.ts` の `#windows`・`#grid`・`#keepPlaces`・`#arrange`・`#left` | どのウィンドウが開いていて、どこにあり、何をファイルに残すか | 配置を直す時（KD-18） |
-| `app.ts` の `fix`・`#mended`、`code-pane.ts` の `atCursor`・`format` | 修正候補の選び方と取り消し、整形 | 段 3（LSP の要求を使う時） |
+| `app.ts` の `fix`・`#mended`、`code-pane.ts` の `atCursor`・`format` | 修正候補の選び方と取り消し、整形 | その操作を直す時 |
+| `app.ts` の `#define`・`#back` | 定義へ飛び、戻る手順。どのウィンドウで見せるか | その操作を直す時 |
 | `app.ts` の `#children`・`#hues`・`#drawFamily` | flow の親子と色 | 親子の見せ方を直す時 |
-| `wiring-face.ts` の `#step` | 検査を待ち、図の操作をコードに当て、ほかのファイルを付いて行かせ、鳴らす手順 | 段 3 |
+| `wiring-face.ts` の `#step` | 検査を待ち、図の操作をコードに当て、ほかのファイルを付いて行かせ、鳴らす手順 | 図の操作を直す時 |
 | `wiring-face.ts` の `#portsOf`・`#rangeOf`・`#drawChoice` | 箱のつまみの一覧、入力の範囲、足せる flow の選び方 | 箱の GUI の面を替える時 |
 | `wiring-face.ts` の `draw`・`#seen`・`#kept` | 箱の場所を、コードの変化に付いて行かせる | 図を直す時 |
 | `keyboard.ts` の `noteOn`・`noteOff`・`held` | MIDI の値の作り方と、どの鍵が押されているか | flow の GUI を替える時 |

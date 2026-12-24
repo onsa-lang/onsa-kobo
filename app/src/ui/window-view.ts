@@ -1,4 +1,5 @@
 // A window on the screen: of a flow, with its two faces, or of a file. The model of a flow outlives it.
+import { STD, isStd } from '../compiler/look.ts';
 import type { FlowName } from '../compiler/protocol.ts';
 import type { Target } from '../project/layout.ts';
 import type { Anew, FlowWindow, WindowFace } from '../window/flow-window.ts';
@@ -49,11 +50,13 @@ const buttons = (around: Around) => [
 const tidyButton = (path: string, around: Around) => h('button', { onclick: () => around.format(path), title: '⇧⌥F' }, '整形');
 
 export function fileView(path: string, code: CodePane, around: Around): WindowView {
+  const read = isStd(path);
+  const name = read ? path.slice(STD.length) : path;
   return {
     target: { file: path },
     code,
-    element: h('section', { class: 'window part', 'aria-label': path },
-      h('div', { class: 'bar' }, h('h2', { title: path }, path), path.endsWith('.onsa') && tidyButton(path, around), ...buttons(around)),
+    element: h('section', { class: 'window part', 'aria-label': name },
+      h('div', { class: 'bar' }, h('h2', { title: name }, name), read && h('span', { class: 'role' }, '読むだけ'), !read && path.endsWith('.onsa') && tidyButton(path, around), ...buttons(around)),
       h('div', { class: 'face' }, code.element)),
     close: () => code.close(),
   };

@@ -9,6 +9,8 @@ import { changes } from '../project/changes.ts';
 import type { Project } from '../project/project.ts';
 import type { Around, Editor, Mark } from './editor.ts';
 import { completeBy, offer, popups, vimKeys } from './code-popup.ts';
+import { looks } from './code-look.ts';
+import type { Asks } from './code-look.ts';
 import { h } from './dom.ts';
 import { colours } from './highlight.ts';
 
@@ -97,6 +99,8 @@ export function codeEditor(project: Project, around: Around): Editor {
   const view = new EditorView({ parent: h('div', { class: 'code-editor' }) });
   const element = view.dom.parentElement!;
 
+  const asks: Asks = { look: (at) => around.look(path, at), define: (at) => around.define(path, at), back: around.back };
+
   // While a Japanese conversion goes on, a change of the marks beside it could cut it short.
   let waiting: readonly Mark[] | undefined;
   const mark = (list: readonly Mark[]) => {
@@ -114,7 +118,7 @@ export function codeEditor(project: Project, around: Around): Editor {
     doc: text(),
     extensions: [
       // First, so that vim sees a key before the keymaps do.
-      keysOf.of(keysNow), popups, completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
+      keysOf.of(keysNow), popups, looks(asks), around.readonly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [], completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
       EditorState.languageData.of(() => [{ commentTokens: { line: '//' } }]),
       lineNumbers(), drawSelection(), highlightActiveLine(), marks, colouring,
       EditorState.tabSize.of(2),
@@ -167,7 +171,7 @@ export function codeEditor(project: Project, around: Around): Editor {
     },
     async setVim(on) {
       vim = on;
-      const extension = on ? (await import('./code-vim.ts')).vimWith(around.save) : plain;
+      const extension = on ? (await import('./code-vim.ts')).vimWith(around.save, asks) : plain;
       // Changed again, or closed, while it was loaded.
       if (vim !== on || closed) return;
       view.dispatch({ effects: keysOf.reconfigure(keysNow = extension) });

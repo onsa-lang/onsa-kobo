@@ -6,11 +6,23 @@ import type { Extension } from '@codemirror/state';
 import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
+import { lookHere } from './code-look.ts';
+import type { Asks } from './code-look.ts';
 import { letter, vimKeys } from './code-popup.ts';
 
 const saves = new WeakMap<EditorView, () => void>();
+const asked = new WeakMap<EditorView, Asks>();
 // The commands are of all editors at once.
 Vim.defineEx('write', 'w', (cm: { cm6: EditorView }) => saves.get(cm.cm6)?.());
+const commands: [string, string[], (view: EditorView, asks: Asks) => void][] = [
+  ['define', ['gd', '<C-]>'], (view, asks) => asks.define(view.state.selection.main.head)],
+  ['back', ['<C-t>'], (_, asks) => asks.back()],
+  ['look', ['K'], (view, asks) => void lookHere(view, asks)],
+];
+for (const [name, keys, run] of commands) {
+  Vim.defineAction(name, (cm: { cm6: EditorView }) => run(cm.cm6, asked.get(cm.cm6)!));
+  for (const key of keys) Vim.mapCommand(key, 'action', name, {}, { context: 'normal' });
+}
 
 /** `u` takes back all that was typed from `i` to Esc, as vim does. Each command is a step of its own. */
 const oneInsert = history({
@@ -76,13 +88,14 @@ const keysOnly = ViewPlugin.define((view) => {
   };
 });
 
-export function vimWith(save: () => void): Extension {
+export function vimWith(save: () => void, asks: Asks): Extension {
   return [
     vim({ status: true }), Prec.lowest(keysOnly), oneInsert, join, joinFirst, indents, vimKeys.of(true),
     editable.of(EditorView.editable.of(true)),
     EditorView.contentAttributes.of({ tabindex: '0' }),
     ViewPlugin.define((view) => {
       saves.set(view, save);
+      asked.set(view, asks);
       return {};
     }),
   ];

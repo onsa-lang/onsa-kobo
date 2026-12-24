@@ -4,6 +4,7 @@ import type { CheckResult } from '../compiler/checker.ts';
 import { DEFAULT_WAIT } from '../compiler/checker.ts';
 import { Completer } from '../compiler/complete.ts';
 import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
+import { STD, declared, isStd, lookAt, rangeIn, stdText } from '../compiler/look.ts';
 import type { Form } from '../compiler/export.ts';
 import { exportQuery, formsOf } from '../compiler/export.ts';
 import { flowAt } from '../compiler/protocol.ts';
@@ -19,6 +20,7 @@ import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { Live } from '../window/live.ts';
+import { Trail } from '../window/trail.ts';
 import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
 import { childrenIn, emptyFlow } from '../wiring/family.ts';
@@ -62,6 +64,9 @@ export class App {
   /** By flow: those that it calls. */
   #children = new Map<string, string[]>();
   #hues = new Map<string, number>();
+  /** The files of std that are shown, each as a project of its own: they are only read. */
+  #std = new Map<string, Project>();
+  #trail = new Trail();
   /** Changes of several files that go together. */
   #joint = new Joint();
   /** The last fix that changed several files, while they are as it left them. */
@@ -145,6 +150,8 @@ export class App {
     this.#left.clear();
     this.#hues.clear();
     this.#joint = new Joint();
+    this.#std.clear();
+    this.#trail = new Trail();
     this.#setFree(false);
     this.#project = project;
     this.#layout = new LayoutFile(project, () => { if (this.#project === project) this.#arrange(); });
@@ -252,7 +259,7 @@ export class App {
   /** The files on the screen may be gone. */
   #filesChanged(): void {
     for (const { flow } of this.#views.values()) flow?.wiring.shut((file) => !this.#project?.file(file));
-    for (const [key, view] of [...this.#views]) if (!this.#project?.file(view.code.path)) this.#close(key);
+    for (const [key, view] of [...this.#views]) if (!isStd(view.code.path) && !this.#project?.file(view.code.path)) this.#close(key);
     this.#drawFrame();
   }
 
@@ -266,7 +273,7 @@ export class App {
     return [
       // A window without its flow or file is kept until it is sure that there is none.
       ...lost.filter((w) => !clean || (w.flow === undefined ? this.#project?.file(w.file) : this.#check.flows.some((f) => f.path === w.flow))),
-      ...this.#surface.order.reverse().map((key) => {
+      ...this.#surface.order.reverse().filter((key) => !isStd(this.#views.get(key)!.code.path)).map((key) => {
         const { target, flow } = this.#views.get(key)!;
         return { ...known.get(key), ...target, ...this.#surface.place(key)!, ...(flow && { face: flow.model.face }) } as Placed;
       }),
@@ -275,7 +282,8 @@ export class App {
 
   /** The grid as it is kept: thousandths of the whole are fine enough. */
   #grid(): GridColumn[] {
-    const { grid } = this.#surface;
+    const own = ({ id }: { id: string }) => !isStd(this.#views.get(id)!.code.path);
+    const grid = this.#surface.grid.map((c) => ({ ...c, cells: c.cells.filter(own) })).filter((c) => c.cells.length > 0);
     const share = (n: number, all: number[]) => Number((n / all.reduce((a, b) => a + b, 0)).toFixed(3));
     return grid.map((c) => ({
       width: share(c.width, grid.map((e) => e.width)),
@@ -347,7 +355,7 @@ export class App {
   /** Nothing opens when there is no such flow or file. The caller has the flow built. */
   #open(target: Target, placed?: Placed): boolean {
     const flow = target.flow === undefined ? undefined : flowAt(target.flow);
-    if (flow ? !this.#live.has(flow.path) : !this.#project?.file(target.file!)) return false;
+    if (flow ? !this.#live.has(flow.path) : !this.#std.has(target.file!) && !this.#project?.file(target.file!)) return false;
     const key = keyOf(target);
     const around = {
       format: (path: string) => void this.#format(path),
@@ -504,9 +512,13 @@ export class App {
   }
 
   #pane(path: string): CodePane {
-    const pane = new CodePane(this.#project!, this.#makeEditor, {
+    const pane: CodePane = new CodePane(this.#std.get(path) ?? this.#project!, this.#makeEditor, {
       complete: (...asked) => this.#completer.at(...asked),
+      look: async (of, at) => (isStd(of) ? undefined : lookAt(this.#compiler, this.#project!.tree(), of, at)),
+      define: (of, at) => void this.#define(pane, of, at),
+      back: () => void this.#back(),
       save: () => void this.save(),
+      readonly: isStd(path),
     }, path);
     pane.mark(this.#check.diagnostics);
     if (this.#vim) this.#setVim(pane);
@@ -533,6 +545,33 @@ export class App {
 
   reveal(span: Diagnostic['span']): void {
     if (this.#project?.file(span.file)) this.#showFile(span.file)?.code.reveal(span);
+  }
+
+  // ---- to where a name is declared ----
+
+  async #define(pane: CodePane, path: string, at: number): Promise<void> {
+    if (isStd(path)) return;
+    const project = this.#project!;
+    const files = project.tree();
+    const found = await declared(this.#compiler, files, path, at);
+    if (this.#project !== project) return;
+    if (!found) return this.#say(undefined, 'ここには、定義の分かる名前がありません');
+    if (isStd(found.path) && !this.#std.has(found.path)) {
+      const text = await stdText(this.#compiler, found.path);
+      if (text === undefined || this.#project !== project) return;
+      this.#std.set(found.path, await Project.open(new MemoryFolder(STD, { [found.path]: text })));
+    }
+    const { from, to } = rangeIn((this.#std.get(found.path) ?? project).file(found.path)?.text ?? '', found.range);
+    // It is the declaration itself.
+    if (found.path === path && from <= at && at <= to) return;
+    this.#say();
+    this.#trail.leave({ path, at });
+    (found.path === path ? pane : this.#showFile(found.path)?.code)?.go(from, to);
+  }
+
+  #back(): void {
+    const step = this.#trail.back(({ path }) => this.#project?.file(path) !== undefined);
+    if (step) this.#showFile(step.path)?.code.go(step.at, step.at);
   }
 
   async #format(path: string): Promise<void> {

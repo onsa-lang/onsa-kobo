@@ -658,5 +658,33 @@ ${more}  let osc = tone~(${hz} * 1.0)
       if (least < 0.005) throw new Error('音が途切れました');
       return `離してから消えるまで ${ms(gone)}`;
     }],
+    ['名前に触れると型とクロックが出て、定義へ飛び、戻る', async () => {
+      const old = root.querySelector('.window[aria-label="echo.echo"]');
+      find('header button', '見本').click();
+      await until('見本が開きません', () => ![null, old].includes(root.querySelector('.window[aria-label="echo.echo"]')));
+      find('.sidebar button', 'voice').click();
+      await until('コードが出ません', () => front('.cm-instance') !== null);
+      const name = find('.window.front .cm-instance', 'saw~');
+      name.scrollIntoView({ block: 'center' });
+      await pause(100);
+      const { left, top, height } = name.getBoundingClientRect();
+      const mouse = (type: string, more: MouseEventInit = {}) =>
+        name.dispatchEvent(new MouseEvent(type, { clientX: left + 6, clientY: top + height / 2, button: 0, bubbles: true, cancelable: true, ...more }));
+      mouse('mousemove');
+      const shown = await until('型が出ません', () => root.querySelector('.cm-look') !== null);
+      const look = find('.cm-look');
+      if (!look.textContent!.includes('f0: F32 at sample')) throw new Error(`出た字が違います: ${look.textContent}`);
+      const { width, height: tall } = look.getBoundingClientRect();
+      if (width < 80 || tall < 40) throw new Error(`出た窓の大きさが ${width} × ${tall} です`);
+      const mac = /Mac/.test(navigator.platform);
+      mouse('mousedown', { metaKey: mac, ctrlKey: !mac });
+      const gone = await until('定義へ飛びません', () => find('.window.front').getAttribute('aria-label') === 'parts.onsa');
+      await pause(50);
+      if (getSelection()?.toString() !== 'saw') throw new Error(`選ばれた字が「${getSelection()?.toString()}」です`);
+      find('.window.front .cm-content').dispatchEvent(new KeyboardEvent('keydown', mac
+        ? { key: '-', code: 'Minus', ctrlKey: true, bubbles: true, cancelable: true } : { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }));
+      await until('戻りません', () => find('.window.front').getAttribute('aria-label') === 'voice.voice');
+      return `触れてから ${ms(shown)}（うち待ち時間 400 ms）、飛ぶのに ${ms(gone)}`;
+    }],
   ];
 }

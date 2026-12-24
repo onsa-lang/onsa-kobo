@@ -10,6 +10,7 @@ export type Query =
   | { cmd: 'interface'; files: Tree }
   | { cmd: 'audition'; files: Tree; flow: string }
   | { cmd: 'map'; old: Plan; new: Plan }
+  | { cmd: 'lsp'; files: Tree; message: object }
   | { cmd: 'build'; files: Tree; target: string; html?: boolean }
   | { cmd: 'bug' };
 
@@ -22,6 +23,8 @@ export interface Answer {
   diagnostics?: Diagnostic[];
   files?: Record<string, Uint8Array<ArrayBuffer>>;
   interface?: Interface;
+  /** Of `lsp`. */
+  messages?: { result?: unknown }[];
   /** Of `audition`. */
   plan?: Plan;
   /** `null`: nothing of the old state can go into the new one. */
