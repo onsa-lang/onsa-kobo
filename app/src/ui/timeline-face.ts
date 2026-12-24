@@ -57,12 +57,12 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     ...GRIDS.map(([value, label]) => h('option', { value, selected: value === grid }, label)));
   const wider = (step: number) => h('button', { 'aria-label': step > 0 ? '広げる' : '縮める', onclick: () => zoom(step) }, step > 0 ? '＋' : '−');
   const hint = h('span', { class: 'note' }, '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
-  const tools = h('div', { class: 'tools' }, h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)), hint);
+  const tools = h('div', { class: 'roll-tools' }, h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)), hint);
   const none = h('p', { class: 'note none' });
 
   const bars = h('div', { class: 'bars-of' });
   const loop = h('div', { class: 'loop' });
-  const [rulerHead, fieldHead] = [h('i', { class: 'head' }), h('i', { class: 'head' })];
+  const [rulerHead, fieldHead] = [h('i', { class: 'playline' }), h('i', { class: 'playline' })];
   const ruler = h('div', { class: 'ruler', title: '押すと、そこへ飛びます。横に引くと、その間をくり返します' }, loop, bars, rulerHead);
   const keys = h('div', { class: 'piano', 'aria-hidden': 'true' });
   const band = h('div', { class: 'choice', hidden: true });
@@ -144,7 +144,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     const is = x >= sheet.scrollLeft && x <= sheet.scrollLeft + room;
     if (!is && seen && time.playing && !draft && room > 0) sheet.scrollLeft = Math.max(0, x - 24);
     seen = is || seen && time.playing && room > 0 && x >= sheet.scrollLeft && x <= sheet.scrollLeft + room;
-    for (const head of lanes.querySelectorAll<HTMLElement>('.head')) head.style.left = `${100 * time.beat / long()}%`;
+    for (const head of lanes.querySelectorAll<HTMLElement>('.playline')) head.style.left = `${100 * time.beat / long()}%`;
   };
   const run = eachFrame(drawHead);
 
@@ -160,7 +160,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     };
     put(lanes,
       ...has.map((name) => h('button', { class: 'lane', 'aria-pressed': name === input ? 'true' : 'false', onclick: () => choose(name) },
-        h('span', { class: 'name', title: name }, name), h('span', { class: 'picture' }, picture(composer.of(name)), h('i', { class: 'head' })))),
+        h('span', { class: 'name', title: name }, name), h('span', { class: 'picture' }, picture(composer.of(name)), h('i', { class: 'playline' })))),
       ...lost.map(([name, list]) => {
         const to: HTMLSelectElement = h('select', { 'aria-label': `${name} のノートを移す入力`, onchange: () => { if (to.value) composer.give(name, to.value); } },
           h('option', { value: '' }, '別の入力へ移す'), ...has.map((other) => h('option', { value: other }, other)));

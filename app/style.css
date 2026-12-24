@@ -302,9 +302,9 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 /* The timeline: the ruler, the keys and the strengths stay while the notes go by under them. Its lengths are set by the face. */
 .timeline-face { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .timeline-face .none { padding: 20px; }
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
-.tools label, .zoom { display: flex; align-items: center; gap: 5px; }
-.tools select { font-size: 12px; padding: 2px 4px; }
+.roll-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.roll-tools label, .zoom { display: flex; align-items: center; gap: 5px; }
+.roll-tools select { font-size: 12px; padding: 2px 4px; }
 .zoom button { width: 26px; padding: 1px 0; }
 .lanes { flex: none; max-height: 34%; overflow: auto; border-bottom: 1px solid var(--line); }
 .lane { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; font-size: 12px; }
@@ -338,7 +338,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .strengths { position: sticky; bottom: 0; z-index: 3; width: var(--long); height: var(--low); overflow: hidden; background: var(--back); border-top: 1px solid var(--line); cursor: ns-resize; touch-action: none; }
 .strength { position: absolute; bottom: 0; width: 9px; margin-left: -2px; border-left: 3px solid var(--event); border-top: 1px solid var(--event); }
 .strength.chosen { border-color: var(--text); }
-.head { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--accent); pointer-events: none; z-index: 2; }
+.playline { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--accent); pointer-events: none; z-index: 2; }
 .knobs { display: flex; flex-wrap: wrap; gap: 20px; }
 .knob { display: flex; flex-direction: column; align-items: center; width: 96px; }
 .name { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
