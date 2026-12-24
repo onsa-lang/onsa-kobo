@@ -101,6 +101,8 @@ export class App {
     this.#setFree(!this.#surface.free);
     this.#keepPlaces();
   } }, '格子に並べる');
+  /** The words for the colours of the lines and of the wires. */
+  #legend = h('span', { class: 'legend' }, ...LEGEND.map(([speed, label, title]) => h('span', { title }, h('i', { class: `speed-${speed}` }), label)));
   #errors = h('section', { class: 'errors', 'aria-label': '誤り' });
 
   constructor(root: HTMLElement, host: Host, compiler: Pick<CompilerClient, 'request'>, makeEditor: MakeEditor, shelf: Shelf) {
@@ -381,7 +383,7 @@ export class App {
       fill: () => this.#surface.fill(key, !this.#surface.filled(key)),
       close: () => this.#leave(key),
       knobs: this.#knobHands,
-      changed: () => { this.#drawSound(); this.#drawFamily(); },
+      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
@@ -597,22 +599,26 @@ export class App {
     set(this.#gridView, { 'aria-pressed': free ? 'false' : 'true' });
   }
 
+  /** Only where the colours are, and in a bar that is there anyway: nothing on the screen moves for it. */
+  #drawLegend(): void {
+    const seen = this.#speedColours || [...this.#views.values()].some((v) => v.flow?.model.face === 'diagram');
+    set(this.#legend, { hidden: !seen });
+  }
+
   /** What is laid over the code, each with its switch. */
   #overCode(): HTMLElement {
-    // The colours have their words beside them.
-    const legend = h('span', { class: 'legend', hidden: !this.#speedColours }, ...LEGEND.map(([speed, label, title]) => h('span', { title }, h('i', { class: `speed-${speed}` }), label)));
     const speeds = switchOf(SPEEDS_KEY, '速さの色', 'コードの行の左端に、その行が計算される速さの色を付ける', this.#speedColours, (on) => {
       this.#speedColours = on;
-      set(legend, { hidden: !on });
+      this.#drawLegend();
       for (const pane of this.#panes()) pane.colour(this.#check, on);
     });
     return h('span', { class: 'over', role: 'group', 'aria-label': 'コードに重ねる物' },
-      switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る（⌘I / Ctrl+I でも）', this.#numberKnobs, (on) => { this.#numberKnobs = on; }),
+      switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る。カーソルのある数は ⌘I / Ctrl+I で出して、j・k で細かく、h・l で大きく回し、もう一度で閉じる', this.#numberKnobs, (on) => { this.#numberKnobs = on; }),
       switchOf(SCOPES_KEY, '波形', '鳴っている flow の音の大きさと波形を見せる', this.#scopes, (on) => {
         this.#scopes = on;
         for (const { flow } of this.#views.values()) flow?.model.watch(on);
       }),
-      speeds, legend);
+      speeds);
   }
 
   #vimView(): HTMLElement {
@@ -858,6 +864,7 @@ export class App {
     put(this.#errors,
       h('div', { class: 'bar' },
         h('h2', {}, diagnostics.length ? `誤り ${diagnostics.length}` : this.#project ? '誤りはありません' : ''),
+        this.#legend,
         failure && h('span', { class: 'bad' }, `検査できませんでした（前の結果を出しています）: ${failure}`),
         h('label', {}, '手を止めてから検査まで', wait, '秒')),
       h('ul', {}, ...diagnostics.map((d) => h('li', {},

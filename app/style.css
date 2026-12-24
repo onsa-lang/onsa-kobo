@@ -204,6 +204,9 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .cm-look .how { color: var(--soft); }
 /* What goes out of a flow: how loud, beside its button, and its line, after the last letter of its code. */
 .meter { display: flex; align-items: center; gap: 6px; font-size: 11px; white-space: nowrap; }
+/* Under the bars and over what is there: a word that comes must not move anything. */
+.meter { position: relative; }
+.meter .bad:not(:empty) { position: absolute; left: 0; top: calc(100% + 1px); z-index: 7; padding: 0 4px; border-radius: 4px; background: var(--panel); }
 .meter .bars { display: flex; flex-direction: column; gap: 2px; width: 56px; }
 .meter .bars i { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .meter .bars b { display: block; height: 100%; background: var(--sample); transform-origin: 0 0; transform: scaleX(0); }
