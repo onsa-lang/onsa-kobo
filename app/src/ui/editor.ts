@@ -12,6 +12,8 @@ export interface Mark {
   message: string;
 }
 
+export type Beside = readonly [HTMLElement, line: number | undefined];
+
 export interface Editor {
   readonly element: HTMLElement;
   /** The place of the cursor. */
@@ -27,8 +29,10 @@ export interface Editor {
   mark(marks: readonly Mark[]): void;
   /** Colours the edge of these lines, counted from 1, by how often they are computed. */
   colour(lines: ReadonlyMap<number, Speed>): void;
-  /** Puts an element after the last letter of a line, counted from 1, where it moves none of them. Without a line it goes away. */
-  beside(element: HTMLElement, line: number | undefined): void;
+  /** Puts elements after the last letter of a line, counted from 1, where they move none of them. Without a line it goes away. */
+  beside(places: readonly Beside[]): void;
+  /** The first and the last line that are on the screen, counted from 1. */
+  readonly seen: readonly [number, number] | undefined;
   /** Selects the place, brings it into view and takes the keys. */
   reveal(from: number, to: number): void;
   /** Takes the keys, with the cursor where it was. */

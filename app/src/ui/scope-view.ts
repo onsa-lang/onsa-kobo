@@ -23,6 +23,15 @@ function ask(): void {
   requestAnimationFrame(frame);
 }
 
+/** Runs with each frame of the screen while it is on. */
+export function eachFrame(draw: () => void): (on: boolean) => void {
+  return (on) => {
+    if (on) drawn.add(draw);
+    else drawn.delete(draw);
+    ask();
+  };
+}
+
 function view(element: HTMLElement, draw: () => void, rest: () => void): ScopeView {
   rest();
   return {
@@ -39,33 +48,42 @@ function view(element: HTMLElement, draw: () => void, rest: () => void): ScopeVi
   };
 }
 
+/** A canvas of the size that it has on the screen, and the pen in it. `undefined`: it is not seen. */
+export function penIn(canvas: HTMLCanvasElement, pen: CanvasRenderingContext2D | null): { pen: CanvasRenderingContext2D; wide: number; tall: number; fine: number; columns: number } | undefined {
+  const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+  if (!pen || width === 0) return undefined;
+  const fine = globalThis.devicePixelRatio || 1;
+  const [wide, tall] = [Math.round(width * fine), Math.round(height * fine)];
+  if (canvas.width !== wide || canvas.height !== tall) Object.assign(canvas, { width: wide, height: tall });
+  pen.clearRect(0, 0, wide, tall);
+  pen.strokeStyle = getComputedStyle(canvas).color;
+  pen.lineWidth = 1.5 * fine;
+  pen.lineJoin = 'round';
+  return { pen, wide, tall, fine, columns: Math.max(1, Math.floor(width)) };
+}
+
+/** `y`: where a value stands, from above. */
+export function strokeTrace(pen: CanvasRenderingContext2D, { low, high }: { low: Float32Array; high: Float32Array }, fine: number, y: (value: number) => number): void {
+  pen.beginPath();
+  for (let c = 0; c < low.length; c++) {
+    pen.lineTo((c + 0.5) * fine, y(high[c]!));
+    pen.lineTo((c + 0.5) * fine, y(low[c]!));
+  }
+  pen.stroke();
+}
+
 /** The line of the last moments, one under the other for each channel. The edges are 1 and -1. */
 export function traceView(scopes: () => readonly Scope[], span: number): ScopeView {
   const canvas = h('canvas', { class: 'trace', role: 'img', 'aria-label': '波形' });
   const pen = canvas.getContext('2d');
   return view(canvas, () => {
     // Nothing of a face that is hidden.
-    const [width, height] = [canvas.clientWidth, canvas.clientHeight];
-    if (!pen || width === 0) return;
-    const fine = globalThis.devicePixelRatio || 1;
-    const [wide, tall] = [Math.round(width * fine), Math.round(height * fine)];
-    if (canvas.width !== wide || canvas.height !== tall) Object.assign(canvas, { width: wide, height: tall });
-    pen.clearRect(0, 0, wide, tall);
-    pen.strokeStyle = getComputedStyle(canvas).color;
-    pen.lineWidth = 1.5 * fine;
-    pen.lineJoin = 'round';
+    const paper = penIn(canvas, pen);
+    if (!paper) return;
+    const { fine, tall, columns } = paper;
     const all = scopes();
     const each = tall / all.length;
-    all.forEach((scope, i) => {
-      const { low, high } = scope.trace(Math.max(1, Math.floor(width)), span);
-      const y = (v: number) => each * (i + 0.5) - Math.min(1, Math.max(-1, v)) * (each / 2 - fine);
-      pen.beginPath();
-      for (let c = 0; c < low.length; c++) {
-        pen.lineTo((c + 0.5) * fine, y(high[c]!));
-        pen.lineTo((c + 0.5) * fine, y(low[c]!));
-      }
-      pen.stroke();
-    });
+    all.forEach((scope, i) => strokeTrace(paper.pen, scope.trace(columns, span), fine, (v) => each * (i + 0.5) - Math.min(1, Math.max(-1, v)) * (each / 2 - fine)));
   }, () => {
     pen?.clearRect(0, 0, canvas.width, canvas.height);
   });

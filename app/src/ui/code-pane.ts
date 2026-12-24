@@ -2,15 +2,16 @@
 import type { CompilerClient } from '../compiler/client.ts';
 import type { CheckResult } from '../compiler/checker.ts';
 import { toRange } from '../compiler/places.ts';
-import type { At, Diagnostic, Span } from '../compiler/protocol.ts';
+import type { At, Diagnostic, Span, Tree } from '../compiler/protocol.ts';
 import type { Project } from '../project/project.ts';
 import type { Speed } from '../wiring/speeds.ts';
 import { speedsOf } from '../wiring/speeds.ts';
-import type { Around, MakeEditor } from './editor.ts';
+import type { Around, Beside, MakeEditor } from './editor.ts';
 
 export class CodePane {
   readonly element: HTMLElement;
   path: string;
+  closed = false;
   #coloured = 0;
   #project: Project;
   #editor: ReturnType<MakeEditor>;
@@ -42,7 +43,18 @@ export class CodePane {
 
   /** After the last letter of the line where this ends, in the text that was checked. */
   beside(element: HTMLElement, span: At | undefined): void {
-    this.#editor.beside(element, span?.[2]);
+    this.#editor.beside([[element, span?.[2]]]);
+  }
+
+  put(places: readonly Beside[]): void {
+    this.#editor.beside(places);
+  }
+
+  get seen(): readonly [number, number] | undefined { return this.#editor.seen; }
+
+  /** Whether these sources have the text that is in the editor. */
+  shows(files: Tree): boolean {
+    return this.#project.file(this.path)?.text === files[this.path];
   }
 
   reveal(span: Pick<Span, 'line' | 'col' | 'end_line' | 'end_col'>): void {
@@ -99,6 +111,7 @@ export class CodePane {
   }
 
   close(): void {
+    this.closed = true;
     this.#editor.close();
   }
 }

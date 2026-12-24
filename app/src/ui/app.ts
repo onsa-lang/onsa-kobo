@@ -22,6 +22,7 @@ import type { FlowWindow } from '../window/flow-window.ts';
 import { Live } from '../window/live.ts';
 import { STEPS, heirOf, windowAt } from '../window/steps.ts';
 import type { Step } from '../window/steps.ts';
+import type { First } from '../window/sight.ts';
 import { Trail } from '../window/trail.ts';
 import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
@@ -29,6 +30,7 @@ import { childrenIn, emptyFlow } from '../wiring/family.ts';
 import type { Speed } from '../wiring/speeds.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
+import { LineScopes } from './line-scopes.ts';
 import type { Site } from './wiring-face.ts';
 import { WiringFace } from './wiring-face.ts';
 import type { MakeEditor } from './editor.ts';
@@ -71,6 +73,7 @@ export class App {
   #project: Project | undefined;
   /** The checks and the sound. */
   #live: Live;
+  #lineScopes = new LineScopes(() => this.#check, () => this.#shownModels(), () => this.#scopes);
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
@@ -383,17 +386,17 @@ export class App {
       fill: () => this.#surface.fill(key, !this.#surface.filled(key)),
       close: () => this.#leave(key),
       knobs: this.#knobHands,
-      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); },
+      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
       const model = this.#live.model(flow.path);
       if (placed?.face) model.setFace(placed.face);
       model.watch(this.#scopes);
-      const code = this.#pane(flow.file);
+      const code = this.#pane(flow.file, { model });
       this.#views.set(key, flowView(flow, model, code, new WiringFace(flow.path, model, code, this.#site(flow, code)), around));
     } else {
-      this.#views.set(key, fileView(target.file!, this.#pane(target.file!), around));
+      this.#views.set(key, fileView(target.file!, this.#pane(target.file!, {}), around));
     }
     this.#left.delete(key);
     const view = this.#views.get(key)!;
@@ -466,7 +469,7 @@ export class App {
       recheck: () => this.#live.recheck(),
       hear: () => this.#live.hear(),
       say: (trouble) => this.#say(trouble),
-      pane: (of) => this.#pane(of),
+      pane: (of, whose) => this.#pane(of, whose),
       undo: (again) => {
         // What was typed in another window of the file is taken back there.
         const panes = [code, ...this.#inOrder().map((v) => v.code).filter((p) => p !== code && p.path === file)];
@@ -568,7 +571,7 @@ export class App {
     this.#drawFamily();
   }
 
-  #pane(path: string): CodePane {
+  #pane(path: string, whose: First): CodePane {
     const pane: CodePane = new CodePane(this.#std.get(path) ?? this.#project!, this.#makeEditor, {
       complete: (...asked) => this.#completer.at(...asked),
       look: async (of, at) => (isStd(of) ? undefined : lookAt(this.#compiler, this.#project!.tree(), of, at)),
@@ -586,6 +589,7 @@ export class App {
     }, path);
     pane.mark(this.#check.diagnostics);
     pane.colour(this.#check, this.#speedColours);
+    this.#lineScopes.add(pane, whose);
     if (this.#vim) this.#setVim(pane);
     return pane;
   }
@@ -614,9 +618,10 @@ export class App {
     });
     return h('span', { class: 'over', role: 'group', 'aria-label': 'コードに重ねる物' },
       switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る。カーソルのある数は ⌘I / Ctrl+I で出して、j・k で細かく、h・l で大きく回し、もう一度で閉じる', this.#numberKnobs, (on) => { this.#numberKnobs = on; }),
-      switchOf(SCOPES_KEY, '波形', '鳴っている flow の音の大きさと波形を見せる', this.#scopes, (on) => {
+      switchOf(SCOPES_KEY, '波形', '鳴っている flow の音の大きさと、コードの行ごとの値と波形を見せる', this.#scopes, (on) => {
         this.#scopes = on;
         for (const { flow } of this.#views.values()) flow?.model.watch(on);
+        this.#lineScopes.update();
       }),
       speeds);
   }
@@ -786,6 +791,7 @@ export class App {
     this.#drawErrors();
     if (result.flows !== before.flows) this.#drawFrame();
     this.#drawFamily();
+    this.#lineScopes.update();
   }
 
   #drawAll(): void {

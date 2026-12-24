@@ -6,6 +6,7 @@ import type { CheckResult } from '../compiler/checker.ts';
 import { toRange } from '../compiler/places.ts';
 import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import { flowAt } from '../compiler/protocol.ts';
+import type { First } from '../window/sight.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
 import type { Box, Face, Places } from '../wiring/diagram.ts';
@@ -30,7 +31,8 @@ export interface Site {
   hear(): Promise<void>;
   say(trouble?: string): void;
   /** One more editor of a file. */
-  pane(file: string): CodePane;
+  /** `whose`: the values of its lines are those in this box. */
+  pane(file: string, whose: First): CodePane;
   /** Takes back the last change of the file, or makes it again. False: there is none. */
   undo(again: boolean): boolean;
   /** Where the boxes were at the last save, or since. */
@@ -268,7 +270,7 @@ export class WiringFace {
     const { shapes } = this.#site.check;
     const called = shapes.find((s) => s.path === box.flow);
     if (!called || this.#site.text(called.file) === undefined) return undefined;
-    const pane = this.#site.pane(called.file);
+    const pane = this.#site.pane(called.file, { model: this.#model, box: () => id() ?? box.id });
     const tab = (which: Face, label: string) => h('button', { role: 'tab', onclick: () => show(which) }, label);
     const tabs = { gui: tab('gui', 'GUI'), code: tab('code', 'コード') };
     const id = () => this.view.idOf(inside);

@@ -166,7 +166,7 @@ test('the lines are coloured by their speed, and stay so while an error is typed
 });
 
 test('what goes out is seen beside the last line, in the bar and in the GUI face, while it sounds', async () => {
-  const beside = () => page.find('.window.front').querySelector('.cm-beside .trace')?.closest('.cm-line')?.textContent;
+  const beside = () => page.find('.window.front').querySelector('.cm-beside > .trace')?.closest('.cm-line')?.textContent;
   assert.equal(beside(), '  (f1 + f2) * smooth~(gain, 0.01)');
   const bars = page.find('.window.front .meter .bars');
   assert.equal(bars.children.length, 0);

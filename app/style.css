@@ -213,6 +213,19 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .trace { color: var(--sample); }
 .cm-beside { pointer-events: none; user-select: none; }
 .cm-beside .trace { width: 120px; height: 18px; margin-left: 16px; vertical-align: top; }
+/* The values of a line. Their letters are smaller than the code, so that no line gets higher. */
+.values, .whose { display: inline-flex; align-items: center; gap: 12px; height: 18px; margin-left: 16px; vertical-align: top; font: 11px/18px system-ui, "Hiragino Sans", sans-serif; color: var(--soft); white-space: nowrap; }
+.whose select, .values button { pointer-events: auto; font: inherit; height: 18px; padding: 0 4px; color: inherit; }
+.line-value { display: inline-flex; align-items: center; gap: 6px; }
+.values .trace { width: 72px; margin-left: 0; }
+.line-value .label { font-family: var(--mono); }
+.line-value .figures { min-width: 4ch; font-variant-numeric: tabular-nums; }
+.line-value.speed-sample .figures, .line-value.speed-slow .figures { min-width: 14ch; }
+.line-value.speed-param .trace, .line-value.speed-param .lamp { color: var(--param); }
+.line-value.speed-event .trace, .line-value.speed-event .lamp { color: var(--event); }
+.line-value.speed-fixed .trace { display: none; }
+.lamp { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid currentColor; color: var(--sample); opacity: .45; }
+.lamp.on { background: currentColor; opacity: 1; }
 .gui-face .outgoing .trace { display: block; width: 100%; max-width: 640px; height: 96px; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
 /* The speed of a line, in the room beside its letters. What is slower than the sound has the colour of the sound in pieces. */
 .speed-sample { --speed: linear-gradient(var(--sample) 0 0); }

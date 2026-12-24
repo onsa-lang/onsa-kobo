@@ -7,7 +7,7 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin, WidgetType } from '@codemirror/view';
 import { changes } from '../project/changes.ts';
 import type { Project } from '../project/project.ts';
-import type { Around, Editor, Mark } from './editor.ts';
+import type { Around, Beside, Editor, Mark } from './editor.ts';
 import { completeBy, offer, popups, vimKeys } from './code-popup.ts';
 import { looks } from './code-look.ts';
 import type { Asks } from './code-look.ts';
@@ -60,17 +60,17 @@ const speeds = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-const setBeside = StateEffect.define<{ element: HTMLElement; line: number | undefined }>();
+const setBeside = StateEffect.define<readonly Beside[]>();
 const besides = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(shown, transaction) {
     let now = shown.map(transaction.changes);
     for (const effect of transaction.effects) {
       if (!effect.is(setBeside)) continue;
-      const { element, line } = effect.value;
       const { doc } = transaction.state;
-      const at = line === undefined || line > doc.lines ? undefined : doc.line(line).to;
-      now = now.update({ filter: (_a, _b, d) => (d.spec.widget as Beside).element !== element, add: at === undefined ? [] : [Decoration.widget({ widget: new Beside(element), side: 1 }).range(at)] });
+      const moved = new Set(effect.value.map(([element]) => element));
+      const add = effect.value.flatMap(([element, line]) => (line === undefined || line > doc.lines ? [] : [Decoration.widget({ widget: new BesideWidget(element), side: 1 }).range(doc.line(line).to)]));
+      now = now.update({ filter: (_a, _b, d) => !moved.has((d.spec.widget as BesideWidget).element), add, sort: true });
     }
     return now;
   },
@@ -78,15 +78,15 @@ const besides = StateField.define<DecorationSet>({
 });
 
 /** The element is of someone else, who draws in it. */
-class Beside extends WidgetType {
+class BesideWidget extends WidgetType {
   readonly element: HTMLElement;
   constructor(element: HTMLElement) {
     super();
     this.element = element;
   }
-  override eq(other: Beside) { return other.element === this.element; }
+  override eq(other: BesideWidget) { return other.element === this.element; }
   toDOM() { return h('span', { class: 'cm-beside' }, this.element); }
-  override ignoreEvent() { return false; }
+  override ignoreEvent() { return true; }
 }
 
 const colouring = ViewPlugin.fromClass(class {
@@ -160,6 +160,7 @@ export function codeEditor(project: Project, around: Around): Editor {
     for (const run of waiting.values()) run();
     waiting.clear();
   }));
+  const besideNext = new Map<HTMLElement, Beside>();
   const mark = (list: readonly Mark[]) => draw('marks', () => {
     const end = view.state.doc.length;
     view.dispatch({ effects: setMarks.of(list.map((m) => ({ ...m, from: Math.min(m.from, end), to: Math.min(m.to, end) }))) });
@@ -211,7 +212,20 @@ export function codeEditor(project: Project, around: Around): Editor {
     redo: () => redo(view),
     mark,
     colour: (lines) => draw('speeds', () => view.dispatch({ effects: setSpeeds.of(lines) })),
-    beside: (element, line) => draw('beside', () => view.dispatch({ effects: setBeside.of({ element, line }) })),
+    beside: (places) => {
+      // Those of two callers may wait at the same time.
+      for (const place of places) besideNext.set(place[0], place);
+      draw('beside', () => {
+        view.dispatch({ effects: setBeside.of([...besideNext.values()]) });
+        besideNext.clear();
+      });
+    },
+    get seen() {
+      const { scrollTop, clientHeight } = view.scrollDOM;
+      if (clientHeight === 0) return undefined;
+      const line = (height: number): number => view.state.doc.lineAt(view.lineBlockAtHeight(height).from).number;
+      return [line(scrollTop), line(scrollTop + clientHeight)] as const;
+    },
     reveal(from, to) {
       // In vim a selection is a mode of its own.
       const head = view.state.facet(vimKeys) ? from : to;
