@@ -24,6 +24,7 @@ import { Trail } from '../window/trail.ts';
 import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
 import { childrenIn, emptyFlow } from '../wiring/family.ts';
+import type { Speed } from '../wiring/speeds.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
 import type { Site } from './wiring-face.ts';
@@ -38,6 +39,12 @@ const WAIT_KEY = 'onsa-kobo.wait';
 const VOLUME_KEY = 'onsa-kobo.volume';
 const VIM_KEY = 'onsa-kobo.vim';
 const KNOBS_KEY = 'onsa-kobo.number-knobs';
+const SPEEDS_KEY = 'onsa-kobo.speed-colours';
+
+const LEGEND: [Speed, string, string][] = [
+  ['sample', '音', 'サンプルごとに計算する行'], ['slow', '間引き', '決まった数のサンプルごとに一回計算する行（sample / N）'],
+  ['event', 'イベント', 'イベントが来た時に計算する行'], ['param', 'つまみ', 'つまみが動いた時に計算し直す行'], ['fixed', '一定', '始めに一度だけ決まる行'],
+];
 
 /** What the page reads from the server beside the compiler. */
 export interface Shelf {
@@ -55,6 +62,7 @@ export class App {
   #vim = kept(VIM_KEY) === 1;
   /** What is laid over the code can be turned off (KT-29). */
   #numberKnobs = kept(KNOBS_KEY) !== 0;
+  #speedColours = kept(SPEEDS_KEY) !== 0;
 
   #project: Project | undefined;
   /** The checks and the sound. */
@@ -526,6 +534,7 @@ export class App {
       readonly: isStd(path),
     }, path);
     pane.mark(this.#check.diagnostics);
+    pane.colour(this.#check, this.#speedColours);
     if (this.#vim) this.#setVim(pane);
     return pane;
   }
@@ -541,8 +550,16 @@ export class App {
 
   /** What is laid over the code, each with its switch. */
   #overCode(): HTMLElement {
+    // The colours have their words beside them.
+    const legend = h('span', { class: 'legend', hidden: !this.#speedColours }, ...LEGEND.map(([speed, label, title]) => h('span', { title }, h('i', { class: `speed-${speed}` }), label)));
+    const speeds = switchOf(SPEEDS_KEY, '速さの色', 'コードの行の左端に、その行が計算される速さの色を付ける', this.#speedColours, (on) => {
+      this.#speedColours = on;
+      set(legend, { hidden: !on });
+      for (const pane of this.#panes()) pane.colour(this.#check, on);
+    });
     return h('span', { class: 'over', role: 'group', 'aria-label': 'コードに重ねる物' },
-      switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る（⌘I / Ctrl+I でも）', this.#numberKnobs, (on) => { this.#numberKnobs = on; }));
+      switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る（⌘I / Ctrl+I でも）', this.#numberKnobs, (on) => { this.#numberKnobs = on; }),
+      speeds, legend);
   }
 
   #vimView(): HTMLElement {
@@ -659,7 +676,10 @@ export class App {
     this.#children = childrenIn(result.shapes);
     // Each flow keeps its colour while the project is open. The angle sets each one far from those before it.
     for (const { path } of result.flows) if (!this.#hues.has(path)) this.#hues.set(path, Math.round(30 + 137.5 * this.#hues.size) % 360);
-    for (const pane of this.#panes()) pane.mark(result.diagnostics);
+    for (const pane of this.#panes()) {
+      pane.mark(result.diagnostics);
+      if (!result.failure) pane.colour(result, this.#speedColours);
+    }
     if (!result.failure) for (const { flow } of this.#views.values()) flow?.wiring.draw();
     this.#drawErrors();
     if (result.flows !== before.flows) this.#drawFrame();

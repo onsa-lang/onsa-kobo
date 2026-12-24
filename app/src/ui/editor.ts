@@ -3,6 +3,7 @@ import type { Completion } from '../compiler/complete.ts';
 import type { Look } from '../compiler/look.ts';
 import type { Project } from '../project/project.ts';
 import type { Turning } from '../window/live.ts';
+import type { Speed } from '../wiring/speeds.ts';
 
 export interface Mark {
   from: number;
@@ -23,6 +24,8 @@ export interface Editor {
   redo(): boolean;
   /** Underlines the places of errors in the open file. */
   mark(marks: readonly Mark[]): void;
+  /** Colours the edge of these lines, counted from 1, by how often they are computed. */
+  colour(lines: ReadonlyMap<number, Speed>): void;
   /** Selects the place, brings it into view and takes the keys. */
   reveal(from: number, to: number): void;
   /** A list at the cursor to take one from. */

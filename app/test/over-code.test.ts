@@ -99,3 +99,22 @@ test('the knobs can be turned off', async () => {
   assert.equal(localStorage.getItem('onsa-kobo.number-knobs'), '0');
   localStorage.clear();
 });
+
+test('the lines are coloured by their speed, and stay so while an error is typed', async () => {
+  const lines = () => [...page.find('.window.front').querySelectorAll('.cm-line')].flatMap((l) => (l.classList.contains('cm-speed') ? [`${/speed-(\w+)/.exec(l.className)![1]}: ${l.textContent!.trim().split(/[ :]/).slice(0, 2).join(' ')}`] : []));
+  const all = ['param: f0 ', 'param: vowel_f1 ', 'param: vowel_f2 ', 'param: gain ', 'sample: let src', 'sample: let f1', 'sample: let f2', 'sample: (f1 +'];
+  assert.deepEqual(lines(), all);
+  editor().replace('saw~(f0)', 'saw~((f0)\n  // 音');
+  assert.deepEqual(lines(), all, 'they go along with the text');
+  await page.until(() => page.root.querySelector('.cm-error, .cm-error-line') !== null, 'the error');
+  assert.deepEqual(lines(), all);
+  const legend = page.find('.legend');
+  assert.equal(legend.hidden, false);
+  (page.find('.speed-colours input') as HTMLInputElement).click();
+  assert.deepEqual([lines(), legend.hidden], [[], true]);
+  editor().replace('((f0)', '(f0)');
+  await page.until(() => page.root.querySelector('.cm-error, .cm-error-line') === null, 'no error');
+  (page.find('.speed-colours input') as HTMLInputElement).click();
+  assert.deepEqual(lines(), all);
+  localStorage.clear();
+});

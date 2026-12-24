@@ -12,6 +12,7 @@ import { completeBy, offer, popups, vimKeys } from './code-popup.ts';
 import { looks } from './code-look.ts';
 import type { Asks } from './code-look.ts';
 import { numberKnobs } from './code-number.ts';
+import type { Speed } from '../wiring/speeds.ts';
 import { h } from './dom.ts';
 import { colours } from '../compiler/highlight.ts';
 
@@ -41,6 +42,23 @@ function underline(state: EditorState, list: readonly Mark[]): DecorationSet {
       : Decoration.mark({ class: 'cm-error', attributes: { title: message } }).range(a, b);
   }), true);
 }
+
+const setSpeeds = StateEffect.define<ReadonlyMap<number, Speed>>();
+/** On the edge of the lines, where no letter is. They go along with the text until the next check. */
+const speeds = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(shown, transaction) {
+    let now = shown.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (!effect.is(setSpeeds)) continue;
+      const { doc } = transaction.state;
+      now = Decoration.set([...effect.value].filter(([line]) => line <= doc.lines)
+        .map(([line, speed]) => Decoration.line({ class: `cm-speed speed-${speed}` }).range(doc.line(line).from)), true);
+    }
+    return now;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 const colouring = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
@@ -103,18 +121,20 @@ export function codeEditor(project: Project, around: Around): Editor {
   const numbers = { number: (at: number) => around.number(path, at), get wanted() { return !around.readonly && around.knobs(); } };
   const asks: Asks = { numbers, look: (at) => around.look(path, at), define: (at) => around.define(path, at), back: around.back };
 
-  // While a Japanese conversion goes on, a change of the marks beside it could cut it short.
-  let waiting: readonly Mark[] | undefined;
-  const mark = (list: readonly Mark[]) => {
-    if (view.composing) {
-      waiting = list;
-      return;
-    }
-    waiting = undefined;
+  // While a Japanese conversion goes on, a change of what is drawn beside it could cut it short.
+  const waiting = new Map<string, () => void>();
+  const draw = (what: string, run: () => void) => {
+    if (view.composing) waiting.set(what, run);
+    else run();
+  };
+  view.dom.addEventListener('compositionend', () => setTimeout(() => {
+    for (const run of waiting.values()) run();
+    waiting.clear();
+  }));
+  const mark = (list: readonly Mark[]) => draw('marks', () => {
     const end = view.state.doc.length;
     view.dispatch({ effects: setMarks.of(list.map((m) => ({ ...m, from: Math.min(m.from, end), to: Math.min(m.to, end) }))) });
-  };
-  view.dom.addEventListener('compositionend', () => setTimeout(() => { if (waiting) mark(waiting); }));
+  });
 
   const start = () => EditorState.create({
     doc: text(),
@@ -122,7 +142,7 @@ export function codeEditor(project: Project, around: Around): Editor {
       // First, so that vim sees a key before the keymaps do.
       keysOf.of(keysNow), popups, numberKnobs(numbers), looks(asks), around.readonly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [], completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
       EditorState.languageData.of(() => [{ commentTokens: { line: '//' } }]),
-      lineNumbers(), drawSelection(), highlightActiveLine(), marks, colouring,
+      lineNumbers(), drawSelection(), highlightActiveLine(), marks, speeds, colouring,
       EditorState.tabSize.of(2),
       EditorState.lineSeparator.of('\n'),
       EditorState.allowMultipleSelections.of(true),
@@ -161,6 +181,7 @@ export function codeEditor(project: Project, around: Around): Editor {
     undo: () => undo(view),
     redo: () => redo(view),
     mark,
+    colour: (lines) => draw('speeds', () => view.dispatch({ effects: setSpeeds.of(lines) })),
     reveal(from, to) {
       // In vim a selection is a mode of its own.
       const head = view.state.facet(vimKeys) ? from : to;

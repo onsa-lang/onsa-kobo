@@ -1,13 +1,17 @@
 // An editor with its file: the code face of a window, or a part opened by its file.
 import type { CompilerClient } from '../compiler/client.ts';
+import type { CheckResult } from '../compiler/checker.ts';
 import { toRange } from '../compiler/places.ts';
 import type { Diagnostic, Span } from '../compiler/protocol.ts';
 import type { Project } from '../project/project.ts';
+import type { Speed } from '../wiring/speeds.ts';
+import { speedsOf } from '../wiring/speeds.ts';
 import type { Around, MakeEditor } from './editor.ts';
 
 export class CodePane {
   readonly element: HTMLElement;
   path: string;
+  #coloured = 0;
   #project: Project;
   #editor: ReturnType<MakeEditor>;
 
@@ -23,6 +27,17 @@ export class CodePane {
     const text = this.#project.file(this.path)?.text ?? '';
     this.#editor.mark(diagnostics.filter((d) => d.span.file === this.path)
       .map((d) => ({ ...toRange(text, d.span), message: `${d.code} ${d.message}` })));
+  }
+
+  /** Colours the lines by their speed. While an error hides some of them, those of before stay. */
+  colour({ shapes, files, diagnostics }: Pick<CheckResult, 'shapes' | 'files' | 'diagnostics'>, on: boolean): void {
+    const sure = !diagnostics.some((d) => d.span.file === this.path);
+    // Typed since: the lines are of another text, and the next check is on the way.
+    if (on && this.#project.file(this.path)?.text !== files[this.path]) return;
+    const lines = on ? speedsOf(shapes, this.path, sure) : new Map<number, Speed>();
+    if (on && !sure && lines.size < this.#coloured) return;
+    this.#coloured = lines.size;
+    this.#editor.colour(lines);
   }
 
   reveal(span: Pick<Span, 'line' | 'col' | 'end_line' | 'end_col'>): void {
