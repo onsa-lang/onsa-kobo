@@ -180,6 +180,16 @@ test('a new box takes a wire of any type', () => {
   refuses(after(tree(), { do: 'add', what: 'delay' }), connect('pitch', 0, 'echo1', 1), /決まった数/);
 });
 
+test('a delay that is read keeps its samples when it gets an event', () => {
+  const made = after(tree(), { do: 'add', what: 'prev' }, connect('back1', 0, 'filter1'));
+  const t = after(made, connect('n', 2, 'back1'));
+  assert.match(body(t), /let back1: F32 = prev~\(n\.level at sample\)\n/);
+  assert.match(body(after(t, connect('osc2', 0, 'back1'), cut('osc2', 0, 'back1'))), /prev~\(\(?n\.level at sample\)?\)/);
+  assert.equal(body(after(t, cut('n', 2, 'back1'))), body(made));
+  // Nothing reads it: it may be a delay of the events.
+  assert.match(body(after(tree(), { do: 'add', what: 'prev' }, connect('n', 2, 'back1'))), /let back1: F32 = prev~\(n\.level\)\n/);
+});
+
 test('^ goes along when lines change places', () => {
   const t = tree(`  let filter1 = filter~(0.0, 800.0)
   let back = prev~(filter1)

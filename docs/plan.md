@@ -109,7 +109,7 @@ KT-3・KT-4 と KT-5・KT-6 は並べて進められる。
 | [KT-21](tasks/KT-21.md) | flow の親子を図だけで作り、関係を見せる。終わり | KT-20、KD-22 |
 | [KT-22](tasks/KT-22.md) | flow の入力を、図で足して消す。終わり | KT-21 |
 | [KT-23](tasks/KT-23.md) | 使う onsalang を M7 の途中の `dev` に進める。終わり | KD-20 |
-| [KT-24](tasks/KT-24.md) | イベントを遅れの箱につないだ時の誤りの直し。まだ | KT-12 |
+| [KT-24](tasks/KT-24.md) | イベントを遅れの箱につないだ時の誤りの直し。終わり | KT-12 |
 | [KT-19](tasks/KT-19.md) | flow のつまみの値を保存する。入り、確かめ待ち | KT-13、KD-6 |
 
 段 2 の後に、使う onsalang を 2026-12-24 の `dev` に進めた（[KT-23](tasks/KT-23.md)）。図を描くための口が onsalang に入ったので、仮のパッチ（[KD-20](decisions/KD-20.md)）は無くした。

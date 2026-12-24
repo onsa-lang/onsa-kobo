@@ -291,7 +291,8 @@ class Draft {
     const ty = port?.ty ?? source.ty;
     if (slot.reads.length === 0) {
       // What reads the box may count on its samples (E0815).
-      const sampled = source.clock === 'event' && slot.label === '' && /\bat sample$/.test(slot.text);
+      const counted = slot.label === '' || slot.delayed && target !== undefined && this.#wanted(target);
+      const sampled = source.clock === 'event' && counted && /\bat sample$/.test(slot.text);
       this.#put(slot, sampled ? `${term} at sample` : term, reads);
     }
     else if (ty === undefined || numeric(ty)) {
