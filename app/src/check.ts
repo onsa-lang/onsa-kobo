@@ -173,7 +173,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど、低い音が 3 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -1570,6 +1570,39 @@ ${more}  let osc = tone~(${hz} * 1.0)
         if (wanted === null) localStorage.removeItem('onsa-kobo.midi-devices');
         else localStorage.setItem('onsa-kobo.midi-devices', wanted);
       }
+    }],
+    ['Onsa で書いた画面のつまみを回すと、音が変わる', async () => {
+      await discard(app, root);
+      find('header button', '画面の見本').click();
+      await until('見本が開きません', () => root.querySelector('.window[aria-label="tone.tone"]') !== null);
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      const shown = await until('画面が出ません', () => front('.own-screen [role=slider]') !== null);
+      const paper = find('.window.front .own-screen canvas') as HTMLCanvasElement;
+      await until('絵が描かれません', () => inked(paper) > 0.7);
+      const slider = find('.window.front .own-screen [role=slider]');
+      const dial = find('.window.front .knob[data-id=cutoff] .dial');
+      const value = () => Number(dial.getAttribute('aria-valuenow'));
+      find('.window.front .play').click();
+      await until('音が出ません', () => loudness() > 0.1);
+      await pause(200);
+      const { peak: bright } = await most(300);
+      const lost = late();
+      const { left, top, width } = paper.getBoundingClientRect();
+      const [one, from] = [width / 188, value()];
+      const hand = (type: string, y: number) => paper.dispatchEvent(new PointerEvent(type, { clientX: left + 80 * one, clientY: top + y * one, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+      hand('pointerdown', 90);
+      hand('pointermove', 126);
+      const turned = await until('下のつまみが付いて来ません', () => value() < from / 2);
+      if (Math.abs(value() / from / 100 ** -0.2 - 1) > 0.02) throw new Error(`36 点引いて ${from} が ${value()} になりました`);
+      hand('pointermove', 600);
+      const heard = await until('音が変わりません', () => loudness() < bright * 0.7);
+      hand('pointerup', 600);
+      const end = value();
+      slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, cancelable: true }));
+      slider.dispatchEvent(new KeyboardEvent('keyup', { key: 'PageUp', bubbles: true }));
+      if (!(value() > end)) throw new Error('キーで回りません');
+      const [usual, longest] = await frames();
+      return `絵が出るまで ${ms(shown)}、引いてから値が変わるまで ${ms(turned)}、音が変わるまで ${ms(heard)}（大きさ ${bright.toFixed(2)} → ${loudness().toFixed(2)}）、画面の一コマは ${usual} ms（長い時 ${longest} ms）、音が間に合わなかったのは ${times(lost, late())}`;
     }],
   ];
 }

@@ -1,0 +1,72 @@
+//! 描く命令の並び。画面を持つ側（Kobo）が、上から順に描く。仮の形（Kobo の docs/design/screen.md）。
+//! 1 語は F32。頭は、使った語の数、幅、高さ。後ろに「命令の番号、引数…」が続く。
+
+use hand.Area
+
+pub const WORDS: U32 = 128
+
+pub enum Ink { Quiet, Strong, Accent, Alarm }
+
+rt fn number(ink: Ink) -> F32 {
+  match ink {
+    Ink.Quiet => 0.0,
+    Ink.Strong => 1.0,
+    Ink.Accent => 2.0,
+    Ink.Alarm => 3.0,
+  }
+}
+
+pub struct Pen {
+  words: [F32; WORDS],
+  n: U32,
+}
+
+impl Pen {
+  /// 画面の大きさ（点）。
+  pub rt fn new(w: F32, h: F32) -> Pen {
+    var words: [F32; WORDS] = [0.0; WORDS]
+    words[1] = w
+    words[2] = h
+    Pen { words: words, n: 3 }
+  }
+
+  pub rt fn line(inout self, ink: Ink, ax: F32, ay: F32, bx: F32, by: F32) {
+    self.put!([1.0, number(ink), ax, ay, bx, by])
+  }
+  /// 塗った四角。
+  pub rt fn box(inout self, ink: Ink, x: F32, y: F32, w: F32, h: F32) {
+    self.put!([2.0, number(ink), x, y, w, h])
+  }
+  /// 弧。`wide` は線の太さ。角は一回りを 1 とし、真下から右回りに数える。
+  pub rt fn arc(inout self, ink: Ink, cx: F32, cy: F32, r: F32, wide: F32, from: F32, to: F32) {
+    self.put!([3.0, number(ink), cx, cy, r, wide, from, to])
+  }
+  /// `knob` 番目のつまみの値としての `v`。単位と桁は、画面を持つ側がほかのつまみと同じに書く。
+  pub rt fn reading(inout self, ink: Ink, x: F32, y: F32, knob: U32, v: F32) {
+    self.put!([4.0, number(ink), x, y, F32.from(knob), v])
+  }
+  /// `knob` 番目のつまみの `label`。字は音の側の `@param` にあるので、日本語も出る。
+  pub rt fn label(inout self, ink: Ink, x: F32, y: F32, knob: U32) {
+    self.put!([5.0, number(ink), x, y, F32.from(knob)])
+  }
+  /// `knob` 番目のつまみを動かす所。絵は出ない。画面を持つ側が、キーの操作と読み上げをここに付ける。
+  pub rt fn part(inout self, knob: U32, a: Area) {
+    self.put!([6.0, F32.from(knob), a.x, a.y, a.w, a.h])
+  }
+
+  /// 入り切らない命令は描かれず、`done` の数が `WORDS` を超えて、画面を持つ側に分かる。
+  rt fn put[const K: U32](inout self, ws: [F32; K]) {
+    if self.n + K <= WORDS {
+      for i in 0 ..< K {
+        self.words[self.n + i] = ws[i]
+      }
+    }
+    self.n = self.n + K
+  }
+
+  pub rt fn done(self) -> [F32; WORDS] {
+    var ws = self.words
+    ws[0] = F32.from(self.n)
+    ws
+  }
+}

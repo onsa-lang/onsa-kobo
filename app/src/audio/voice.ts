@@ -72,11 +72,11 @@ export async function openVoice(
       if (data.type === 'heard') return watcher?.(data.sides);
       if (data.type === 'seen') return data.serial === serial ? reader?.(Array.from(data.known, (known, i) => (known ? data.values.subarray(data.begins[i], data.begins[i + 1]) : undefined)), data.fine) : undefined;
       if (data.type === 'swapped') return answer({ how: data.moved ? 'moved' : 'anew' });
-      if (data.type === 'refused') return answer({ how: 'refused', panic: decode(data.panic) });
+      if (data.type === 'refused') return answer({ how: 'refused', panic: panicOf(data.panic) });
       over = true;
       close();
       answer({ how: 'ended' });
-      resolve(data.panic && decode(data.panic));
+      resolve(data.panic && panicOf(data.panic));
     };
   });
   return {
@@ -130,7 +130,7 @@ function warm(module: WebAssembly.Module, table: FlowTable): void {
   }
 }
 
-function decode({ message, file, line }: RawPanic): Panic {
+export function panicOf({ message, file, line }: RawPanic): Panic {
   const decoder = new TextDecoder();
   return { message: decoder.decode(message), file: decoder.decode(file), line };
 }

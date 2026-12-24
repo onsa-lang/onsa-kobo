@@ -1,0 +1,38 @@
+//! 手（指、マウス）の動き。
+
+pub struct Hand: Default {
+  x: F32,
+  y: F32,
+  down: Bool,
+  /// この動きで押し始めた。
+  pressed: Bool,
+  /// この動きで下へ動いた分。
+  dy: F32,
+}
+
+/// 次の手。境目を渡る動きは整数一つで、上から 2 ビットが種類（0 動いた、1 押した、2 放した）、
+/// 15 ビットずつ x と y（4 分の 1 点）。
+pub rt fn after(was: Hand, e: U32) -> Hand {
+  let kind = e >> 30
+  let y = F32.from(e & 32767) * 0.25
+  Hand {
+    x: F32.from((e >> 15) & 32767) * 0.25,
+    y: y,
+    down: kind == 1 || (kind == 0 && was.down),
+    pressed: kind == 1,
+    dy: if kind == 1 { 0.0 } else { y - was.y },
+  }
+}
+
+pub struct Area {
+  x: F32,
+  y: F32,
+  w: F32,
+  h: F32,
+}
+
+impl Area {
+  pub rt fn has(self, x: F32, y: F32) -> Bool {
+    x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+  }
+}

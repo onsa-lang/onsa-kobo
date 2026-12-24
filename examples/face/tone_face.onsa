@@ -1,0 +1,71 @@
+//! `tone` の画面。`tone.Params` を受けて絵を出す flow なので、Kobo は `tone` の GUI の面にこれを出す。
+//! 1 サンプルは画面の一コマで、`sample_rate()` は一秒のコマの数。
+
+use hand.{Area, after}
+use knob.{Turn, falling, knob}
+use pen.{Ink, Pen, WORDS}
+use std.math.{abs, log2, max}
+use tone.{CUTOFF, tone}
+
+const DIAL: Area = Area { x: 20.0, y: 30.0, w: 120.0, h: 120.0 }
+const BAR: Area = Area { x: 158.0, y: 30.0, w: 10.0, h: 120.0 }
+/// `cutoff` は、`tone` の `param` の入力の 1 番目（0 から数える）。
+const CUTOFF_AT: U32 = 1
+
+/// つまみと同じ名前の欄は、そのつまみの新しい値。受けた値と同じなら、何も変わらない。
+pub struct View {
+  cutoff: F32,
+  picture: [F32; WORDS],
+}
+
+pub flow tone_face(touch: U32 at event, now: tone.Params at param, wave: [F32; 128] at sample) -> View at sample {
+  let hand = after(prev~(^hand), touch)
+  let turn = knob~(hand, DIAL, CUTOFF, now.cutoff)
+  let loud = falling~(highest(wave))
+  View { cutoff: turn.value, picture: picture(turn, loud) }
+}
+
+rt fn highest(wave: [F32; 128]) -> F32 {
+  var most: F32 = 0.0
+  for v in wave {
+    most = max(most, abs(v))
+  }
+  most
+}
+
+rt fn picture(t: Turn, loud: F32) -> [F32; WORDS] {
+  var pen = Pen.new(188.0, 176.0)
+  let ink = if t.held { Ink.Accent } else { Ink.Strong }
+  let cx = DIAL.x + DIAL.w * 0.5
+  let cy = DIAL.y + DIAL.h * 0.5
+  pen.part!(CUTOFF_AT, DIAL)
+  pen.label!(Ink.Strong, cx, 18.0, CUTOFF_AT)
+  pen.arc!(Ink.Quiet, cx, cy, 52.0, 10.0, 0.125, 0.875)
+  pen.arc!(Ink.Accent, cx, cy, 52.0, 10.0, 0.125, 0.125 + 0.75 * t.place)
+  pen.reading!(ink, cx, cy + 6.0, CUTOFF_AT, t.value)
+
+  // -60 dB から 0 dB。
+  let p = 1.0 + log2(max(loud, 0.001)) / 9.96578
+  let tall = BAR.h * (if p > 1.0 { 1.0 } else { p })
+  pen.box!(Ink.Quiet, BAR.x, BAR.y, BAR.w, BAR.h)
+  pen.box!(if loud > 1.0 { Ink.Alarm } else { Ink.Accent }, BAR.x, BAR.y + BAR.h - tall, BAR.w, tall)
+  pen.done()
+}
+
+test "a flick within one frame of the screen turns the knob, and nothing else does" {
+  let still: [[F32; 3]; 128] = [[0.0; 3]; 128]
+  let p = tone_face.Params { now: tone.Params { pitch: 110.0, cutoff: 800.0, level: 0.0 } }
+  let o = tone_face.render(p, [
+    tone_face.Event.touch(1, word(1, 80.0, 90.0)),
+    tone_face.Event.touch(1, word(0, 80.0, 72.0)),
+    tone_face.Event.touch(1, word(2, 80.0, 72.0)),
+  ], still, 60.0)
+  assert o.cutoff[0] == 800.0 && o.cutoff[2] == 800.0
+  // 18 点は、端から端までの十分の一。
+  assert abs(o.cutoff[1] / 1267.9146 - 1.0) < 0.0001
+}
+
+/// 手の動きを、`touch` の入力の整数に詰める。
+fn word(kind: U32, x: F32, y: F32) -> U32 {
+  (kind << 30) | (U32.trunc(x * 4.0) << 15) | U32.trunc(y * 4.0)
+}

@@ -15,6 +15,7 @@ import type { CodeHands, TimelineFace } from './timeline-face.ts';
 import { timelineFace } from './timeline-face.ts';
 import type { Grouping } from '../window/grouping.ts';
 import type { Composer } from '../window/composer.ts';
+import type { Screen } from '../window/screen.ts';
 import type { SoundDesk } from '../window/sound-desk.ts';
 import type { Transport } from '../window/transport.ts';
 import type { WiringFace } from './wiring-face.ts';
@@ -55,6 +56,8 @@ export interface Around {
   hue(flow: string): number | undefined;
   /** The notes of the flow, and the time that they stand in. */
   composer(): Composer;
+  /** The screen that the code has for the flow. */
+  screen(): Screen;
   time: Transport;
   /** What comes in, for the inputs of the flow. */
   sound: SoundDesk;
@@ -93,7 +96,7 @@ export function fileView(path: string, code: CodePane, around: Around): WindowVi
 }
 
 export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, code: CodePane, wiring: WiringFace, grouping: Grouping, around: Around): WindowView {
-  const gui = guiFace(model, around.knobs, around.sound);
+  const gui = guiFace(model, around.knobs, around.sound, around.screen());
   const face = (which: WindowFace, label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
   const hands = around.tables(code);
   const mixer = mixerFace(model, { ...around, workshop: hands.workshop, group: (box) => grouping.of(box)?.hue, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });

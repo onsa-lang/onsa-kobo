@@ -1,0 +1,169 @@
+// Draws the picture that the screen of a flow gives (window/screen.ts, docs/design/screen.md), and tells it the hand. The
+// letters, the numbers with their units, the keys and the screen reader are of the page.
+import type { Screen } from '../window/screen.ts';
+import type { FlowWindow } from '../window/flow-window.ts';
+import { h, put, set } from './dom.ts';
+import { show, stepped } from './knob.ts';
+import { eachFrame } from './scope-view.ts';
+
+/** `--ink-0` to `--ink-3` in style.css: quiet, strong, accent, alarm. */
+const INKS = [0, 1, 2, 3];
+/** Words of each command, with its number. */
+const LENGTHS = [0, 6, 6, 8, 6, 5, 6];
+const HEAD = 3;
+
+export interface ScreenView {
+  element: HTMLElement;
+  /** Begins to run, or rests. */
+  run(on: boolean): void;
+}
+
+export function screenView(screen: Screen, model: FlowWindow, turned: () => void, kept: () => void): ScreenView {
+  const canvas = h('canvas', { class: 'paper', 'aria-hidden': 'true' });
+  const inks = INKS.map((i) => h('i', { style: `color: var(--ink-${i})`, hidden: true }));
+  const sliders = new Map<number, HTMLElement>();
+  const page = h('div', { class: 'screen' }, canvas, ...inks);
+  const trouble = h('p', { class: 'bad', role: 'status' });
+  const element = h('section', { class: 'own-screen', hidden: true }, page, trouble);
+  const pen = canvas.getContext('2d');
+  let size = [1, 1] as [number, number];
+  let last = '';
+
+  // ---- the hand ----
+  let finger: number | undefined;
+  const touch = (kind: 'down' | 'move' | 'up', e: PointerEvent) => {
+    const { left, top, width } = canvas.getBoundingClientRect();
+    const scale = size[0] / (width || size[0]);
+    screen.touch(kind, (e.clientX - left) * scale, (e.clientY - top) * scale);
+  };
+  const up = (e: PointerEvent) => {
+    if (e.pointerId !== finger) return;
+    finger = undefined;
+    touch('up', e);
+  };
+  set(canvas, {
+    onpointerdown(e: PointerEvent) {
+      if (finger !== undefined || e.button !== 0) return;
+      finger = e.pointerId;
+      touch('down', e);
+      canvas.setPointerCapture(finger);
+    },
+    onpointermove(e: PointerEvent) { if (e.pointerId === finger) touch('move', e); },
+    onpointerup: up,
+    onpointercancel: up,
+  });
+
+  // ---- the keys and the screen reader ----
+  const slider = (i: number, [x, y, w, tall]: number[], left: Set<number>) => {
+    const knob = screen.knob(i);
+    if (!knob) return;
+    left.delete(i);
+    let s = sliders.get(i);
+    if (!s) {
+      let keyed = false;
+      s = h('div', { role: 'slider', tabindex: 0, onkeydown(e: KeyboardEvent) {
+        const now = screen.knob(i);
+        const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 1, PageDown: -1 }[e.key];
+        if (!now || way === undefined) return;
+        e.preventDefault();
+        keyed = true;
+        model.turn(now, stepped(now, model.value(now), way, e.key.startsWith('Page'), e.shiftKey));
+        turned();
+      }, onkeyup() {
+        const now = screen.knob(i);
+        if (keyed && now && !model.letGo(now)) kept();
+        keyed = false;
+      } });
+      sliders.set(i, s);
+      page.append(s);
+    }
+    const percent = (v: number, all: number) => `${100 * v / all}%`;
+    Object.assign(s.style, { left: percent(x!, size[0]), top: percent(y!, size[1]), width: percent(w!, size[0]), height: percent(tall!, size[1]) });
+    const value = model.value(knob);
+    set(s, { 'aria-label': knob.label, 'aria-valuemin': knob.min, 'aria-valuemax': knob.max, 'aria-valuenow': value, 'aria-valuetext': `${show(knob, value)} ${knob.unit}`.trim() });
+  };
+
+  // ---- the picture ----
+  const draw = (words: Float32Array) => {
+    const [used = 0, wide = 1, tall = 1] = words;
+    size = [Math.max(1, wide), Math.max(1, tall)];
+    const width = canvas.clientWidth;
+    const fine = width / size[0] * (globalThis.devicePixelRatio || 1);
+    const colours = inks.map((i) => getComputedStyle(i).color);
+    const form = [words.join(), fine, colours, model.knobs.map((k) => k.label + k.unit)].join('|');
+    if (form === last) return;
+    last = form;
+    set(canvas, { style: `width: ${size[0]}px; aspect-ratio: ${size[0]} / ${size[1]}` });
+    if (pen && fine > 0) {
+      Object.assign(canvas, { width: Math.round(size[0] * fine), height: Math.round(size[1] * fine) });
+      pen.scale(fine, fine);
+      pen.textAlign = 'center';
+    }
+    const left = new Set(sliders.keys());
+    const end = Math.min(used, words.length);
+    for (let at = HEAD; at < end;) {
+      const op = words[at]!;
+      const length = LENGTHS[op];
+      // One that had no room was left out.
+      if (!length || at + length > words.length) break;
+      const [ink = 0, ...a] = words.subarray(at + 1, at + length);
+      at += length;
+      if (op === 6) slider(ink, a, left);
+      else if (pen) stroke(pen, op, colours[ink] ?? colours[1]!, a);
+    }
+    for (const i of left) {
+      sliders.get(i)!.remove();
+      sliders.delete(i);
+    }
+    say(used > words.length ? `絵が ${words.length} 語に入り切らず、一部が出ていません（要るのは ${used} 語）` : undefined);
+  };
+  const stroke = (pen: CanvasRenderingContext2D, op: number, colour: string, a: number[]) => {
+    const [x = 0, y = 0, c = 0, d = 0, e = 0, f = 0] = a;
+    pen.strokeStyle = pen.fillStyle = colour;
+    pen.beginPath();
+    if (op === 1) {
+      pen.lineWidth = 1.5;
+      pen.moveTo(x, y);
+      pen.lineTo(c, d);
+      pen.stroke();
+    } else if (op === 2) {
+      pen.fillRect(x, y, c, d);
+    } else if (op === 3) {
+      pen.lineWidth = d;
+      pen.arc(x, y, c, Math.PI * (0.5 + 2 * e), Math.PI * (0.5 + 2 * f));
+      pen.stroke();
+    } else {
+      const knob = screen.knob(c);
+      if (!knob) return;
+      pen.font = op === 4 ? '600 18px system-ui, sans-serif' : '13px system-ui, sans-serif';
+      pen.fillText(op === 4 ? `${show(knob, d)} ${knob.unit}`.trim() : knob.label, x, y);
+    }
+  };
+
+  const say = (words: string | undefined) => {
+    const all = screen.problem ?? words ?? '';
+    if (trouble.textContent !== all) put(trouble, all);
+  };
+  const changed = () => {
+    set(element, { hidden: !screen.there && screen.problem === undefined });
+    set(page, { hidden: !screen.there });
+    last = '';
+    say(undefined);
+  };
+  const frames = eachFrame(() => {
+    const words = screen.frame(performance.now() / 1000);
+    if (words) draw(words);
+  });
+  let running = false;
+  return {
+    element,
+    run(on) {
+      if (on === running) return;
+      running = on;
+      finger = undefined;
+      if (on) screen.open({ changed, turned, kept });
+      else screen.close();
+      frames(on);
+    },
+  };
+}

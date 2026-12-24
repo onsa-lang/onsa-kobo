@@ -20,6 +20,7 @@ import { numberAt } from '../wiring/numbers.ts';
 import type { Source } from './flow-window.ts';
 import { FlowWindow, sameTree } from './flow-window.ts';
 import { Composer } from './composer.ts';
+import { Screen } from './screen.ts';
 
 /** Milliseconds from the last change to the change of the sound. Longer than the wait for the errors, so that a half-written flow is not heard (KD-17). */
 export const SOUND_WAIT = 2000;
@@ -67,6 +68,7 @@ export class Live {
   #place: () => number;
   /** The notes of each of them. */
   #composers = new Map<FlowWindow, Composer>();
+  #screens = new Map<FlowWindow, Screen>();
   #held: Held | undefined;
   #hands = 0;
   /** The text is changed by `write` of a number. */
@@ -96,6 +98,7 @@ export class Live {
     clearTimeout(this.#swap);
     this.#models.clear();
     this.#composers.clear();
+    this.#screens.clear();
     this.#song = song;
     song.listen(() => { if (this.#song === song) for (const composer of this.#composers.values()) composer.recall(); });
     this.#held = undefined;
@@ -150,6 +153,13 @@ export class Live {
   /** The notes that are placed for a flow. */
   composer(model: FlowWindow): Composer {
     return this.#composers.get(model)!;
+  }
+
+  /** The screen that the code has for a flow. */
+  screen(model: FlowWindow): Screen {
+    let screen = this.#screens.get(model);
+    if (!screen) this.#screens.set(model, screen = new Screen(model, this.#compiler, () => (this.check.diagnostics.length > 0 || this.check.failure !== undefined ? undefined : this.check)));
+    return screen;
   }
 
   /** The ids of the knobs of a flow that a line moves. */
@@ -228,6 +238,7 @@ export class Live {
     for (const model of this.#shown()) {
       model.adopt(this.#heardOf(model.flow)?.parts ?? []);
       if (model.alone.size > 0) this.#hush(model);
+      void this.#screens.get(model)?.follow();
     }
     clearTimeout(this.#swap);
     this.#round++;

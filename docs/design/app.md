@@ -84,6 +84,7 @@ main ──> 全部と host/browser
 | `src/wiring/mixer.ts` | ミキサーの列をコードから決める。S の時に、どのつまみを切るか。画面を知らない |
 | `src/ui/mixer-face.ts` | ウィンドウのミキサーの面。値とコードへの書き込みは、箱の中のつまみと同じ所を通る |
 | `src/ui/scope-view.ts` | 波形と大きさの棒。画面の一コマごとに描き、鳴っていない時は休む |
+| `src/wiring/screen.ts`、`src/window/screen.ts`、`src/ui/screen-view.ts` | flow で書いた画面（試し）。見つける、動かす、描く（[`screen.md`](screen.md)） |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
 | `src/compiler/look.ts` | 名前の型とクロック、定義の場所。LSP のメッセージを作って読むのは、ここだけ。std のファイルの経路は `onsa:///` で始まる |
 | `src/window/trail.ts` | 定義へ飛ぶ前にいた所の並び |
@@ -127,6 +128,7 @@ main ──> 全部と host/browser
 - `GuiFace.element` は `HTMLElement`。`window-view.ts` がそのまま面に置く。Onsa の画面が何を描くにしても、置く場所として要素を一つ渡す形に変えることになる。
 - `GuiFace.key` は `KeyboardEvent` を受け、`app.ts` の `key` が、カーソルが欄に無い時だけ渡す。渡すのを鍵の場所（`code`）と、押したか離したかだけにすれば、画面に依らない。
 - `KnobHands`（手を放した、`default` にする）の型は `ui/flow-knob.ts` にある。中身は `FlowWindow` と `Knob` だけなので、`window/` に移せる。
+- flow で書いた画面（KT-50、試し）は、`guiFace` の中の一番上に出る。境目そのものは、まだ替えていない。
 - 値は、`FlowWindow.listen` の知らせの後に `update` が読み直す形で、変わった物は渡らない。毎コマ描く画面なら、この形で足りる。
 - つまみの部品（`flow-knob.ts`、`knob.ts`）は、図の箱の中の面（`box-face.ts`）と共用している。GUI の面だけを替えると、二通りのつまみが並ぶ。
 

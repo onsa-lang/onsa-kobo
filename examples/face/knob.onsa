@@ -1,0 +1,63 @@
+//! 画面の部品。動き（握っているか、値がいくつか）は flow が持ち、絵は使う側の関数が描く。
+
+use hand.{Area, Hand}
+use std.math.{clamp, exp2, log2, max}
+
+/// つまみの範囲と目盛り。
+pub struct Scale {
+  min: F32,
+  max: F32,
+  log: Bool,
+}
+
+impl Scale {
+  /// 値から、回った割合（0〜1）。
+  pub rt fn place(self, v: F32) -> F32 {
+    clamp(if self.log { log2(v / self.min) / log2(self.max / self.min) } else { (v - self.min) / (self.max - self.min) }, 0.0, 1.0)
+  }
+  pub rt fn value(self, place: F32) -> F32 {
+    if self.log { self.min * exp2(place * log2(self.max / self.min)) } else { self.min + place * (self.max - self.min) }
+  }
+}
+
+/// 握り具合。手の動きごとに進む。
+struct Grip: Default {
+  held: Bool,
+  place: F32,
+  /// 動かした回数。一コマの中で押して放した分も、これで分かる。
+  moves: U32,
+}
+
+pub struct Turn {
+  held: Bool,
+  /// 手が動かしたコマでは新しい値、ほかのコマでは受けた値そのまま。
+  value: F32,
+  /// 回った割合（0〜1）。
+  place: F32,
+}
+
+/// 縦に引いて回すつまみ。`now` は、画面の外にある今の値。
+pub flow knob(hand: Hand at event, area: Area at param, scale: Scale at param, now: F32 at param) -> Turn at sample {
+  let grip = pulled(prev~(^grip), hand, area, scale.place(now))
+  let moved = (grip.moves at sample) != prev~(grip.moves at sample)
+  let place = if moved { grip.place } else { scale.place(now) }
+  Turn { held: grip.held, value: if moved { scale.value(place) } else { now }, place: place }
+}
+
+rt fn pulled(was: Grip, h: Hand, area: Area, now: F32) -> Grip {
+  if h.pressed {
+    Grip { held: area.has(h.x, h.y), place: now, moves: was.moves }
+  } else if was.held {
+    // 端で止まった分は忘れる。
+    Grip { held: h.down, place: clamp(was.place - h.dy / 180.0, 0.0, 1.0), moves: if h.dy == 0.0 { was.moves } else { was.moves +% 1 } }
+  } else {
+    was
+  }
+}
+
+/// 大きさの棒。上がる時はすぐ、下がる時は 1 秒に 24 dB。
+pub flow falling(peak: F32 at sample) -> F32 at sample {
+  let keep = exp2(-3.98631 / sample_rate())
+  let v = max(peak, keep * prev~(^v))
+  v
+}

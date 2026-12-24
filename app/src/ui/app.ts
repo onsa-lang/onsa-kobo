@@ -178,6 +178,7 @@ export class App {
         h('button', { onclick: () => void this.#pick() }, 'フォルダを開く'), this.#reopen,
         h('button', { onclick: () => void this.#openExample('first') }, '見本を開く'),
         h('button', { title: 'シーケンサー、音源、ミキサーを Onsa で書いた曲', onclick: () => void this.#openExample('song') }, '曲の見本'),
+        h('button', { title: '画面も Onsa で書いた、つまみ一つの見本（試し）', onclick: () => void this.#openExample('face') }, '画面の見本'),
         this.#title, this.#save, this.#gridView, this.#overCode(), this.#vimView(), version,
         h('div', { class: 'sounding' }, transportView(this.#time, () => void this.#toggle()), this.#silence, volumeView(host), this.#devices.element)),
       this.#notice, h('div', { class: 'middle' }, this.#sidebar, this.#surface.element), this.#errors);
@@ -453,6 +454,7 @@ export class App {
       alone: (box: string, on: boolean) => this.#live.hearAlone(this.#live.model(flow!.path), box, on),
       hue: (of: string) => this.#hues.get(of),
       composer: () => this.#live.composer(this.#live.model(flow!.path)),
+      screen: () => this.#live.screen(this.#live.model(flow!.path)),
       time: this.#time,
       sound: this.#sound,
       tables: (code: CodePane) => this.#codeHands(this.#live.model(flow!.path), code),

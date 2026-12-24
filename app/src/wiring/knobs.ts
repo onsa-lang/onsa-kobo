@@ -63,6 +63,8 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
   const parts: PartKnob[] = [];
   const edits: Edit[] = [];
   const inputs: string[] = [];
+  /** Of those that are for a part. */
+  const names: string[] = [];
   /** For who else calls it: a value for each input that it gets. */
   const blank: string[] = [];
   const ids = idsOf(shape);
@@ -80,6 +82,7 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
       let own = `${box}_${name}`.replace(/^_+/, 'part_').replace(/_+/g, '_').replace(/_$/, '');
       while (new RegExp(`\\b${own}\\b`).test(source) || inputs.some((n) => n.includes(` ${own}:`))) own += '_x';
       inputs.push(`${written(widest(ty, built))} ${own}: ${ty} at param`);
+      names.push(own);
       edits.push({ from, to, insert: own });
       blank.push(widest(ty, built).default!);
       parts.push({ id, built, value: ty === 'Bool' ? Number(text === 'true') : Number(text.replaceAll('_', '')), knob: knobOf(id, name, ty, called && attributeOf(called, i, files)) });
@@ -92,11 +95,12 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
   if (inputs.length === 0) return { files, parts };
   // After what `passHeld` put there, and so in front of it.
   if (blank.length > 0) {
-    for (const { file, at, none } of callsOf(shape, shapes, files)) {
-      const list = all.get(file) ?? [];
-      all.set(file, list);
+    for (const { file, at, none } of callsOf(shape, files)) {
+      const list = editsOf(all, file);
       list.push({ from: at, to: at, insert: blank.join(', ') + (none && !list.some((e) => e.from === at && e.to === at) ? '' : ', ') });
     }
+    const fields = names.map((own, i) => `${own}: ${blank[i]}`);
+    for (const { file, at } of literalsOf(shape, files)) editsOf(all, file).push({ from: at, to: at, insert: `${fields.join(', ')}, ` });
   }
   // On the line of the bracket, so that a panic tells the same lines.
   edits.push({ from: open, to: open, insert: inputs.join(', ') + (shape.inputs.length > 0 ? ', ' : '') });
@@ -108,19 +112,33 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
  * Where the arguments of each call of the flow begin. `none`: it has none. What the compiler tells of a body has only
  * the boxes, so the words are looked at.
  */
-function callsOf(callee: FlowShape, shapes: readonly FlowShape[], files: Tree): { file: string; at: number; none: boolean }[] {
+function callsOf(callee: FlowShape, files: Tree): { file: string; at: number; none: boolean }[] {
+  return namesIn(callee, '~\\s*\\(', files).map(({ file, at }) => ({ file, at, none: /^\s*\)/.test(wordsOf(files[file]!).slice(at)) }));
+}
+
+/** After the bracket of each `tone.Params { … }`, which names all the inputs: the tests have such. Not a body after a type. */
+function literalsOf(callee: FlowShape, files: Tree): { file: string; at: number }[] {
+  return namesIn(callee, '\\.Params\\s*\\{', files).filter(({ before }) => !/->\s*$/.test(before));
+}
+
+/** Where the text goes on after the name of the flow and what follows it, and what stands before them. */
+function namesIn(callee: FlowShape, then: string, files: Tree): { file: string; at: number; before: string }[] {
   const module = callee.path.slice(0, -callee.name.length - 1);
-  return [...new Set(shapes.map((s) => s.file))].flatMap((file) => {
-    const text = files[file];
-    if (text === undefined) return [];
+  return Object.entries(files).filter(([file]) => file.endsWith('.onsa')).flatMap(([file, text]) => {
     const plain = file === callee.file || namesOf(text).uses.some((u) => u.module === module && u.names.includes(callee.name));
-    return [...wordsOf(text).matchAll(new RegExp(`(?<![\\w.])((?:\\w+\\.)*)${callee.name}~\\s*\\(`, 'g'))].flatMap(([all, by], i, found) => {
-      if (by ? !`.${module}.`.endsWith(`.${by}`) : !plain) return [];
-      const at = found[i]!.index + all.length;
-      return [{ file, at, none: /^\s*\)/.test(wordsOf(text).slice(at)) }];
+    const words = wordsOf(text);
+    return [...words.matchAll(new RegExp(`(?<![\\w.])((?:\\w+\\.)*)${callee.name}${then}`, 'g'))].flatMap((m) => {
+      if (m[1] ? !`.${module}.`.endsWith(`.${m[1]}`) : !plain) return [];
+      return [{ file, at: m.index + m[0].length, before: words.slice(0, m.index) }];
     });
   });
 }
+
+const editsOf = (all: Map<string, Edit[]>, file: string): Edit[] => {
+  const list = all.get(file) ?? [];
+  all.set(file, list);
+  return list;
+};
 
 const rangesOf = (source: string) => ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });
 
@@ -155,8 +173,8 @@ function passHeld(top: FlowShape, shapes: readonly FlowShape[], files: Tree, hel
   if ([...heads.values()].includes(undefined)) return undefined;
   for (const body of between) {
     const { flow, text } = body;
-    const edits = all.get(flow.file) ?? [];
-    all.set(flow.file, edits);
+    const edits = editsOf(all, flow.file);
+    for (const { file, at } of literalsOf(flow, files)) editsOf(all, file).push({ from: at, to: at, insert: `${own}: ${widest(held.knob.ty, '').default}, ` });
     if (flow !== top) {
       // What is exported has no input at `param` without its attribute.
       const head = heads.get(flow)!;

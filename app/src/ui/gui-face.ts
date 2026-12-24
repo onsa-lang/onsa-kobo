@@ -1,4 +1,5 @@
 // The GUI face of a window: the knobs, the keyboard and the signals to try, made from the table of the flow.
+import type { Screen } from '../window/screen.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
 import type { SoundDesk } from '../window/sound-desk.ts';
 import { MIDI_MESSAGE, TRANSPORT_EVENT } from '../audio/table.ts';
@@ -10,6 +11,7 @@ import type { KnobView } from './knob.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { alongLines, flowKnob } from './flow-knob.ts';
 import { h, put, set } from './dom.ts';
+import { screenView } from './screen-view.ts';
 import { traceView } from './scope-view.ts';
 
 const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波', left: '左', right: '右', sum: '左と右の和', sides: '左と右を別々に' };
@@ -25,7 +27,7 @@ export interface GuiFace {
   close(): void;
 }
 
-export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk): GuiFace {
+export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, own: Screen): GuiFace {
   const element = h('div', { class: 'gui-face' });
   /** By section: what it was made from. One that stays the same keeps its elements, and what a hand holds in it. */
   const shown = new Map<string, string>();
@@ -76,7 +78,9 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk):
   const trace = traceView(() => window.scopes, 2048);
   const out = h('section', { class: 'outgoing', hidden: true }, h('h3', {}, '出る音'), trace.element);
   const none = h('p', { class: 'note' }, 'つまみを読み込んでいます');
-  put(element, sections.knobs, sections.sounds, sections.events, none, out);
+  /** The one that the code has. What is made from the table stays under it, for as long as this is a trial. */
+  const screen = screenView(own, window, () => { for (const k of knobs) k.refresh(); }, () => hands.kept(window));
+  put(element, screen.element, sections.knobs, sections.sounds, sections.events, none, out);
   /** Makes a section again when it is of other things than before. */
   const fill = <T>(name: keyof typeof sections, items: readonly T[], make: (items: readonly T[]) => (Node | string)[]) => {
     const form = JSON.stringify(items);
@@ -110,6 +114,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk):
     set(out, { hidden: !seen });
     trace.run(seen && window.sounding);
     along(window.face === 'gui');
+    screen.run(window.face === 'gui');
   };
 
   for (const s of Object.values(sections)) set(s, { hidden: true });
@@ -122,6 +127,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk):
       deaf();
       trace.run(false);
       along(false);
+      screen.run(false);
     },
   };
 }

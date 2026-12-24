@@ -89,7 +89,7 @@ export async function openPage(): Promise<Page> {
   const root = document.createElement('div');
   document.body.replaceChildren(root);
   localStorage.clear();
-  const app = new App(root, host, { request: async (q) => request(q) }, codeEditor, { examples: async () => ({ first: example('first'), song: example('song') }), std: async () => std() });
+  const app = new App(root, host, { request: async (q) => request(q) }, codeEditor, { examples: async () => ({ first: example('first'), song: example('song'), face: example('face') }), std: async () => std() });
   const page: Page = {
     app, root, audio, midi, picks,
     find(selector, words = '') {

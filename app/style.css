@@ -168,6 +168,11 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .faces > [role=tablist] [aria-selected=true] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
 .faces .gui-face { padding: 10px; line-height: 1.5; }
 .faces .gui-face section { margin: 0; }
+/* The screen that the code has for a flow (docs/design/screen.md). */
+.screen { --ink-0: var(--line); --ink-1: var(--text); --ink-2: var(--accent); --ink-3: var(--bad); position: relative; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+.screen canvas { display: block; max-width: 100%; touch-action: none; cursor: grab; }
+.screen canvas:active { cursor: grabbing; }
+.screen [role=slider] { position: absolute; pointer-events: none; border-radius: 8px; }
 .knob .out { font-size: 11px; color: var(--soft); }
 .faces .knob code { font: 12px var(--mono); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .window { position: absolute; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }

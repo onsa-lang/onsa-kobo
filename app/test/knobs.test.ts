@@ -92,6 +92,31 @@ pub flow two(x: F32 at sample) -> F32 at sample {
   }
 });
 
+test('who writes the knobs of the flow as a whole gets those of its parts too', () => {
+  const tree: Tree = { ...files(`use parts.part
+
+pub flow m(k: F32 at param) -> F32 at sample {
+  part~(k, 200.0, 3, false, 2.5)
+}
+`), 'other.onsa': `use main.m
+
+rt fn all_at(k: F32) -> m.Params { m.Params { k: k } }
+
+test "one" {
+  let o = m.render(m.Params { k: 1.0 }, 4, 10.0)
+  assert all_at(2.0).k == 2.0 && o.out[0] == 0.0
+}
+` };
+  const all = shapes(tree);
+  const from = tree['parts.onsa']!.indexOf('0.0 }');
+  const held = { id: 'x', file: 'parts.onsa', from, to: from + 3, knob: heard(tree, 'main.m').parts[0]!.knob, value: 0, refused: new Set<string>() };
+  for (const hand of [undefined, held]) {
+    const made = withKnobs(all.find((s) => s.path === 'main.m')!, all, tree, hand);
+    assert.equal(made.held !== undefined, hand !== undefined);
+    assert.ok(audition(made.files, 'main.m').length > 0);
+  }
+});
+
 test('a knob goes out into the heading, however it is laid out', () => {
   for (const [head, want] of [
     ['m() ->', /m\(@param\(min: 1\.0, max: 200\.0, default: 200\.0, unit: "a, \(b\)", scale: "log", label: "強さ", id: "p\.a"\) p_a: F32 at param\) ->/],

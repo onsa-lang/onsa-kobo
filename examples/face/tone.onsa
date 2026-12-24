@@ -1,0 +1,37 @@
+//! 音の側。画面の事は何も知らない。
+
+use knob.Scale
+use std.dsp.{db_to_amp, smooth}
+use std.math.{floor, tan}
+
+/// 「明るさ」の範囲。画面（`tone_face.onsa`）も同じ物を使う。
+pub const CUTOFF: Scale = Scale { min: 80.0, max: 8000.0, log: true }
+
+/// 明るさを変えられる、のこぎり波。
+@export
+pub flow tone(
+  @param(min: 30.0, max: 500.0, default: 110.0, unit: "Hz", scale: "log", label: "高さ")
+  pitch: F32 at param,
+  @param(min: CUTOFF.min, max: CUTOFF.max, default: 600.0, unit: "Hz", scale: "log", label: "明るさ")
+  cutoff: F32 at param,
+  @param(min: -60.0, max: 0.0, default: -12.0, unit: "dB", label: "音量")
+  level: F32 at param,
+) -> F32 at sample {
+  let p = prev~(^phase) + pitch / sample_rate()
+  let phase = p - floor(p)
+  let hz = smooth~(cutoff, 0.01)
+  let amp = smooth~(db_to_amp(level), 0.01)
+  low~(2.0 * phase - 1.0, hz) * amp
+}
+
+/// 共鳴の少しある低域通過（二次、TPT）。
+flow low(x: F32 at sample, hz: F32 at sample) -> F32 at sample {
+  let g = tan(F32.PI * hz / sample_rate())
+  let s1 = prev~(^n1)
+  let s2 = prev~(^n2)
+  let band = (s1 + g * (x - s2)) / (1.0 + g * (g + 0.7))
+  let y = s2 + g * band
+  let n1 = 2.0 * band - s1
+  let n2 = 2.0 * y - s2
+  y
+}
