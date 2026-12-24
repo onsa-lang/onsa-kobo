@@ -1610,34 +1610,43 @@ ${more}  let osc = tone~(${hz} * 1.0)
       return `絵が出るまで ${ms(shown)}、引いてから値が変わるまで ${ms(turned)}、音が変わるまで ${ms(heard)}（大きさ ${bright.toFixed(2)} → ${loudness().toFixed(2)}）、画面の一コマは ${usual} ms（長い時 ${longest} ms）、音が間に合わなかったのは ${times(lost, late())}`;
     }],
     ['Onsa で書いた画面の計算と描く時間が、一コマに収まる', async () => {
-      const cost = async () => {
+      /** Of so many frames, after so many others. What has run for a few seconds only is several times slower: the browser is still making it fast. */
+      const cost = async (points: number, before: number, count: number) => {
+        const after = async (frames: number) => {
+          const end = app.screenTimes!.frames + frames;
+          await until(`${frames} コマが進みません`, () => app.screenTimes!.frames >= end, 20_000);
+          return { ...app.screenTimes! };
+        };
+        find('.window.front > .bar [role=tab]', 'GUI').click();
         await until('画面が出ません', () => front('.own-screen [role=slider]') !== null);
         find('.window.front .play').click();
         await until('音が出ません', () => loudness() > 0.1);
-        await until('絵が描かれません', () => inked(find('.window.front .own-screen canvas') as HTMLCanvasElement) > 0.5);
-        const from = { ...app.screenTimes! };
-        await pause(1500);
-        const to = app.screenTimes!;
+        const from = await after(before);
+        const to = await after(count);
         const [ran, drew] = [to.frames - from.frames, to.drawn - from.drawn];
-        if (drew < ran / 2 || ran === 0) throw new Error(`${ran} コマのうち ${drew} コマしか描かれません`);
+        if (drew < ran / 2) throw new Error(`${ran} コマのうち ${drew} コマしか描かれません`);
+        if (to.points !== points) throw new Error(`折れ線の点が ${points} 個でなく ${to.points} 個です`);
         const trouble = front('.own-screen .bad')?.textContent;
         if (trouble) throw new Error(trouble);
         const [flow, drawing] = [(to.flow - from.flow) / ran, (to.drawing - from.drawing) / ran];
-        const words = `flow ${flow.toFixed(2)} ms と描く ${drawing.toFixed(2)} ms`;
+        const words = `flow ${flow.toFixed(3)} ms と描く ${drawing.toFixed(3)} ms`;
         if (flow + drawing > 1000 / 60) throw new Error(`一コマに ${words} かかります`);
         return words;
+      };
+      const reopen = async (files: Record<string, string>) => {
+        await app.open(new MemoryFolder('p', files));
+        await until('flow が開きません', () => root.querySelector('.window[aria-label="tone.tone"]') !== null);
       };
       await discard(app, root);
       find('header button', '画面の見本').click();
       await until('見本が開きません', () => root.querySelector('.window[aria-label="tone.tone"]') !== null);
       const files = Object.fromEntries(['onsa.toml', 'tone.onsa', 'tone_face.onsa', 'hand.onsa', 'knob.onsa', 'pen.onsa'].map((path) => [path, app.source(path)!]));
-      find('.window.front > .bar [role=tab]', 'GUI').click();
-      const plain = await cost();
-      await app.open(new MemoryFolder('p', { ...files, ...manyPoints(files) }));
-      await until('flow が開きません', () => root.querySelector('.window[aria-label="tone.tone"]') !== null);
-      find('.window.front > .bar [role=tab]', 'GUI').click();
-      const dense = await cost();
-      return `見本の画面は ${plain}、4096 点の折れ線を足すと ${dense}（一コマごと、60 fps なら合わせて 16.7 ms まで）`;
+      const early = await cost(128, 0, 60);
+      await reopen({ ...files, ...manyPoints(files) });
+      const dense = await cost(128 + 4096, 240, 120);
+      await reopen(files);
+      const plain = await cost(128, 240, 120);
+      return `一コマごとに、見本の画面は ${plain}、4096 点の折れ線を足すと ${dense}（60 fps なら合わせて 16.7 ms まで）。開いてすぐの 60 コマは、見本で ${early}`;
     }],
   ];
 }

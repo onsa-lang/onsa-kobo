@@ -54,4 +54,5 @@ pub flow tone_face(touch: U32 at event, now: tone.Params at param, wave: [F32; 1
 
 - 配列や struct のつまみ、32 個ほどのつまみの画面。書いたのは、つまみ一つの画面だけ。
 - C とプラグインの窓。前の検討では、平らな形の画面が C と `.wasm` でビットまで同じだった。
-- 利用者の Mac では動いた（2026-12-24）。細かい確かめ（`?check`）は、クラウドの Node と WebKit で通した所まで。
+
+動かした所: 利用者の Mac の Chrome 159（2026-12-24、`?check` の全ての行が通った）と、クラウドの Node と WebKit。

@@ -219,6 +219,7 @@ test('it is on the GUI face, over the knobs from the table, and both show one va
   const dial = page.find('.knob[data-id=cutoff] .dial');
   assert.equal(slider.getAttribute('aria-label'), '明るさ');
   assert.equal(slider.getAttribute('aria-valuetext'), '600 Hz');
+  assert.equal(page.app.screenTimes!.points, 128);
   assert.equal(page.root.querySelectorAll('.knob').length, 3);
 
   // Folded, and it says what is only in there. It stays as the hand left it when the code changes.

@@ -14,7 +14,8 @@ const FORMAT = 1;
 const LENGTHS = [0, 6, 6, 8, 6, 5, 6, 3];
 const HEAD = 4;
 
-export interface Spent { frames: number; flow: number; drawn: number; drawing: number }
+/** `points`: of the lines in the picture that was drawn last. */
+export interface Spent { frames: number; flow: number; drawn: number; drawing: number; points: number }
 
 export interface ScreenView {
   element: HTMLElement;
@@ -37,7 +38,7 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
   /** What the paper shows: the words, and what else it was drawn with. */
   let last = new Float32Array(0);
   let look = '';
-  const spent: Spent = { frames: 0, flow: 0, drawn: 0, drawing: 0 };
+  const spent: Spent = { frames: 0, flow: 0, drawn: 0, drawing: 0, points: 0 };
 
   // ---- the hand ----
   let finger: number | undefined;
@@ -106,6 +107,7 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
     look = now;
     last = words.slice();
     spent.drawn++;
+    spent.points = 0;
     set(canvas, { style: `width: ${size[0]}px; aspect-ratio: ${size[0]} / ${size[1]}` });
     if (pen && fine > 0) {
       Object.assign(canvas, { width: Math.round(size[0] * fine), height: Math.round(size[1] * fine) });
@@ -120,6 +122,7 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
       // One that had no room was left out.
       if (length === 0 || at + length > words.length) break;
       if (op === 7) {
+        spent.points += words[at + 2]!;
         if (pen) path(pen, colours[words[at + 1]!] ?? colours[1]!, words, at + 3, at + length);
         at += length;
         continue;
