@@ -162,7 +162,7 @@ export class Live {
     const { shapes, files, diagnostics, failure } = this.check;
     const shape = shapes.find((s) => s.path === flow);
     if (!shape || diagnostics.length > 0 || failure !== undefined) return undefined;
-    return withKnobs(shape, shapes, files, this.#held?.refused.has(flow) ? undefined : this.#held);
+    return { ...withKnobs(shape, shapes, files, this.#held?.refused.has(flow) ? undefined : this.#held), shapes };
   }
 
   #shown(): FlowWindow[] {

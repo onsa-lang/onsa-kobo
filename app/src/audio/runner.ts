@@ -56,6 +56,9 @@ export class FlowRunner {
   #eventCount = 0;
   #eventsOut = 0;
   #args: number[] = [];
+  #io: { list: Channel[]; pointers: number; direct: boolean; arg: number }[];
+  /** The frame of the buffers where a call begins. */
+  #begin = 0;
   #argParams: number;
   #argEventsLen: number;
   #argFrames: number;
@@ -103,11 +106,12 @@ export class FlowRunner {
     this.#events = base + events;
     this.#eventsOut = base + eventsOut;
     const place = (io: typeof input) => {
+      io.pointers += base;
       io.list.forEach((c, i) => {
         c.at += base;
-        this.#view.setUint32(base + io.pointers + 4 * i, c.at, true);
+        this.#view.setUint32(io.pointers + 4 * i, c.at, true);
       });
-      return io.direct ? io.list[0]!.at : base + io.pointers;
+      return io.direct ? io.list[0]!.at : io.pointers;
     };
     const inputArg = place(input);
     const outputArg = place(output);
@@ -144,6 +148,7 @@ export class FlowRunner {
     }
     this.#process = call('process');
     this.#args = list(table.process);
+    this.#io = [{ ...input, arg: table.process.indexOf('input') }, { ...output, arg: out ? -1 : table.process.indexOf('output') }];
     this.#argParams = table.process.indexOf('params');
     this.#argEventsLen = table.process.indexOf('events_len');
     this.#argFrames = table.process.indexOf('frames');
@@ -187,15 +192,34 @@ export class FlowRunner {
     }
   }
 
-  /** Computes one block. False after a panic: the outputs are then 0. */
-  process(frames: number): boolean {
+  /**
+   * Computes one block. False after a panic: the outputs are then 0. A block may be computed in pieces, for who looks
+   * into the state between them: `from` is the frame of the block where this one begins.
+   */
+  process(frames: number, from = 0): boolean {
     const args = this.#args;
+    if (from !== this.#begin) this.#goTo(from);
     if (this.#argParams >= 0) args[this.#argParams] = this.#changed ? this.#params : 0;
     if (this.#argEventsLen >= 0) args[this.#argEventsLen] = this.#eventCount;
     args[this.#argFrames] = frames;
     this.#changed = false;
     this.#eventCount = 0;
     return this.#process(...args) === 0;
+  }
+
+  #goTo(frame: number): void {
+    this.#begin = frame;
+    for (const { list, pointers, direct, arg } of this.#io) {
+      if (arg < 0) continue;
+      if (direct) this.#args[arg] = list[0]!.at + frame * SIZES[list[0]!.ty]!;
+      else for (let i = 0; i < list.length; i++) this.#view.setUint32(pointers + 4 * i, list[i]!.at + frame * SIZES[list[i]!.ty]!, true);
+    }
+  }
+
+  /** What stands in the state, at a place that the compiler gave (`Reading`). */
+  peek(ty: string, offset: number): number {
+    const at = this.#state + offset;
+    return ty === 'F32' ? this.#floats[at / 4]! : read(this.#view, ty, at);
   }
 
   /** What the last panic of this `.wasm` wrote down. */
@@ -238,6 +262,8 @@ function read(view: DataView, ty: string, at: number): number {
     case 'I32': return view.getInt32(at, true);
     case 'U8': case 'Bool': return view.getUint8(at);
     case 'U16': return view.getUint16(at, true);
+    case 'I64': return Number(view.getBigInt64(at, true));
+    case 'U64': return Number(view.getBigUint64(at, true));
     default: return view.getUint32(at, true);
   }
 }

@@ -13,6 +13,8 @@ export class NodeAudio implements Audio {
   readonly sounds: Sound[] = [];
   /** What each `swap` took along. */
   readonly along: (Along | undefined)[] = [];
+  /** How many values are looked at, as asked last. */
+  looked = 0;
   /** A swap waits for the next block, and for the end of the fade of the one before. When false, a test gives these blocks with `render`. */
   goesOn = true;
   #worker: Worker;
@@ -45,6 +47,10 @@ export class NodeAudio implements Audio {
     return {
       ...voice,
       get knobs() { return voice.knobs; },
+      read: (readings, seen) => {
+        this.looked = readings.length;
+        voice.read(readings, seen);
+      },
       swap: async (next, along) => {
         this.sounds.push(next);
         this.along.push(along);

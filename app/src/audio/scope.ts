@@ -16,6 +16,8 @@ export class Scope {
   /** Samples since one was over 1, and since one was no number. */
   #over = Infinity;
   #broken = Infinity;
+  /** The newest one, also when it is no number. */
+  last = 0;
   /** The highest peak, which falls slowly. 1 is the most that a speaker takes. */
   level = 0;
 
@@ -37,16 +39,17 @@ export class Scope {
       this.#over = size > 1 && !broken ? 0 : this.#over + 1;
       if (!broken && size > peak) peak = size;
     }
+    if (samples.length > 0) this.last = samples[samples.length - 1]!;
     this.level = Math.max(peak, this.level * 10 ** (-FALL * samples.length / this.#rate / 20));
   }
 
   /**
    * The lowest and the highest value of each column, for a line `columns` wide that shows `span` samples. It begins
-   * where the signal goes up through its middle, so that a steady tone stands still.
+   * where the signal goes up through its middle, so that a steady tone stands still. `moving`: it ends at the newest one.
    */
-  trace(columns: number, span: number): { low: Float32Array; high: Float32Array } {
+  trace(columns: number, span: number, moving = false): { low: Float32Array; high: Float32Array } {
     const [low, high] = [new Float32Array(columns), new Float32Array(columns)];
-    const from = this.#begin(Math.min(span, KEPT / 2));
+    const from = moving ? this.#count - span - 1 : this.#begin(Math.min(span, KEPT / 2));
     for (let c = 0; c < columns; c++) {
       // One more than its own, so that the columns meet.
       const [a, b] = [Math.floor(c * span / columns), Math.max(Math.floor((c + 1) * span / columns), Math.floor(c * span / columns) + 1)];
@@ -63,7 +66,9 @@ export class Scope {
   }
 
   #at(index: number): number {
-    return index < 0 || index >= this.#count ? 0 : this.#ring[index % KEPT]!;
+    // Before the first one it stood where that one is, so that a line does not begin with a step.
+    const at = Math.max(index, 0);
+    return at >= this.#count ? 0 : this.#ring[at % KEPT]!;
   }
 
   /** The newest place to begin at, with `span` samples after it. */

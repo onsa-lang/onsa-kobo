@@ -3,6 +3,7 @@
 import type { FlowTable, Knob } from '../audio/table.ts';
 import type { StateMap } from '../compiler/protocol.ts';
 import type { Signal } from '../audio/signals.ts';
+import type { Reading } from '../audio/watching.ts';
 
 export interface Host {
   files: Files;
@@ -80,6 +81,12 @@ export interface Playing {
   rename(table: FlowTable): void;
   /** Tells what it puts out, a few milliseconds at a time: one list for each side that is heard. Without `heard` it stops telling. */
   watch(heard: ((sides: readonly Float32Array[]) => void) | undefined): void;
+  /**
+   * Looks into the state at these places, which are of the version that sounds, until the next `read` or the next
+   * version. `seen` hears for each place what came since the last time, or `undefined` while it was never computed.
+   * `fine`: what changes with each sample has all of its samples. Else the flow takes too long for that.
+   */
+  read(readings: readonly Reading[], seen: (values: (Float32Array | undefined)[], fine: boolean) => void): void;
   /** Fades out, then ends. */
   stop(): void;
 }

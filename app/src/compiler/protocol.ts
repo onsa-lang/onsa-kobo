@@ -8,7 +8,7 @@ export type Query =
   | { cmd: 'check'; files: Tree; flows?: boolean }
   | { cmd: 'fmt'; files: Tree; path: string }
   | { cmd: 'interface'; files: Tree }
-  | { cmd: 'audition'; files: Tree; flow: string }
+  | { cmd: 'audition'; files: Tree; flow: string; probes?: boolean }
   | { cmd: 'map'; old: Plan; new: Plan }
   | { cmd: 'lsp'; files: Tree; message: object }
   | { cmd: 'build'; files: Tree; target: string; html?: boolean }
@@ -27,6 +27,8 @@ export interface Answer {
   messages?: { result?: unknown }[];
   /** Of `audition`. */
   plan?: Plan;
+  /** Of `audition` with `probes`: where each type of state has its signals. The first is that of the flow itself. */
+  probes?: ProbeBody[];
   /** `null`: nothing of the old state can go into the new one. */
   map?: StateMap | null;
   /** What `flows` of `check` asks for. `shapesOf` makes of it what the app works with. */
@@ -35,6 +37,33 @@ export interface Answer {
 
 /** Where a build keeps its state. Only `id` may be read; the rest goes back to the compiler as it came. */
 export interface Plan { id: string }
+
+/** The signals and the parts of a flow in its state. All places are bytes from where that state begins. */
+export interface ProbeBody {
+  signals: ProbeSignal[];
+  /** `body` is the number of its own table. `replicas` of a `par~`: how many, and the bytes from one to the next. */
+  parts: { name: string; body: number; offset: number; replicas: [number, number] | null }[];
+}
+export interface ProbeSignal {
+  names: string[];
+  ty: string;
+  /** As `clock` of a port, or `constant`. */
+  stage: string;
+  span: Span;
+  /** These are absent when it has no value to be seen. */
+  offset?: number;
+  /** A byte that says whether it was ever computed. */
+  mark?: number;
+  /** The first is the whole; the others are in it, by their numbers. */
+  shape?: ProbeNode[];
+}
+/** `Array` and `Burst`: how many, the bytes from one to the next, and what each is. A burst is one after another in time. */
+export type ProbeNode =
+  | 'Enum' | 'Char' | 'Unit'
+  | { Leaf: 'Bool' | { Int: string } | { Float: string } }
+  | { Fields: [string, number, number][] }
+  | { Array: [number, number, number] }
+  | { Burst: [number, number, number] };
 
 /** How the state of one build goes into another. The rest of it is for `moveState` alone. */
 export interface StateMap {

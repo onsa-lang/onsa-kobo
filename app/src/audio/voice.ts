@@ -7,6 +7,7 @@ import type { Signal } from './signals.ts';
 import { SILENCE } from './signals.ts';
 import type { FlowTable } from './table.ts';
 import { readKnobs } from './table.ts';
+import type { Reading, Seen } from './watching.ts';
 
 export interface VoiceOptions {
   module: WebAssembly.Module;
@@ -25,10 +26,12 @@ export type ToVoice =
   | { type: 'swap'; to: VoiceOptions; along: Along | undefined }
   | { type: 'rename'; table: FlowTable }
   | { type: 'watch'; on: boolean }
+  | { type: 'read'; serial: number; readings: readonly Reading[] }
   | { type: 'stop' };
 
 export type FromVoice =
   | { type: 'heard'; sides: Float32Array[] }
+  | { type: 'seen'; serial: number; fine: boolean } & Seen
   | { type: 'swapped'; moved: boolean }
   | { type: 'refused'; panic: RawPanic }
   | { type: 'ended'; panic?: RawPanic };
@@ -47,6 +50,8 @@ export async function openVoice(
   const { port, close } = connect(optionsOf(sound));
   let over = false;
   let watcher: ((sides: readonly Float32Array[]) => void) | undefined;
+  let reader: Parameters<Playing['read']>[1] | undefined;
+  let serial = 0;
   let swapped: ((done: Swapped) => void) | undefined;
   const answer = (done: Swapped) => {
     swapped?.(done);
@@ -55,6 +60,7 @@ export async function openVoice(
   const ended = new Promise<Panic | undefined>((resolve) => {
     port.onmessage = ({ data }) => {
       if (data.type === 'heard') return watcher?.(data.sides);
+      if (data.type === 'seen') return data.serial === serial ? reader?.(Array.from(data.known, (known, i) => (known ? data.values.subarray(data.begins[i], data.begins[i + 1]) : undefined)), data.fine) : undefined;
       if (data.type === 'swapped') return answer({ how: data.moved ? 'moved' : 'anew' });
       if (data.type === 'refused') return answer({ how: 'refused', panic: decode(data.panic) });
       over = true;
@@ -81,6 +87,10 @@ export async function openVoice(
     watch(heard) {
       watcher = heard;
       port.postMessage({ type: 'watch', on: heard !== undefined });
+    },
+    read(readings, seen) {
+      reader = seen;
+      port.postMessage({ type: 'read', serial: ++serial, readings });
     },
     stop: () => port.postMessage({ type: 'stop' }),
   };

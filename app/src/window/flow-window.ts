@@ -2,7 +2,7 @@
 // going from one face to the other changes nothing here (KT-8). There may be many of these at a time.
 import type { Panic, Playing, Audio, Sound } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
-import type { Plan, Tree } from '../compiler/protocol.ts';
+import type { FlowShape, Plan, Tree } from '../compiler/protocol.ts';
 import type { Heard, Held, PartKnob } from '../wiring/knobs.ts';
 import { isPart } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
@@ -11,6 +11,9 @@ import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
 import { Scope } from '../audio/scope.ts';
 import { unplayable } from '../audio/runner.ts';
+import type { Reading } from '../audio/watching.ts';
+import type { Inside, Want } from '../wiring/probes.ts';
+import { insideOf, keyOf, readingOf } from '../wiring/probes.ts';
 
 interface Built {
   wasm: Uint8Array;
@@ -20,6 +23,19 @@ interface Built {
   plan: Plan | undefined;
   /** The ids of the parts whose knobs are in it, in order. */
   parts: string;
+  /** Where its signals are, when it was built to be looked into. */
+  inside: Inside | undefined;
+}
+
+/** A number inside of the flow, as it was seen last. */
+export interface Glimpse {
+  scope: Scope;
+  /** It was never computed. */
+  unknown: boolean;
+  /** The scope has every sample. Else only one now and then. */
+  fine: boolean;
+  /** Values in a second. */
+  rate: number;
 }
 
 /** What the sound did not take along into its new version. */
@@ -29,7 +45,10 @@ export interface Anew {
 }
 
 /** What a window builds: the sources, with the knobs of the parts in them (src/wiring/knobs.ts). */
-export type Source = Heard;
+export type Source = Heard & {
+  /** Of the same sources. Without them nobody can look into the flow. */
+  shapes?: readonly FlowShape[];
+};
 
 export type WindowFace = 'code' | 'diagram' | 'gui';
 
@@ -45,6 +64,10 @@ export class FlowWindow {
   /** The number of the code that is an input in the newest build. */
   #held: Held | undefined;
   #from: Tree | undefined;
+  /** The newest build was asked for to be looked into. */
+  #open = false;
+  /** Sources that cannot be built so: the signals take room in the state. */
+  #shut: Tree | undefined;
   #values = new Map<string, number>();
   #signals = new Map<string, Signal>();
   #built: Built | undefined;
@@ -53,11 +76,16 @@ export class FlowWindow {
   #wanted = false;
   #building: Promise<void> | undefined;
   #stale = false;
+  /** Which of two versions sounds is not known. */
+  #swapping = false;
   #heard = new Set<() => void>();
   #watched = false;
   #rate = 48000;
   /** What it puts out, for the eye: one for each side. Empty while it does not sound or nobody watches. */
   scopes: readonly Scope[] = [];
+  #wants = new Map<string, Want>();
+  /** What `look` asked for, by `keyOf`, when what sounds has it. */
+  glimpses: ReadonlyMap<string, Glimpse> = new Map();
   /** Why there is no sound or no new build. */
   problem: string | undefined;
   panic: Panic | undefined;
@@ -83,6 +111,8 @@ export class FlowWindow {
   get wanted(): boolean { return this.#wanted; }
   get watched(): boolean { return this.#watched; }
   get sounding(): boolean { return this.#playing !== undefined; }
+  /** The signals of what sounds. */
+  get inside(): Inside | undefined { return this.#playing?.built.inside; }
 
   /** The knob of a part (`partId`), when the code has a number for it. */
   part(id: string): Knob | undefined {
@@ -153,11 +183,48 @@ export class FlowWindow {
   watch(on: boolean): void {
     if (on === this.#watched) return;
     this.#watched = on;
-    if (this.#playing) this.#look(this.#playing.voice);
+    if (this.#playing) this.#hearOut(this.#playing.voice);
     this.#tell();
+    // The signals stay in the state only in a build that was asked for it.
+    if (this.#wanted) void this.rebuild();
   }
 
-  #look(voice: Playing): void {
+  /** The numbers inside of it that are to be seen from now on. */
+  look(wants: readonly Want[]): void {
+    const next = new Map(wants.map((w) => [keyOf(w), w]));
+    if (next.size === this.#wants.size && [...next.keys()].every((k) => this.#wants.has(k))) return;
+    this.#wants = next;
+    this.#lookIn();
+  }
+
+  /** Tells the voice where to read. The places are of the version that sounds, so this is done anew for each. */
+  #lookIn(): void {
+    if (!this.#playing || this.#swapping) return;
+    const { voice, built: { inside } } = this.#playing;
+    const found = !inside ? [] : [...this.#wants].flatMap(([key, want]): [string, Reading][] => {
+      const reading = readingOf(inside, want);
+      return reading ? [[key, reading]] : [];
+    });
+    if (found.length === 0 && this.glimpses.size === 0) return;
+    const now = new Map(found.map(([key, { fine, count }]) => {
+      const rate = fine ? this.#rate * count : this.#rate / 128;
+      const before = this.glimpses.get(key);
+      return [key, before?.rate === rate ? before : { scope: new Scope(rate), unknown: true, fine, rate }];
+    }));
+    this.glimpses = now;
+    voice.read(found.map(([, reading]) => reading), (values, fine) => {
+      if (this.#playing?.voice !== voice) return;
+      found.forEach(([key, reading], i) => {
+        const glimpse = now.get(key)!;
+        const list = values[i];
+        glimpse.unknown = list === undefined;
+        glimpse.fine = reading.fine && fine;
+        if (list) glimpse.scope.take(list);
+      });
+    });
+  }
+
+  #hearOut(voice: Playing): void {
     this.scopes = [];
     voice.watch(!this.#watched ? undefined : (sides) => {
       if (this.#playing?.voice !== voice) return;
@@ -188,6 +255,7 @@ export class FlowWindow {
     this.#playing?.voice.stop();
     this.#playing = undefined;
     this.scopes = [];
+    this.glimpses = new Map();
     this.#tell();
   }
 
@@ -200,19 +268,25 @@ export class FlowWindow {
     return this.#building ??= this.#build().finally(() => { this.#building = undefined; });
   }
 
+  /** Whether a build of these sources is to be looked into: only while it sounds and is watched. */
+  #opens(files: Tree): boolean {
+    return this.#watched && this.#wanted && !(this.#shut && sameTree(this.#shut, files));
+  }
+
   async #build(): Promise<void> {
     while (this.#stale) {
       this.#stale = false;
       const source = await this.#source();
       const { files, parts, held } = source;
+      const open = this.#opens(files);
       if (this.#stale) continue;
       this.adopt(parts);
       this.#held = held?.of;
-      if (this.#built && this.#from && sameTree(this.#from, files) && (!this.#wanted || this.#playing)) {
+      if (this.#built && this.#from && sameTree(this.#from, files) && open === this.#open && (!this.#wanted || this.#playing)) {
         this.#tell();
         continue;
       }
-      const answer = await this.#compiler.request({ cmd: 'audition', files, flow: this.flow });
+      const answer = await this.#compiler.request({ cmd: 'audition', files, flow: this.flow, ...(open && { probes: true }) });
       if (this.#stale) continue;
       const [wasm] = Object.values(answer.files ?? {});
       if (!wasm && held) {
@@ -221,10 +295,17 @@ export class FlowWindow {
         this.#stale = true;
         continue;
       }
+      if (!wasm && open) {
+        this.#shut = files;
+        this.#stale = true;
+        continue;
+      }
       try {
         this.#from = wasm && files;
+        this.#open = open;
         if (wasm) {
-          await this.#take(wasm, answer.plan, source);
+          await this.#take(wasm, answer.plan, source, answer.probes && insideOf(answer.probes, source.shapes ?? []));
+          this.#lookIn();
         } else {
           this.problem = answer.diagnostics ? '誤りがあるので、鳴らせる形にできません' : answer.error ?? `終了コード ${answer.exit}`;
           // Nothing sounds and nothing will: the button goes back.
@@ -238,7 +319,7 @@ export class FlowWindow {
     }
   }
 
-  async #take(wasm: Uint8Array, plan: Plan | undefined, { parts: own, held }: Source): Promise<void> {
+  async #take(wasm: Uint8Array, plan: Plan | undefined, { parts: own, held }: Source, inside: Inside | undefined): Promise<void> {
     /** By the ids in the build. */
     const ids = new Map([...own.map((p) => [p.built, p.id] as const), ...(held ? [[held.built, held.of.id] as const] : [])]);
     const parts = [...ids.values()].join();
@@ -248,7 +329,7 @@ export class FlowWindow {
       if (!table) throw new Error('この .wasm には flow がありません');
       for (const { param } of table.params?.fields ?? []) if (param) param.id = ids.get(param.id) ?? param.id;
       const playing = this.#playing;
-      this.#built = { wasm, module, table, knobs: readKnobs(table), plan, parts };
+      this.#built = { wasm, module, table, knobs: readKnobs(table), plan, parts, inside };
       if (playing && sameCode(playing.built.wasm, wasm)) {
         // A box has another name, and its knobs with it. The sound itself need not hear of it.
         playing.built = this.#built;
@@ -260,6 +341,7 @@ export class FlowWindow {
     } else {
       // The same to the ear, but a box may have another name, by which the next version finds its state.
       this.#built.plan = plan;
+      this.#built.inside = inside;
     }
     const built = this.#built;
     this.problem = unplayable(built.table);
@@ -269,6 +351,8 @@ export class FlowWindow {
     }
     const old = this.#playing;
     if (!this.#wanted || old?.built === built) return;
+    // It was asked for before it was to be played. `play` asks for the one to be looked into.
+    if (!old && !this.#open && this.#opens(this.#from!)) return;
     if (old) return this.#swap(old, built);
     this.anew = undefined;
     const voice = await this.#audio.play(this.#soundOf(built));
@@ -277,11 +361,12 @@ export class FlowWindow {
     for (const knob of built.knobs) voice.set(knob.id, this.value(knob));
     for (const [input, signal] of this.#signals) voice.signal(input, signal);
     this.#playing = { voice, built };
-    if (this.#watched) this.#look(voice);
+    if (this.#watched) this.#hearOut(voice);
     void voice.ended.then((panic) => {
       if (this.#playing?.voice !== voice) return;
       this.#playing = undefined;
       this.scopes = [];
+      this.glimpses = new Map();
       this.#wanted = false;
       this.panic = panic;
       this.#tell();
@@ -300,7 +385,9 @@ export class FlowWindow {
     const lost = old && plan && map && map.init.length > 0 ? (await mapOf(plan, old))?.init : [];
     // Stopped while the compiler was asked. When it is to sound again, that has begun anew.
     if (this.#playing !== playing) return;
+    this.#swapping = true;
     const done = await playing.voice.swap(this.#soundOf(built), old && plan && map ? { from: old.id, to: plan.id, map } : undefined);
+    this.#swapping = false;
     if (done.how === 'ended' || this.#playing !== playing) return;
     if (done.how === 'refused') {
       const { message, file, line } = done.panic;
