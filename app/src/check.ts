@@ -1,4 +1,4 @@
-// The way through stages 1 and 2 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22). The tests
+// The way through stages 1 to 3 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -10,12 +10,16 @@ import { Project } from './project/project.ts';
 
 let context: AudioContext | undefined;
 let ear: AnalyserNode | undefined;
+/** The last 0.3 to 0.7 seconds, with every sample. */
+let tape: AnalyserNode | undefined;
 
 /** The page's own host, with an ear on the voices. The volume is behind it and changes nothing here. */
 export const host = browserHost((made) => {
   if (!ear) {
     context = made;
     ear = new AnalyserNode(made, { fftSize: 256 });
+    tape = new AnalyserNode(made, { fftSize: 32768 });
+    ear.connect(tape);
   }
   return ear;
 });
@@ -25,6 +29,13 @@ function loudness(): number {
   const samples = new Float32Array(ear.fftSize);
   ear.getFloatTimeDomainData(samples);
   return samples.reduce((p, v) => Math.max(p, Math.abs(v)), 0);
+}
+
+/** How often the output had nothing to play, because a block came too late. `undefined`: this browser does not say. */
+function late(): number | undefined {
+  // By its name in the draft of the standard, and the one that Chrome had first.
+  const { playbackStats, playoutStats } = context as unknown as { playbackStats?: { underrunEvents?: number }; playoutStats?: { fallbackFramesEvents?: number } };
+  return playbackStats?.underrunEvents ?? playoutStats?.fallbackFramesEvents;
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,7 +90,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほどと、最後に鍵盤の音が一つ鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、最後にもう一度鍵盤の音が鳴ります。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -557,6 +568,95 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       if (top < 0 || bottom > innerHeight) throw new Error('この窓が、画面からはみ出しています');
       await app.save();
       return `足してから箱が出るまで ${ms(made)}`;
+    }],
+    ['鳴らしたままコードを直すと、途切れず、プチッとも鳴らずに変わる', async () => {
+      const song = (level: string, hz = '1000.0', more = '') => `use std.math.{floor, sin}
+
+pub flow tone(hz: F32 at sample) -> F32 at sample {
+  let p = prev~(^q)
+  let q = p + hz / sample_rate() - floor(p + hz / sample_rate())
+  sin(2.0 * F32.PI * p)
+}
+
+@export
+pub flow song() -> F32 at sample {
+${more}  let osc = tone~(${hz} * 1.0)
+  (${level} * 1.0) * osc
+}
+`;
+      const folder = new MemoryFolder('p', { 'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n', 'main.onsa': song('0.2') });
+      await app.open(folder);
+      find('.play').click();
+      await until('音が出ません', () => loudness() > 0.15);
+      // Until the beginning is off the tape.
+      await pause(1000);
+      const samples = new Float32Array(tape!.fftSize);
+      let [rough, silent] = [0, 0];
+      const hear = () => {
+        tape!.getFloatTimeDomainData(samples);
+        let still = 0;
+        for (let i = 3; i < samples.length; i++) {
+          // Next to nothing in a sine, and three times a step in it.
+          rough = Math.max(rough, Math.abs(samples[i]! - 3 * samples[i - 1]! + 3 * samples[i - 2]! - samples[i - 3]!));
+          still = Math.abs(samples[i]!) < 1e-6 ? still + 1 : 0;
+          silent = Math.max(silent, still);
+        }
+      };
+      const before = late();
+      const more = '  let more = tone~(300.0)\n  let _ = more\n';
+      const texts: [string, (() => boolean)?][] = [
+        [song('0.4'), () => loudness() > 0.35], [song('0.4', '1000.0', more)], [song('0.4', '1300.0', more)], [song('0.2', '1300.0'), () => loudness() < 0.25],
+        [song('0.4', '1000.0', more), () => loudness() > 0.35], [song('0.2'), () => loudness() < 0.25],
+      ];
+      const times: number[] = [];
+      for (const [text, heard] of texts) {
+        // As another editor writes it. The save says that it is to be heard now.
+        folder.files.set('main.onsa', text);
+        await app.refresh();
+        const from = performance.now();
+        await app.save();
+        if (heard) {
+          await until('直した音になりません', heard);
+          times.push(performance.now() - from);
+        }
+        for (let i = 0; i < 6; i++) {
+          await pause(100);
+          hear();
+        }
+      }
+      const after = late();
+      find('.play').click();
+      await until('音が止まりません', () => loudness() === 0);
+      if (silent > 8) throw new Error(`${silent} サンプルの間、音がありませんでした`);
+      if (rough > 0.02) throw new Error(`音に段がありました（${rough.toFixed(3)}）`);
+      const lost = before === undefined || after === undefined ? 'ブラウザが値を返さず不明' : `${after - before} 回`;
+      return `${texts.length} 回直した。保存から音が変わるまで ${times.map((t) => t.toFixed(0)).join('、')} ms、段 ${rough.toFixed(4)}、音が間に合わなかったのは ${lost}`;
+    }],
+    ['鍵盤を押したまま部品を直しても、音が続く', async () => {
+      find('header button', '見本').click();
+      await until('見本が開きません', () => root.querySelector('.window[aria-label="echo.echo"]') !== null);
+      const folder = new MemoryFolder('p', Object.fromEntries(['onsa.toml', 'parts.onsa', 'keys.onsa'].map((path) => [path, app.source(path)!])));
+      await app.open(folder);
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      await until('鍵盤が出ません', () => front('.key') !== null);
+      find('.play').click();
+      await until('鳴りません', () => find('.play').classList.contains('on'));
+      const press = (type: string) => find('.window.front .gui-face').dispatchEvent(new KeyboardEvent(type, { key: 'a', code: 'KeyA', bubbles: true, cancelable: true }));
+      press('keydown');
+      await until('鍵盤を押しても鳴りません', () => loudness() > 0.05);
+      const parts = folder.files.get('parts.onsa')!;
+      folder.files.set('parts.onsa', parts.replace('2.0 * phase - 1.0', '1.2 * phase - 0.6'));
+      await app.refresh();
+      await app.save();
+      let least = Infinity;
+      for (const end = performance.now() + 1500; performance.now() < end; await pause(5)) least = Math.min(least, loudness());
+      const down = front('.key.down') !== null;
+      press('keyup');
+      const gone = await until('鍵を離しても、音が消えません', () => loudness() < 0.001);
+      find('.play').click();
+      if (!down) throw new Error('直した時に、鍵が離れました');
+      if (least < 0.005) throw new Error('音が途切れました');
+      return `離してから消えるまで ${ms(gone)}`;
     }],
   ];
 }
