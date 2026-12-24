@@ -4,8 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 
 const src = new URL('../src/', import.meta.url);
-/** They make the page, or are the joints to the browser. */
-const FREE = /^(?:ui\/|main\.ts$|check\.ts$)/;
+/** They make the page, or are the joints to the browser. The trial is a page of its own. */
+const FREE = /^(?:ui\/|trial\/|main\.ts$|check\.ts$)/;
 const JOINTS = /^(?:host\/(?:browser|remember)|compiler\/worker|audio\/worklet)\.ts$/;
 const SCREEN = /\b(?:document|localStorage|navigator|globalThis|requestAnimationFrame|(?:HTML|SVG)\w*Element|(?:Pointer|Keyboard|Mouse|Wheel|Focus)?Event|DOMRect|ResizeObserver)\b/;
 
