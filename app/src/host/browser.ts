@@ -243,7 +243,8 @@ class PageAudio implements Audio {
     for (const node of this.#ways) node.disconnect();
     this.#ways = [];
     if (left === 0 && right === 1) {
-      destination.channelCount = Math.min(2, destination.maxChannelCount);
+      // With no outlet at all it is 0, and then no count can be set.
+      if (destination.maxChannelCount > 0) destination.channelCount = Math.min(2, destination.maxChannelCount);
       destination.channelInterpretation = 'speakers';
       this.#voices!.connect(destination);
       return;
