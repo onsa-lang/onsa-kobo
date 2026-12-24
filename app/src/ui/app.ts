@@ -1,7 +1,7 @@
 // The page: the list of flows and files, the windows on the surface, and the errors.
 import type { CompilerClient } from '../compiler/client.ts';
 import type { CheckResult } from '../compiler/checker.ts';
-import { Checker, DEFAULT_WAIT } from '../compiler/checker.ts';
+import { DEFAULT_WAIT } from '../compiler/checker.ts';
 import { Completer } from '../compiler/complete.ts';
 import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
 import type { Form } from '../compiler/export.ts';
@@ -13,18 +13,15 @@ import { applyFix } from '../project/fixes.ts';
 import type { Mended } from '../project/fixes.ts';
 import type { GridColumn, Placed, Target } from '../project/layout.ts';
 import { LayoutFile, keyOf } from '../project/layout.ts';
-import { KnobFile } from '../project/knob-file.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { MemoryFolder } from '../project/memory.ts';
 import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
-import type { Knob } from '../audio/table.ts';
-import type { Source } from '../window/flow-window.ts';
-import { FlowWindow } from '../window/flow-window.ts';
+import type { FlowWindow } from '../window/flow-window.ts';
+import { Live } from '../window/live.ts';
 import type { Places } from '../wiring/diagram.ts';
 import { NAME } from '../wiring/edit.ts';
 import { childrenIn, emptyFlow } from '../wiring/family.ts';
-import { withDefault, withKnobs } from '../wiring/knobs.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
 import type { Site } from './wiring-face.ts';
@@ -38,8 +35,6 @@ import { codeShown, fileView, flowView } from './window-view.ts';
 const WAIT_KEY = 'onsa-kobo.wait';
 const VOLUME_KEY = 'onsa-kobo.volume';
 const VIM_KEY = 'onsa-kobo.vim';
-/** Milliseconds from the last change to the change of the sound. Longer than the wait for the errors, so that a half-written flow is not heard (KD-17). */
-const SOUND_WAIT = 2000;
 
 /** What the page reads from the server beside the compiler. */
 export interface Shelf {
@@ -57,23 +52,16 @@ export class App {
   #vim = kept(VIM_KEY) === 1;
 
   #project: Project | undefined;
-  #checker: Checker;
-  #check: CheckResult = { diagnostics: [], flows: [], shapes: [], failure: undefined, files: {}, took: 0 };
-  /** By flow: the values of the knobs stay when a window is closed and opened again. */
-  #models = new Map<string, FlowWindow>();
+  /** The checks and the sound. */
+  #live: Live;
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
-  #knobs: KnobFile | undefined;
   /** Where the closed windows were, for as long as the project is open. */
   #left = new Map<string, Placed>();
   /** By flow: those that it calls. */
   #children = new Map<string, string[]>();
   #hues = new Map<string, number>();
-  #changed = 0;
-  #swap: ReturnType<typeof setTimeout> | undefined;
-  /** Counts the texts and their checks: what was begun for an older one is not gone on with. */
-  #round = 0;
   /** Changes of several files that go together. */
   #joint = new Joint();
   /** The last fix that changed several files, while they are as it left them. */
@@ -100,8 +88,12 @@ export class App {
     this.#shelf = shelf;
     // Without it the words of std are missing, and nothing else.
     void shelf.std().then((std) => { this.#completer.std = std; }, console.error);
-    this.#checker = new Checker(compiler, () => this.#project?.tree() ?? {}, (result) => this.#checked(result));
-    this.#checker.wait = storedWait();
+    this.#live = new Live(compiler, host.audio, {
+      shown: () => this.#shownModels().map((m) => m.flow),
+      checked: (before) => this.#checked(before),
+      recalled: () => this.#say(),
+    });
+    this.#live.wait = storedWait();
 
     const version = h('span', { class: 'version' }, 'コンパイラを読み込んでいます');
     void compiler.request({ cmd: 'version' }).then((answer) => {
@@ -149,38 +141,22 @@ export class App {
   async open(folder: Folder): Promise<void> {
     if (this.unsaved && !confirm('保存していない変更があります。捨てて、別のフォルダを開きますか？')) return;
     const project = await Project.open(folder);
-    this.#round++;
     for (const key of [...this.#views.keys()]) this.#close(key);
-    this.#models.clear();
     this.#left.clear();
     this.#hues.clear();
     this.#joint = new Joint();
     this.#setFree(false);
     this.#project = project;
     this.#layout = new LayoutFile(project, () => { if (this.#project === project) this.#arrange(); });
-    this.#knobs = new KnobFile(project, () => {
-      if (this.#project !== project) return;
-      for (const [flow, model] of this.#models) model.recall(this.#knobs!.of(flow));
-      this.#say();
-    });
-    const sources = () => Object.keys(project.tree()).join('\n');
-    let had = sources();
     project.listen((e) => {
       if (this.#project !== project) return;
       if (e.type === 'files') this.#filesChanged();
       else if (this.#mended) this.#say();
       if (e.type === 'text') this.#joint.follow(project, e.path);
-      // Nothing to the compiler: the places of the windows, the knobs, and which files are unsaved.
-      if (e.type === 'text' ? isOwnFile(e.path) : had === (had = sources())) return;
-      this.#round++;
-      this.#changed = performance.now();
-      clearTimeout(this.#swap);
-      this.#checker.changed();
     });
     put(this.#reopen);
     this.#say();
-    this.#checker.reset();
-    await this.#checker.now();
+    await this.#live.open(project);
     if (this.#project !== project) return;
     this.#arrange();
     if (this.#views.size > 0) return;
@@ -189,7 +165,7 @@ export class App {
     const file = this.#check.diagnostics[0]?.span.file ?? project.paths.find((p) => !isOwnFile(p));
     if (flow) this.#open({ flow: flow.path });
     else if (file !== undefined) this.#open({ file });
-    void this.#rebuild(false);
+    void this.#live.rebuild();
   }
 
   get unsaved(): boolean {
@@ -205,7 +181,7 @@ export class App {
 
   /** Milliseconds of the last check, and of the wait before a check. */
   get checkTimes(): { took: number; wait: number } {
-    return { took: this.#check.took, wait: this.#checker.wait };
+    return { took: this.#check.took, wait: this.#live.wait };
   }
 
   async save(): Promise<void> {
@@ -213,8 +189,7 @@ export class App {
     if (!project) return;
     await this.#attempt('保存できません', async () => { await project.save(); });
     // A save says that this is the text to hear.
-    this.#changed = -Infinity;
-    await this.#checker.now();
+    await this.#live.hear();
   }
 
   /** The page has the eyes again: another editor may have written. */
@@ -239,7 +214,7 @@ export class App {
     await this.#attempt('flow を作れません', async () => {
       const path = `${name}.onsa`;
       await this.#project!.create(path, emptyFlow(name));
-      await this.#checker.now();
+      await this.#live.recheck();
       this.#show({ flow: `${name}.${name}` })?.flow?.model.setFace('diagram');
       this.#keepPlaces();
     });
@@ -251,26 +226,20 @@ export class App {
       const windows = this.#windows().filter((w) => fileOf(w) === path);
       const grid = this.#grid();
       await this.#project!.rename(path, to);
+      this.#live.move((flow) => (flowAt(flow).file === path ? moved(flow, to) : flow));
       // The same windows in the same places. The path of a flow has the name of its file in it.
       for (const w of windows) {
-        const flow = w.flow === undefined ? undefined : this.#models.get(w.flow);
         const { flow: _, file: __, ...rest } = w;
         const target: Target = w.flow === undefined ? { file: to } : { flow: moved(w.flow, to) };
-        if (flow && target.flow !== undefined) {
-          this.#models.delete(flow.flow);
-          flow.flow = target.flow;
-          this.#models.set(flow.flow, flow);
-        }
         // Closed, and not only lost.
         this.#left.set(keyOf(w), w);
         this.#open(target, { ...target, ...rest });
       }
-      this.#knobs!.move((flow) => (flowAt(flow).file === path ? moved(flow, to) : flow));
       for (const flow of this.#layout!.drawn) if (flowAt(flow).file === path) this.#layout!.moveBoxes(flow, moved(flow, to));
       if (windows.length === 0) return this.openFile(to);
       const renamed = (t: Target): Target => (fileOf(t) !== path ? t : t.flow === undefined ? { file: to } : { flow: moved(t.flow, to) });
       this.#surface.grid = gridOf(grid.map((c) => ({ ...c, cells: c.cells.map(({ height, ...t }) => ({ ...renamed(t as Target), height })) })));
-      void this.#rebuild(false);
+      void this.#live.rebuild();
       this.#keepPlaces();
     });
   }
@@ -323,7 +292,7 @@ export class App {
       const places = flow?.wiring.places;
       if (path !== undefined && places) boxes[path] = { ...(clean ? {} : this.#layout?.boxes(path)), ...places };
     }
-    this.#layout?.write({ windows: this.#windows(), free: this.#surface.free, grid: this.#grid(), boxes }, (flow) => this.#hasFlow(flow));
+    this.#layout?.write({ windows: this.#windows(), free: this.#surface.free, grid: this.#grid(), boxes }, (flow) => this.#live.has(flow));
     this.#drawFrame();
   }
 
@@ -342,7 +311,7 @@ export class App {
     // While there is no file, or none that can be read, they stand as they do.
     if (this.#layout!.trouble === undefined && this.#project!.file(LAYOUT)) this.#setFree(this.#layout!.free);
     if (this.#layout!.grid.length > 0) this.#surface.grid = gridOf(this.#layout!.grid);
-    void this.#rebuild(false);
+    void this.#live.rebuild();
     this.#say();
   }
 
@@ -375,18 +344,10 @@ export class App {
     return this.#views.get(key);
   }
 
-  /** An error of the syntax can hide a flow from the compiler, so this looks for the words too. */
-  #hasFlow(path: string): boolean {
-    const { file, name } = flowAt(path);
-    const text = this.#project?.file(file)?.text;
-    if (text === undefined) return false;
-    return this.#check.flows.some((f) => f.path === path) || [...text.matchAll(/\bflow\s+(\w+)/g)].some((m) => m[1] === name);
-  }
-
   /** Nothing opens when there is no such flow or file. The caller has the flow built. */
   #open(target: Target, placed?: Placed): boolean {
     const flow = target.flow === undefined ? undefined : flowAt(target.flow);
-    if (flow ? !this.#hasFlow(flow.path) : !this.#project?.file(target.file!)) return false;
+    if (flow ? !this.#live.has(flow.path) : !this.#project?.file(target.file!)) return false;
     const key = keyOf(target);
     const around = {
       format: (path: string) => void this.#format(path),
@@ -403,7 +364,7 @@ export class App {
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
-      const model = this.#model(flow.path);
+      const model = this.#live.model(flow.path);
       if (placed?.face) model.setFace(placed.face);
       const code = this.#pane(flow.file);
       this.#views.set(key, flowView(flow, model, code, new WiringFace(flow.path, model, code, this.#site(flow, code)), around));
@@ -415,30 +376,6 @@ export class App {
     this.#surface.add(key, view.element, placed);
     if (flow && codeShown(view)) view.code.revealFlow(flow.name);
     return true;
-  }
-
-  #model(flow: string): FlowWindow {
-    let model = this.#models.get(flow);
-    if (!model) {
-      const made: FlowWindow = new FlowWindow(flow, this.#compiler, this.#host.audio, () => this.#sourceOf(made.flow));
-      this.#models.set(flow, model = made);
-      made.recall(this.#knobs?.of(flow) ?? {});
-    }
-    return model;
-  }
-
-  /** What a flow is built from: the text that was checked last, for the knobs of its parts are found by the places in it. */
-  async #sourceOf(flow: string): Promise<Source> {
-    const now = this.#project?.tree() ?? {};
-    const old = this.#check.files;
-    if (Object.keys(now).length !== Object.keys(old).length || Object.keys(now).some((p) => now[p] !== old[p])) await this.#checker.now();
-    return this.#heardOf(flow) ?? { files: this.#project?.tree() ?? {}, parts: [] };
-  }
-
-  #heardOf(flow: string): Source | undefined {
-    const { shapes, files, diagnostics, failure } = this.#check;
-    const shape = shapes.find((s) => s.path === flow);
-    return shape && diagnostics.length === 0 && failure === undefined ? withKnobs(shape, shapes, files) : undefined;
   }
 
   /** The flows that are on the screen, from the front to the back. */
@@ -461,8 +398,8 @@ export class App {
     return {
       get check() { return app.#check; },
       text: (of) => this.#project?.file(of)?.text,
-      recheck: () => this.#checker.now(),
-      hear: () => this.#hear(),
+      recheck: () => this.#live.recheck(),
+      hear: () => this.#live.hear(),
       say: (trouble) => this.#say(trouble),
       pane: (of) => this.#pane(of),
       undo: (again) => {
@@ -497,36 +434,17 @@ export class App {
     }
   }
 
-  /** Checks and plays at once. */
-  async #hear(): Promise<void> {
-    this.#changed = -Infinity;
-    await this.#checker.now();
-  }
-
   #knobHands: KnobHands = {
-    kept: (model) => this.#keepKnobs(model),
-    asDefault: (model, knob) => void this.#asDefault(model, knob),
+    kept: (model) => {
+      this.#live.keepKnobs(model);
+      this.#drawFrame();
+    },
+    asDefault: async (model, knob) => {
+      const trouble = await this.#live.asDefault(model, knob, (text) => this.#inOrder().find((v) => v.flow?.model === model)?.code.replace(text));
+      this.#drawFrame();
+      if (trouble !== undefined) this.#say(trouble);
+    },
   };
-
-  /** Into the file of the knobs, which is written with the others at a save. */
-  #keepKnobs(model: FlowWindow): void {
-    this.#knobs?.write(model.flow, model.turned, (flow) => this.#hasFlow(flow));
-    this.#drawFrame();
-  }
-
-  async #asDefault(model: FlowWindow, knob: Knob): Promise<void> {
-    const { file } = flowAt(model.flow);
-    if (this.#project?.file(file)?.text !== this.#check.files[file]) await this.#checker.now();
-    const shape = this.#check.shapes.find((s) => s.path === model.flow);
-    if (!shape || this.#project?.file(file)?.text !== this.#check.files[file]) return;
-    const made = withDefault(shape, knob, this.#check.files, model.value(knob));
-    if (!made) return this.#say(`${knob.input} の default は数で書かれていないので、コードで直してください`);
-    model.turn(knob, made.value);
-    this.#inOrder().find((v) => v.flow?.model === model)?.code.replace(made.text);
-    await this.#hear();
-    await model.rebuild();
-    this.#keepKnobs(model);
-  }
 
   #exportChoice(flow: () => string): HTMLSelectElement {
     const choice = h('select', { 'aria-label': '書き出す', title: 'この flow を、つながりの全体ごと一つにして、ファイルに書き出す', onchange: () => {
@@ -553,7 +471,7 @@ export class App {
   async export(flow: string, form: Form): Promise<void> {
     const project = this.#project!;
     if (project.passing) throw new Error('見本はフォルダに保存されていません。手元のフォルダを開くと書き出せます');
-    await this.#checker.now();
+    await this.#live.recheck();
     const { files, shapes, diagnostics, failure } = this.#check;
     const shape = shapes.find((s) => s.path === flow);
     if (!shape || diagnostics.length > 0 || failure !== undefined) throw new Error('先に、コードの誤りを直してください');
@@ -627,7 +545,7 @@ export class App {
     const project = this.#project!;
     const mended = applyFix(project, this.#check.files, fix);
     if (!mended) {
-      void this.#checker.now().then(() => this.#say('検査の後で字が変わっていたので、当てませんでした。検査し直したので、もう一度選んでください'));
+      void this.#live.recheck().then(() => this.#say('検査の後で字が変わっていたので、当てませんでした。検査し直したので、もう一度選んでください'));
       return;
     }
     // An undo in an editor takes back only its own file.
@@ -686,40 +604,18 @@ export class App {
 
   // ---- drawing ----
 
-  #checked(result: CheckResult): void {
-    const flows = this.#check.flows;
-    this.#check = result;
+  get #check(): CheckResult { return this.#live.check; }
+
+  #checked(before: CheckResult): void {
+    const result = this.#check;
     this.#children = childrenIn(result.shapes);
     // Each flow keeps its colour while the project is open. The angle sets each one far from those before it.
     for (const { path } of result.flows) if (!this.#hues.has(path)) this.#hues.set(path, Math.round(30 + 137.5 * this.#hues.size) % 360);
     for (const pane of this.#panes()) pane.mark(result.diagnostics);
     if (!result.failure) for (const { flow } of this.#views.values()) flow?.wiring.draw();
     this.#drawErrors();
-    if (result.flows !== flows) this.#drawFrame();
+    if (result.flows !== before.flows) this.#drawFrame();
     this.#drawFamily();
-    // Any change of the package may change any window: its flow may use the part that was edited.
-    if (result.diagnostics.length > 0 || result.failure) return;
-    // A number that changed is heard at once: it needs no new build.
-    for (const model of this.#shownModels()) model.adopt(this.#heardOf(model.flow)?.parts ?? []);
-    clearTimeout(this.#swap);
-    this.#round++;
-    const rest = this.#changed + SOUND_WAIT - performance.now();
-    if (rest > 0) this.#swap = setTimeout(() => void this.#rebuild(true), rest);
-    else void this.#rebuild(true);
-    void this.#rebuild(false);
-  }
-
-  /**
-   * Builds the flows that sound, or the others. One after another, so that a change of the text waits in the
-   * compiler for one of them and not for all: the check after it begins this anew.
-   */
-  async #rebuild(sounding: boolean): Promise<void> {
-    const round = this.#round;
-    const models = this.#shownModels().filter((m) => m.wanted === sounding);
-    for (const model of models) {
-      if (round !== this.#round) return;
-      await model.rebuild();
-    }
   }
 
   #drawAll(): void {
@@ -778,7 +674,7 @@ export class App {
         h('button', { onclick: () => { for (const [path, { before }] of mended) project!.edit(path, before); this.#say(); } }, '全て元に戻す')),
       trouble && h('p', { class: 'bad' }, trouble),
       news && h('p', {}, news, h('button', { onclick: () => this.#say() }, '閉じる')),
-      this.#knobs?.trouble !== undefined && h('p', { class: 'bad' }, `${KNOBS} を読めないので、つまみの位置は保存しません（${this.#knobs.trouble}）。このファイルを直すか消すと、また保存します。`),
+      this.#live.knobTrouble !== undefined && h('p', { class: 'bad' }, `${KNOBS} を読めないので、つまみの位置は保存しません（${this.#live.knobTrouble}）。このファイルを直すか消すと、また保存します。`),
       this.#layout?.trouble !== undefined && h('p', { class: 'bad' }, `${LAYOUT} を読めないので、ウィンドウの場所は保存しません（${this.#layout.trouble}）。このファイルを直すか消すと、また保存します。`),
       ...(project?.conflicts ?? []).map((path) => {
         const gone = project!.file(path)!.theirs === null;
@@ -792,8 +688,8 @@ export class App {
   #drawErrors(): void {
     const { diagnostics, failure } = this.#check;
     const wait = h('input', {
-      type: 'number', min: 0, max: 60, step: 0.5, value: this.#checker.wait / 1000,
-      onchange: () => { this.#checker.wait = storeWait(wait.valueAsNumber); },
+      type: 'number', min: 0, max: 60, step: 0.5, value: this.#live.wait / 1000,
+      onchange: () => { this.#live.wait = storeWait(wait.valueAsNumber); },
     });
     put(this.#errors,
       h('div', { class: 'bar' },

@@ -226,7 +226,7 @@ export class FlowWindow {
   }
 }
 
-function sameTree(a: Tree, b: Tree): boolean {
+export function sameTree(a: Tree, b: Tree): boolean {
   const paths = Object.keys(a);
   return paths.length === Object.keys(b).length && paths.every((p) => a[p] === b[p]);
 }
