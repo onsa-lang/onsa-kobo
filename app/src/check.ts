@@ -1,8 +1,10 @@
-// The way through stages 1 to 5 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41). The tests
+// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
+import type { Device, Host } from './host/host.ts';
 import { LAYOUT } from './host/paths.ts';
+import { noteOff, noteOn } from './audio/notes.ts';
 import { h, put } from './ui/dom.ts';
 import { formsOf } from './compiler/export.ts';
 import { MemoryFolder } from './project/memory.ts';
@@ -13,8 +15,14 @@ let ear: AnalyserNode | undefined;
 /** The last 0.3 to 0.7 seconds, with every sample. */
 let tape: AnalyserNode | undefined;
 
+/** A keyboard that is not there: a step plugs it in and plays it. The devices of the user go on beside it. */
+const PLUGGED = { id: 'check', name: '確かめの鍵盤' };
+let keys: { plug(on: boolean): void; play(message: number, at: number): void } | undefined;
+/** The next opening asks nothing of the user, and finds only that one. */
+let alone = false;
+
 /** The page's own host, with an ear on the voices. The volume is behind it and changes nothing here. */
-export const host = browserHost((made) => {
+const page = browserHost((made) => {
   if (!ear) {
     context = made;
     ear = new AnalyserNode(made, { fftSize: 256 });
@@ -23,6 +31,19 @@ export const host = browserHost((made) => {
   }
   return ear;
 });
+export const host: Host = {
+  ...page,
+  midi: {
+    allowed: () => page.midi.allowed(),
+    async open(ears) {
+      let [own, on]: [readonly Device[], boolean] = [[], alone];
+      const tell = () => ears.ports(on ? [...own, PLUGGED] : own);
+      keys = { plug: (now) => { on = now; tell(); }, play: (message, at) => ears.message(PLUGGED.id, message, at) };
+      if (!alone) await page.midi.open({ ports: (ports) => { own = ports; tell(); }, message: ears.message });
+      else tell();
+    },
+  },
+};
 
 function loudness(): number {
   if (!ear) return 0;
@@ -152,7 +173,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、最後に短い曲が 15 秒ほど、同じ高さの短い音が 4 回鳴ります。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -167,6 +188,14 @@ export function manyBoxes(count: number): Record<string, string> {
     'main.onsa': `use parts.part\n\npub flow many(x: F32 at sample) -> F32 at sample {\n${lines.join('\n')}\n  b${count}\n}\n`,
   };
 }
+
+const MANIFEST_TEXT = '[package]\nname = "p"\nedition = "2026"\n';
+export const THROUGH = { 'onsa.toml': MANIFEST_TEXT, 'main.onsa': '@export\npub flow through(x: F32 at sample) -> F32 at sample {\n  x\n}\n' };
+/** As long as a key is down, it says 0.3: the sound begins at the very sample. */
+export const GATE = {
+  'onsa.toml': MANIFEST_TEXT,
+  'main.onsa': 'use std.midi\n\n@export\npub flow gate(m: midi.Message at event) -> F32 at sample {\n  let held = next(prev~(^held), m)\n  held at sample\n}\n\nrt fn next(was: F32, m: midi.Message) -> F32 {\n  if midi.is_note_on(m) {\n    0.3\n  } else if midi.is_note_off(m) {\n    0.0\n  } else {\n    was\n  }\n}\n',
+};
 
 function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
   const front = (selector: string) => root.querySelector<HTMLElement>(`.window.front ${selector}`.trim());
@@ -1448,6 +1477,99 @@ ${more}  let osc = tone~(${hz} * 1.0)
       const code = app.source('main.onsa')!;
       if (!code.includes('loud~(0.1 at sample, -6.0, true)')) throw new Error('呼ぶ所に true が入りません');
       return `押してから M が出るまで ${ms(time)}`;
+    }],
+    ['機器の入力が flow を通り、切るとすぐ消える', async () => {
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', THROUGH));
+      await until('flow が開きません', () => front('.gui-face') !== null);
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      await until('入れる音が出ません', () => front('select[aria-label="x に入れる音"]') !== null);
+      const pick = (kind: string) => {
+        const choice = find('.window.front select[aria-label="x に入れる音"]') as HTMLSelectElement;
+        choice.value = kind;
+        choice.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      pick('right');
+      find('.window.front .play').click();
+      await until('音が止まっていません', () => find('.window.front .play').classList.contains('on') && loudness() === 0);
+      if (find('.let-in').classList.contains('on')) find('.let-in').click();
+      // No microphone is asked for: the right side of this one is a tone, and the left one says nothing.
+      const tone = new OscillatorNode(context!, { frequency: 330 });
+      const quiet = new GainNode(context!, { gain: 0.2 });
+      const sides = new ChannelMergerNode(context!, { numberOfInputs: 2 });
+      const microphone = new MediaStreamAudioDestinationNode(context!, { channelCount: 2 });
+      tone.connect(quiet).connect(sides, 0, 1).connect(microphone);
+      tone.start();
+      const devices = navigator.mediaDevices as { getUserMedia?: unknown };
+      devices.getUserMedia = async () => microphone.stream;
+      try {
+        find('.let-in').click();
+        const opened = await until('入力が聞こえません', () => loudness() > 0.1, 5000);
+        const lost = late();
+        const { peak } = await most(1500);
+        if (peak > 0.25) throw new Error(`大きさが ${peak.toFixed(2)} に変わりました（0.2 のはず）`);
+        const after = late();
+        pick('left');
+        await until('左に、右の音が入っています', () => loudness() < 0.001);
+        pick('sum');
+        await until('和に、右の音が入りません', () => loudness() > 0.1);
+        find('.let-in').click();
+        const shut = await until('切っても音が残ります', () => loudness() < 0.001);
+        return `入れてから聞こえるまで ${ms(opened)}、切ってから消えるまで ${ms(shut)}、音が間に合わなかったのは ${times(lost, after)}`;
+      } finally {
+        delete devices.getUserMedia;
+        tone.stop();
+        if (find('.let-in').classList.contains('on')) find('.let-in').click();
+      }
+    }],
+    ['MIDI の鍵で鳴り、弾いた間隔が揺れず、抜くと音が残らない', async () => {
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', GATE));
+      await until('flow が開きません', () => front('.gui-face') !== null);
+      find('.window.front .play').click();
+      await until('鳴り始めません', () => find('.window.front .play').classList.contains('on'));
+      const box = find('.device-sheet label input') as HTMLInputElement;
+      const steady = box.checked;
+      if (!steady) box.click();
+      const wanted = localStorage.getItem('onsa-kobo.midi-devices');
+      if (!keys) {
+        alone = true;
+        find('.device-sheet button', 'MIDI の機器を使う').click();
+        await until('MIDI が開きません', () => keys !== undefined);
+      }
+      try {
+        keys!.plug(true);
+        // Each stroke reaches the page later than the hand made it, now more and now less.
+        const [gap, lates] = [90, [2, 6, 3, 7, 2, 5]];
+        const begin = performance.now() + 30;
+        for (const [i, slow] of [...lates, ...lates].entries()) {
+          const at = begin + i * gap;
+          for (const [time, message] of [[at, noteOn(60)], [at + 40, noteOff(60)]] as const) {
+            await until('時間が進みません', () => performance.now() >= time + slow);
+            keys!.play(message, time);
+          }
+        }
+        await pause(60);
+        const { sampleRate } = context!;
+        const heard = new Float32Array(tape!.fftSize);
+        tape!.getFloatTimeDomainData(heard);
+        const strokes = [...heard.keys()].filter((i) => i > 0 && heard[i]! > 0.1 && heard[i - 1]! <= 0.1);
+        const gaps = strokes.slice(1).map((s, i) => 1000 * (s - strokes[i]!) / sampleRate);
+        if (gaps.length === 0) throw new Error('弾いた音が聞こえません');
+        const off = Math.max(...gaps.map((g) => Math.abs(g - gap)));
+        if (off > 2) throw new Error(`${gap} ms ごとに弾いた音が、${gaps.map((g) => g.toFixed(1)).join('、')} ms で鳴りました`);
+        keys!.play(noteOn(64), performance.now());
+        await until('鍵の音が出ません', () => loudness() > 0.1);
+        keys!.plug(false);
+        const time = await until('抜いた後も音が残ります', () => loudness() < 0.001);
+        return `${gap} ms ごとの鍵のずれは ${off.toFixed(2)} ms まで（届くまでの違いは 5 ms）、抜いてから消えるまで ${ms(time)}${alone ? '。MIDI の機器を使う前に、ページを読み直してください' : ''}`;
+      } finally {
+        keys?.plug(false);
+        if (box.checked !== steady) box.click();
+        // What the user has chosen is not touched by this.
+        if (wanted === null) localStorage.removeItem('onsa-kobo.midi-devices');
+        else localStorage.setItem('onsa-kobo.midi-devices', wanted);
+      }
     }],
   ];
 }

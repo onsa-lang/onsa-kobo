@@ -1,12 +1,12 @@
 // What a window of a flow holds: the sound, the values of the knobs, the signals. The faces only show it, so
 // going from one face to the other changes nothing here (KT-8). There may be many of these at a time.
-import type { Panic, Playing, Audio, Sound } from '../host/host.ts';
+import type { Panic, Playing, Audio, Sound, Stroke } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
 import type { FlowShape, Plan, Tree } from '../compiler/protocol.ts';
 import type { Heard, Held, PartKnob } from '../wiring/knobs.ts';
 import { isPart } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
-import { fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
+import { MIDI_MESSAGE, fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
 import type { Signal } from '../audio/signals.ts';
 import { SILENCE } from '../audio/signals.ts';
 import type { Lines } from '../audio/lines.ts';
@@ -79,6 +79,10 @@ export class FlowWindow {
   #shut: Tree | undefined;
   #values = new Map<string, number>();
   #signals = new Map<string, Signal>();
+  /** The input whose notes are shown: a hand that plays means that one. */
+  played: string | undefined;
+  /** The names that inputs of events had while they sounded: who pressed a key there lets it go under the old name. */
+  #former = new Map<string, string>();
   /** What is played into its inputs. */
   #score: Score = new Map();
   /** By the id of the knob. One that is here follows its line, and the value that it was given waits for the line to go. */
@@ -234,8 +238,20 @@ export class FlowWindow {
     this.#playing?.voice.signal(input, signal);
   }
 
-  send(input: string, value: number): void {
-    this.#playing?.voice.send(input, value);
+  send(input: string, value: number, stroke?: Stroke): void {
+    const there = this.table?.events?.inputs.some((e) => e.name === input);
+    this.#playing?.voice.send(there ? input : this.#former.get(input) ?? input, value, stroke);
+  }
+
+  /** Where the keys of a device go: to the input whose notes are shown, or to the first one that takes them. */
+  get keyed(): string | undefined {
+    const inputs = this.keyInputs;
+    return this.played !== undefined && inputs.includes(this.played) ? this.played : inputs[0];
+  }
+
+  /** All its inputs that take keys. */
+  get keyInputs(): string[] {
+    return (this.table?.events?.inputs ?? []).filter((e) => e.ty === MIDI_MESSAGE).map((e) => e.name);
   }
 
   /** The notes for its inputs of events, by their names, and the lines for its knobs, by their ids. */
@@ -437,6 +453,8 @@ export class FlowWindow {
         playing.voice.rename(table);
         for (const knob of this.#built.knobs) playing.voice.set(knob.id, this.#hushed.get(knob.id) ?? this.#own(knob));
       }
+      for (const [old, now] of this.#former) this.#former.set(old, names.get(now) ?? now);
+      for (const [old, now] of names) this.#former.set(old, now);
       if (names.size + others.size > 0) this.renamed?.(names, others);
       // From here on it follows the `default` of the code again.
       for (const k of this.knobs) if (this.#values.has(k.id) && this.#own(k) === k.initial) this.#values.delete(k.id);

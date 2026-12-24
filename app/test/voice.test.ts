@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import type { Signal } from '../src/audio/signals.ts';
 import type { Knob } from '../src/audio/table.ts';
 import { fit, readTable } from '../src/audio/table.ts';
+import { noteOff, noteOn } from '../src/audio/notes.ts';
 import { audition, example, single } from './compiler.ts';
 import { NodeAudio, peak } from './node-audio.ts';
 
@@ -107,4 +108,59 @@ test('a part without @export and @param plays: its numbers are set, and a consta
   assert.equal((await host.render(1)).get(0)![0][0], 0.75);
   voice.signal('x', { kind: 'constant', value: -0.5 });
   assert.equal((await host.render(1)).get(0)![0][0], -0.75);
+});
+
+const noise = (frames: number, seed: number) => {
+  let s = seed;
+  return Float32Array.from({ length: frames }, () => (s = (s * 48271) % 2147483647) / 2147483647 - 0.5);
+};
+/** As long as a key is down, it says 0.3. */
+const GATE = single('use std.midi\n\npub flow gate(m: midi.Message at event) -> F32 at sample {\n  let held = next(prev~(^held), m)\n  held at sample\n}\n\nrt fn next(was: F32, m: midi.Message) -> F32 {\n  if midi.is_note_on(m) { 0.3 } else if midi.is_note_off(m) { 0.0 } else { was }\n}\n');
+const throughOf = (rest = '') => sound(audition(single(`pub flow f(x: F32 at sample) -> F32 at sample {\n  x${rest}\n}\n`), 'f'));
+
+test('what comes in from the device goes through a flow to the bit, and through both versions while one goes over into the other', async () => {
+  const host = audio();
+  const voice = await host.play(throughOf());
+  voice.signal('x', { kind: 'left', value: 0 });
+  await host.render(8);
+  const [left, right] = [noise(1024, 3), noise(1024, 5)];
+  assert.deepEqual((await host.render(8, [left, right])).get(0)![0], left);
+  host.goesOn = false;
+  const swapped = voice.swap({ ...throughOf(' * 1.0 + 0.0'), signals: new Map([['x', { kind: 'left', value: 0 }]]) }, undefined);
+  assert.deepEqual((await host.render(8, [left, right])).get(0)![0], left);
+  await swapped;
+  voice.signal('x', { kind: 'right', value: 0 });
+  assert.deepEqual((await host.render(8, [left, right])).get(0)![0], right);
+  // The device is gone, or was never there.
+  assert.equal(peak((await host.render(8)).get(0)![0]), 0);
+});
+
+test('a key is heard at its own frame, and two that hold it both have to let it go', async () => {
+  const host = audio();
+  const voice = await host.play(sound(audition(GATE, 'gate')));
+  await host.render(8);
+  let frame = 8 * 128;
+  const render = async (blocks: number) => {
+    const out = (await host.render(blocks)).get(0)![0];
+    const turns = [...out.keys()].filter((i) => out[i]! > 0.1 !== (out[i - 1] ?? before) > 0.1).map((i) => frame + i);
+    before = out.at(-1)!;
+    frame += blocks * 128;
+    return turns;
+  };
+  let before = 0;
+  // The way of the first one says how long all of them wait.
+  voice.send('m', noteOn(60), { by: 2, at: frame - 300 });
+  assert.deepEqual(await render(4), [frame - 4 * 128]);
+  voice.send('m', noteOff(60), { by: 2, at: frame - 250 });
+  const [off] = await render(4);
+  assert.equal(off, frame - 4 * 128 - 250 + 300);
+  voice.send('m', noteOn(60), { by: 2, at: frame - 90 });
+  assert.deepEqual(await render(4), [frame - 4 * 128 - 90 + 300]);
+  voice.send('m', noteOn(60));
+  voice.send('m', noteOff(60), { by: 2, at: frame });
+  await render(8);
+  assert.ok(before > 0.1, 'the page still holds it');
+  voice.send('m', noteOff(60));
+  await render(8);
+  assert.equal(before, 0);
 });

@@ -7,6 +7,7 @@ import type { App as TheApp } from '../src/ui/app.ts';
 import { example, request } from './compiler.ts';
 import { std } from '../tools/serve.ts';
 import { NodeAudio } from './node-audio.ts';
+import { NodeMidi } from './node-midi.ts';
 
 const window = new GlobalWindow({ url: 'http://localhost/' });
 Object.defineProperty(globalThis, 'window', { value: window });
@@ -29,6 +30,7 @@ export interface Page {
   app: TheApp;
   root: HTMLElement;
   audio: NodeAudio;
+  midi: NodeMidi;
   /** What the folder question answers. */
   picks: (Folder | undefined)[];
   /** The element with this selector whose text holds these words: in the window in front when it has one. */
@@ -77,18 +79,19 @@ export function editorIn(element: Element) {
 
 export async function openPage(): Promise<Page> {
   const audio = new NodeAudio();
+  const midi = new NodeMidi();
   const picks: (Folder | undefined)[] = [];
   const host: Host = {
     files: { pick: async () => picks.shift(), last: async () => undefined },
     audio,
-    midi: { listen: async () => () => {} },
+    midi,
   };
   const root = document.createElement('div');
   document.body.replaceChildren(root);
   localStorage.clear();
   const app = new App(root, host, { request: async (q) => request(q) }, codeEditor, { examples: async () => ({ first: example('first'), song: example('song') }), std: async () => std() });
   const page: Page = {
-    app, root, audio, picks,
+    app, root, audio, midi, picks,
     find(selector, words = '') {
       const found = [...(root.querySelector('.window.front')?.querySelectorAll<HTMLElement>(selector) ?? []), ...root.querySelectorAll<HTMLElement>(selector)].find((e) => (e.textContent ?? '').includes(words));
       if (!found) throw new Error(`no ${selector} with "${words}"`);

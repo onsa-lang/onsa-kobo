@@ -20,7 +20,50 @@ export interface Coming {
   frame: number;
   input: string;
   value: number;
+  /** Who plays it: a number below 31. The song itself when it is left out. */
+  by?: number;
 }
+
+/**
+ * Keys that several hold at a time: the song, the keyboard of the page, and each device. A key is let go when the last
+ * of them lets it go, and one that is struck while it is down is let go right before that: a flow never hears of a key
+ * that goes down twice. It is no count, because a device may do that by itself.
+ */
+export class KeyHolds {
+  /** By the input: for each channel and key, a bit for each who holds it. */
+  #held = new Map<string, Map<number, number>>();
+  #out: Coming[] = [];
+
+  /** The events are in the order of their frames. */
+  sift(events: Coming[], keyed: ReadonlySet<string>): void {
+    if (events.length === 0) return;
+    const out = this.#out;
+    out.length = 0;
+    for (const event of events) if (!keyed.has(event.input) || this.#passes(event, out)) out.push(event);
+    events.length = 0;
+    events.push(...out);
+  }
+
+  #passes({ frame, input, value, by = SONG }: Coming, out: Coming[]): boolean {
+    const [on, off] = [isOn(value), isOff(value)];
+    if (!on && !off) return true;
+    let keys = this.#held.get(input);
+    if (!keys) this.#held.set(input, keys = new Map());
+    const key = (value >> 8) & 0xf7f;
+    const now = keys.get(key) ?? 0;
+    const next = on ? now | (1 << by) : now & ~(1 << by);
+    if (next === 0) keys.delete(key);
+    else keys.set(key, next);
+    if (on && now !== 0) out.push({ frame, input, value: 0x800000 | (value & 0xf7f00) });
+    return on || next === 0;
+  }
+
+  rename(names: ReadonlyMap<string, string>): void {
+    if (names.size > 0) this.#held = new Map([...this.#held].map(([input, keys]) => [names.get(input) ?? input, keys]));
+  }
+}
+/** Who plays. The devices have the numbers from `DEVICES` on. */
+export const [SONG, PAGE, DEVICES] = [0, 1, 2];
 
 interface Held {
   input: string;

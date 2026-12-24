@@ -341,6 +341,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     if (follows?.as === 'rule' && rules.includes(follows.name)) [rule, follows, asked] = [follows.name, undefined, false];
     if (!sets.some((s) => s.flow === reads)) reads = undefined;
     if (input === undefined || !has.includes(input)) [input, asked] = [has[0], false];
+    model.played = input;
     if (curve !== undefined && (!composer.points[curve] || !knobOf(curve))) curve = undefined;
     if (curve === undefined && input === undefined) curve = Object.keys(composer.points).find(knobOf);
     if (model.table && curve === undefined && input === undefined && reads === undefined) rule ??= rules[0];

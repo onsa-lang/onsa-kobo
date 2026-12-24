@@ -1,7 +1,14 @@
-// Signals to try a flow that takes sound: they stand in for an audio input.
+// What goes into an input of sound: what comes in from the device (KT-47), or a signal to try the flow with.
 
 export const SIGNALS = ['silence', 'constant', 'impulse', 'noise', 'saw'] as const;
-export type SignalKind = (typeof SIGNALS)[number];
+/** From the device: one of its two sides, both in one, or each side in a channel of its own. */
+export const SIDES = ['left', 'right', 'sum', 'sides'] as const;
+export type SignalKind = (typeof SIGNALS)[number] | (typeof SIDES)[number];
+
+export const ofDevice = (kind: SignalKind): boolean => (SIDES as readonly string[]).includes(kind);
+
+/** One block from the device: two channels, one, or none while it is not connected. */
+export type Incoming = readonly Float32Array[];
 
 export interface Signal {
   kind: SignalKind;
@@ -26,8 +33,13 @@ export class SignalSource {
     this.#rate = sampleRate;
   }
 
-  fill(out: Float32Array, frames: number): void {
+  /** `second`: the second channel, for `sides`. Of all the others, both channels of an input hear the same. */
+  fill(out: Float32Array, second: Float32Array, frames: number, incoming: Incoming = []): void {
     const { kind, value } = this.signal;
+    if (ofDevice(kind)) {
+      this.#frame = (this.#frame + frames) % Math.round(this.#rate);
+      return take(kind, out, second, frames, incoming);
+    }
     const period = Math.round(this.#rate);
     for (let i = 0; i < frames; i++) {
       let v = 0;
@@ -49,4 +61,14 @@ export class SignalSource {
       if (this.#phase >= 1) this.#phase -= 1;
     }
   }
+}
+
+/** A device with one channel has it on both sides. */
+function take(kind: SignalKind, out: Float32Array, second: Float32Array, frames: number, [left, right = left]: Incoming): void {
+  out.fill(0, 0, frames);
+  second.fill(0, 0, frames);
+  if (!left || !right) return;
+  out.set(kind === 'right' ? right : left);
+  second.set(right);
+  if (kind === 'sum' && right !== left) for (let i = 0; i < frames; i++) out[i]! += right[i]!;
 }

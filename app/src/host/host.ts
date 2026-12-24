@@ -53,12 +53,56 @@ export interface Audio {
   conduct(course: Course): void;
   /** Hears where the clock is: often while it runs, and after each time it was told something. */
   follow(heard: (at: Moment) => void): void;
+
+  /** The devices that there are now. Without the permission they may have no names, and be only the ones of the system. */
+  devices(): Promise<Devices>;
+  /** Asks for the permission to hear, after which the devices have their names. Call it from a click. */
+  permit(): Promise<void>;
+  /** Hears that devices came or went. */
+  changed(heard: () => void): void;
+  /** Sounds on this device from now on, and before the first `start` too. `undefined`: on that of the system. */
+  setOutlet(id: string | undefined): Promise<void>;
+  /** The outlets of the device where the left and the right go, from 0. One that it does not have is the first or the second. */
+  setSides(left: number, right: number): void;
+  /**
+   * What comes in on this device goes to all that sounds, until `closeInlet` or until the device is gone, which `ended`
+   * hears. `undefined`: that of the system. Call it from a click.
+   */
+  openInlet(id: string | undefined, ended: () => void): Promise<Inlet>;
+  closeInlet(): void;
+  /** The largest sample of late on each channel that comes in. */
+  incoming(): readonly number[];
+  /** The frame of the sound that was heard at this time of the page, in milliseconds. */
+  frameAt(time: number): number | undefined;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+}
+
+export interface Devices {
+  inlets: readonly Device[];
+  outlets: readonly Device[];
+  /** What the system has as its own now. Another one when it changes. */
+  usual: string;
+}
+
+/** What came of opening an inlet, as the browser says it. */
+export interface Inlet {
+  channels: number;
+  /** Seconds from the microphone to the flow. `undefined`: not known. */
+  latency: number | undefined;
+  /** What the browser still does to the sound, though it was asked not to. */
+  touched: readonly string[];
 }
 
 export interface Output {
   sampleRate: number;
   /** Seconds from a computed sample to the speaker, as far as the host knows. */
   latency: number;
+  /** How many outlets the device has. */
+  outlets: number;
 }
 
 /** One flow to play: what `audition` built, and the values to start with. */
@@ -81,8 +125,8 @@ export interface Playing {
   /** Resolves when the instance ends: stopped, or a panic. */
   readonly ended: Promise<Panic | undefined>;
   set(id: string, value: number): void;
-  /** An event for the input of this name, at the next block. */
-  send(input: string, value: number): void;
+  /** An event for the input of this name. */
+  send(input: string, value: number, stroke?: Stroke): void;
   signal(input: string, signal: Signal): void;
   /** Other notes and lines than those of now, from the next block on. A knob whose line is gone stays where it was. */
   compose(score: Score, lines?: Lines): void;
@@ -107,6 +151,12 @@ export interface Playing {
   stop(): void;
 }
 
+/** Who struck a key, by the numbers of notes.ts, and when, by the frames of the sound (`Audio.frameAt`). Without that it is heard with the next block. */
+export interface Stroke {
+  by?: number;
+  at?: number | undefined;
+}
+
 /** The way of the state into the next version. `from` is the id of the plan of what sounds, `to` that of what comes. */
 export interface Along {
   from: string;
@@ -124,6 +174,15 @@ export interface Panic {
 }
 
 export interface Midi {
-  /** Asks for the devices and hears all of them. Returns what stops hearing. */
-  listen(heard: (message: number) => void): Promise<() => void>;
+  /** Whether `open` would ask nothing of the user. */
+  allowed(): Promise<boolean>;
+  /** Hears all devices, those that come later too. It may ask, so call it from a click. */
+  open(ears: MidiEars): Promise<void>;
+}
+
+export interface MidiEars {
+  /** Those that are there now: at first, and whenever one came or went. */
+  ports(ports: readonly Device[]): void;
+  /** `at`: when the device was heard, in milliseconds on the clock of the page. */
+  message(port: string, message: number, at: number): void;
 }
