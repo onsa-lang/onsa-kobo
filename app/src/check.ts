@@ -305,7 +305,8 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
     }],
     ['続きの候補が出て、Tab で入る', async () => {
       const editor = find('.window.front .cm-content');
-      const before = editor.textContent;
+      // Not what the page shows: the values of the lines move in it.
+      const before = app.source('voice.onsa');
       for (const c of 'use std.dsp.db') {
         document.execCommand('insertText', false, c);
         await pause(5);
@@ -317,7 +318,7 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       if (!editor.textContent!.includes('use std.dsp.db_to_amp')) throw new Error('入りませんでした');
       for (let i = 0; i < 'use std.dsp.db_to_amp'.length; i++) document.execCommand('delete');
       await pause(50);
-      if (editor.textContent !== before) throw new Error('消しても元に戻りません');
+      if (app.source('voice.onsa') !== before) throw new Error('消しても元に戻りません');
       return `${width.toFixed(0)} × ${height.toFixed(0)}`;
     }],
     ['vim のキーに切り替え、戻す', async () => {
@@ -429,8 +430,9 @@ function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
       return `${rects.length} 枚。一番広い物は ${wide.toFixed(0)} px`;
     }],
     ['上下に並べたウィンドウの、下のメニューに手が届く', async () => {
-      const windows = [...root.querySelectorAll<HTMLElement>('.window')];
-      const [above, below] = [windows[0]!, windows.at(-1)!];
+      // The one in front is taken, and is in front after it, for the step that comes next.
+      const below = front('')!;
+      const above = [...root.querySelectorAll<HTMLElement>('.window')].find((w) => w !== below)!;
       const [bar, over] = [below.querySelector<HTMLElement>('.bar')!, above.getBoundingClientRect()];
       const from = bar.getBoundingClientRect();
       // `drag` starts at 0, 0, and a window is let go where the hand is.
