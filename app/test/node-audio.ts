@@ -141,6 +141,11 @@ export class NodeAudio implements Audio {
     this.inlet = undefined;
   }
 
+  way: number | undefined = 0.05;
+  async measure(): Promise<number | undefined> {
+    return this.way;
+  }
+
   incoming(): readonly number[] {
     return this.inlet ? [0.5, 0] : [];
   }

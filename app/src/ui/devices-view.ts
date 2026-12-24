@@ -22,6 +22,8 @@ export function devicesView(sound: SoundDesk, midi: MidiDesk, inputs: () => { fl
   const open = h('button', { class: 'choose', 'aria-expanded': 'false', title: 'オーディオインターフェースと MIDI の機器を選ぶ', onclick: () => show(!shown) }, '機器');
   let shown = false;
   const ways = h('p', { class: 'note' });
+  const measure = h('button', { title: '短い音を 3 回出し、入力に戻るまでを測る。スピーカーとマイクか、ケーブルでつないだ出口と入力で測れる', onclick: () => void sound.measure() }, '本当の遅れを測る');
+  const measured = h('span', { role: 'status' });
 
   const outlet = choiceOf('出口', (d) => void sound.chooseOutlet(d));
   const inlet = choiceOf('入口', (d) => sound.chooseInlet(d));
@@ -47,7 +49,7 @@ export function devicesView(sound: SoundDesk, midi: MidiDesk, inputs: () => { fl
     show(false);
     open.focus();
   } },
-    h('h3', {}, '音'), whyNames, row('出口', outlet.element), numbers, row('入口', inlet.element), ways,
+    h('h3', {}, '音'), whyNames, row('出口', outlet.element), numbers, row('入口', inlet.element), ways, h('div', { class: 'way' }, measure, measured),
     h('h3', {}, 'MIDI'), begin, trouble, ports, even);
   const element = h('div', { class: 'devices' }, incoming.element, open, sheet);
 
@@ -76,6 +78,9 @@ export function devicesView(sound: SoundDesk, midi: MidiDesk, inputs: () => { fl
       choice.value = String(Math.min(count - 1, sound.sides[i]!));
     });
     put(ways, wordsOf(sound));
+    set(measure, { disabled: !sound.inlet || sound.measuring });
+    const { way } = sound;
+    put(measured, sound.measuring ? '測っています。短い音が出ます' : way === 'lost' ? '音が戻って来ません。音量と、入力の大きさを見てください' : way !== undefined ? `出てから入るまで ${(1000 * way).toFixed(1)} ms` : !sound.inlet && '「入力を入れる」を押すと測れます');
   };
   const drawMidi = () => {
     set(begin, { hidden: midi.open });
@@ -132,7 +137,7 @@ function wordsOf({ output, inlet }: SoundDesk): string {
   const ms = (s: number) => `${Math.round(1000 * s)} ms`;
   if (!output) return '';
   const out = `${output.sampleRate / 1000} kHz、出口の遅れ ${ms(output.latency)}`;
-  return inlet ? `${out}、入口の遅れ ${inlet.latency === undefined ? '不明' : ms(inlet.latency)}（どちらもブラウザの申告）` : out;
+  return inlet ? `${out}、入口の遅れ ${inlet.latency === undefined ? '不明' : ms(inlet.latency)}（どちらもブラウザの申告で、本当はもっと長い事があります）` : out;
 }
 
 function portView(port: Device, midi: MidiDesk, inputs: { flow: string; name: string; input: string }[]): HTMLElement {

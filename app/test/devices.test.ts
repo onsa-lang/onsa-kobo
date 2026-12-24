@@ -6,6 +6,7 @@ import { KeyHolds, PAGE, noteOff, noteOn } from '../src/audio/notes.ts';
 import { SignalSource } from '../src/audio/signals.ts';
 import type { SignalKind } from '../src/audio/signals.ts';
 import { Meeting, Steady } from '../src/audio/steady.ts';
+import { Echo } from '../src/audio/way.ts';
 import type { Stroke } from '../src/host/host.ts';
 import type { FlowWindow } from '../src/window/flow-window.ts';
 import { MidiDesk } from '../src/window/midi-desk.ts';
@@ -37,6 +38,21 @@ test('an input hears the side of the device that was chosen for it, and nothing 
   for (const kind of ['left', 'right', 'sum'] as const) assert.deepEqual(heard(kind, [left])[0], [1, 2], kind);
   assert.deepEqual(heard('sum', []), [[0, 0], [0, 0]]);
   assert.deepEqual([...left, ...right], [1, 2, 10, 20]);
+});
+
+test('the way out and back is measured to the frame, on the side where it comes back', () => {
+  for (const [rate, late] of [[48000, 1234], [96000, 4801]] as const) {
+    const echo = new Echo(rate);
+    const line = new Float32Array(rate);
+    for (let at = 0, on = true; on; at += 128) {
+      const output = [new Float32Array(128), new Float32Array(128)];
+      on = echo.block([new Float32Array(128), line.slice(at, at + 128)], output, 128);
+      line.set(output[1]!.map((v) => -0.1 * v), at + late);
+    }
+    assert.equal(Echo.way(echo.heard, rate), late);
+  }
+  assert.equal(Echo.way([new Float32Array(9000)], 48000), undefined);
+  assert.equal(Echo.way([], 48000), undefined);
 });
 
 test('keys keep their distance, though the way to the sound is now longer and now shorter', () => {

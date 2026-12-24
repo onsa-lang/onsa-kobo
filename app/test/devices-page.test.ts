@@ -58,6 +58,11 @@ test('a device is chosen in the sheet, its sound goes through the flow in front,
   const frames = 128 * 40;
   const [left, right] = [new Float32Array(frames), new Float32Array(frames).fill(0.25)];
   assert.equal((await latest(40, [left, right])).at(-1), 0.25);
+  await page.click('.device-sheet button', '遅れを測る');
+  await page.until(() => /出てから入るまで 50\.0 ms/.test(page.find('.device-sheet .way').textContent!), 'the way');
+  page.audio.way = undefined;
+  await page.click('.device-sheet button', '遅れを測る');
+  await page.until(() => /戻って来ません/.test(page.find('.device-sheet .way').textContent!), 'no way');
   await page.click('.let-in');
   assert.equal(page.audio.inlet, undefined);
   assert.equal(page.find('.let-in').textContent, '入力を入れる');
