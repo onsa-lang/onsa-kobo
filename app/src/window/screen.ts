@@ -58,6 +58,8 @@ export class Screen {
   /** What the build was told last, by the number of the field. */
   #told: number[] = [];
   problem: string | undefined;
+  /** The first one is being built. */
+  coming = false;
 
   /** `source`: the program as it was checked last. `undefined`: it has errors, and what is shown stays. */
   constructor(model: FlowWindow, compiler: Pick<CompilerClient, 'request'>, source: () => { shapes: readonly FlowShape[]; files: Tree } | undefined) {
@@ -73,6 +75,11 @@ export class Screen {
   knob(at: number): Knob | undefined {
     const field = this.#built?.fields[at];
     return this.#model.knobs.find((k) => k.input === field);
+  }
+
+  /** Whether a hand on it can turn this knob. */
+  turns(knob: Knob): boolean {
+    return this.#built?.outs.has(knob.input) ?? false;
   }
 
   /** It is built only while someone looks. */
@@ -99,7 +106,10 @@ export class Screen {
         const now = this.#source();
         if (!now || this.#from && sameTree(this.#from, now.files)) return;
         this.#from = now.files;
+        this.coming = !this.there && screenOf(this.#model.flow, now.shapes) !== undefined;
+        if (this.coming) this.#eye.changed();
         await this.#build(now);
+        this.coming = false;
         this.#eye?.changed();
       }
     } finally {

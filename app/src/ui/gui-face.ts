@@ -78,9 +78,26 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
   const trace = traceView(() => window.scopes, 2048);
   const out = h('section', { class: 'outgoing', hidden: true }, h('h3', {}, '出る音'), trace.element);
   const none = h('p', { class: 'note' }, 'つまみを読み込んでいます');
-  /** The one that the code has. What is made from the table stays under it, for as long as this is a trial. */
-  const screen = screenView(own, window, () => { for (const k of knobs) k.refresh(); }, () => hands.kept(window));
-  put(element, screen.element, sections.knobs, sections.sounds, sections.events, none, out);
+  const automatic = h('div', { class: 'automatic' }, sections.knobs, sections.sounds, sections.events, none, out);
+  // Under a screen that the code has, what is made from the table is folded: two of one knob only confuse (the user, KT-50).
+  let unfolded = false;
+  const missing = h('span', { class: 'note' });
+  const fold = h('button', { class: 'plain', onclick: () => { unfolded = !unfolded; drawFold(); } }, '自動の GUI');
+  const folding = h('div', { class: 'folding' }, fold, missing);
+  const drawFold = () => {
+    const under = own.there || own.coming;
+    set(folding, { hidden: !under });
+    set(automatic, { hidden: under && !unfolded });
+    set(fold, { 'aria-expanded': unfolded ? 'true' : 'false' });
+    const names = own.coming ? [] : [
+      ...window.knobs.filter((k) => !own.turns(k)).map((k) => k.label),
+      ...(window.table?.input?.signals ?? []).map((s) => `${s.name}（音）`),
+      ...(window.table?.events?.inputs ?? []).map((e) => `${e.name}（イベント）`),
+    ];
+    put(missing, names.length > 0 && `上の画面に無い物: ${names.join('、')}`);
+  };
+  const screen = screenView(own, window, () => { for (const k of knobs) k.refresh(); }, () => hands.kept(window), drawFold);
+  put(element, screen.element, folding, automatic);
   /** Makes a section again when it is of other things than before. */
   const fill = <T>(name: keyof typeof sections, items: readonly T[], make: (items: readonly T[]) => (Node | string)[]) => {
     const form = JSON.stringify(items);
@@ -115,6 +132,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
     trace.run(seen && window.sounding);
     along(window.face === 'gui');
     screen.run(window.face === 'gui');
+    drawFold();
   };
 
   for (const s of Object.values(sections)) set(s, { hidden: true });

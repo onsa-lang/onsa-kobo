@@ -1584,6 +1584,9 @@ ${more}  let osc = tone~(${hz} * 1.0)
       const slider = find('.window.front .own-screen [role=slider]');
       const dial = find('.window.front .knob[data-id=cutoff] .dial');
       const value = () => Number(dial.getAttribute('aria-valuenow'));
+      if (dial.getClientRects().length > 0) throw new Error('自動の GUI が畳まれていません');
+      find('.window.front .folding button').click();
+      if (dial.getClientRects().length === 0) throw new Error('自動の GUI が開きません');
       find('.window.front .play').click();
       await until('音が出ません', () => loudness() > 0.1);
       await pause(200);

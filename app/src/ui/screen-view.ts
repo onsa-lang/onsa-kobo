@@ -18,7 +18,8 @@ export interface ScreenView {
   run(on: boolean): void;
 }
 
-export function screenView(screen: Screen, model: FlowWindow, turned: () => void, kept: () => void): ScreenView {
+/** `other`: there is another screen, or none. */
+export function screenView(screen: Screen, model: FlowWindow, turned: () => void, kept: () => void, other: () => void): ScreenView {
   const canvas = h('canvas', { class: 'paper', 'aria-hidden': 'true' });
   const inks = INKS.map((i) => h('i', { style: `color: var(--ink-${i})`, hidden: true }));
   const sliders = new Map<number, HTMLElement>();
@@ -149,6 +150,7 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
     set(page, { hidden: !screen.there });
     last = '';
     say(undefined);
+    other();
   };
   const frames = eachFrame(() => {
     const words = screen.frame(performance.now() / 1000);

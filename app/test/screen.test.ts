@@ -26,7 +26,8 @@ async function screen(files: Tree = example('face')) {
   const told: string[] = [];
   face.open({ changed: () => told.push('changed'), turned: () => told.push('turned'), kept: () => told.push('kept') });
   await face.follow();
-  for (let i = 0; i < 200 && !told.includes('changed'); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; i < 200 && (face.coming || told.length === 0); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  told.splice(0, told.length, 'changed');
   let now = 0;
   return {
     live, project, model, face, told, audio,
@@ -164,6 +165,16 @@ test('it is on the GUI face, over the knobs from the table, and both show one va
   assert.equal(slider.getAttribute('aria-valuetext'), '600 Hz');
   assert.equal(page.root.querySelectorAll('.knob').length, 3);
 
+  // Folded, and it says what is only in there. It stays as the hand left it when the code changes.
+  const folded = () => page.find('.gui-face .automatic').hasAttribute('hidden');
+  const fold = page.find('.folding button');
+  await page.until(() => page.find('.folding .note').textContent !== '');
+  assert.deepEqual([folded(), fold.getAttribute('aria-expanded'), page.find('.folding .note').textContent], [true, 'false', '上の画面に無い物: 高さ、音量']);
+  fold.click();
+  assert.deepEqual([folded(), fold.getAttribute('aria-expanded')], [false, 'true']);
+  fold.click();
+  assert.equal(folded(), true);
+
   // A page without a layout: a pixel is a point.
   const canvas = page.find('.own-screen canvas');
   const hand = (type: string, clientY: number) => canvas.dispatchEvent(new PointerEvent(type, { clientX: 80, clientY, pointerId: 1, button: 0 }));
@@ -181,4 +192,26 @@ test('it is on the GUI face, over the knobs from the table, and both show one va
 
   await page.click('[role=tab]', 'コード');
   assert.equal(page.root.querySelector('.own-screen')!.closest('[role=tabpanel]')!.hasAttribute('hidden'), true);
+});
+
+test('without a screen that can be shown, the knobs from the table are open', async () => {
+  const page = await openPage();
+  audios.push(page.audio);
+  const seen = () => ({ bar: !page.find('.folding').hasAttribute('hidden'), table: !page.find('.gui-face .automatic').hasAttribute('hidden') });
+  await page.click('button', '見本を開く');
+  await page.until(() => page.root.querySelector('.window') !== null);
+  await page.click('[role=tab]', 'GUI');
+  await page.until(() => page.root.querySelector('.knob') !== null);
+  assert.deepEqual(seen(), { bar: false, table: true });
+
+  const files = example('face');
+  page.picks.push(new MemoryFolder('p', { ...files, 'tone_face.onsa': files['tone_face.onsa']!.replace('  let ink =', '  if t.held { panic("no") }\n  let ink =') }));
+  await page.click('button', 'フォルダを開く');
+  await page.until(() => page.root.querySelector('.window[aria-label="tone.tone"]') !== null);
+  await page.click('[role=tab]', 'GUI');
+  await page.until(() => page.root.querySelector('.own-screen [role=slider]') !== null);
+  assert.deepEqual(seen(), { bar: true, table: false });
+  page.find('.own-screen canvas').dispatchEvent(new PointerEvent('pointerdown', { clientX: 80, clientY: 90, pointerId: 1, button: 0 }));
+  await page.until(() => (page.find('.own-screen .bad').textContent ?? '').includes('止まりました'));
+  assert.deepEqual(seen(), { bar: false, table: true });
 });
