@@ -513,6 +513,10 @@ export class App {
       get check() { return app.#check; },
       text: (of) => this.#project?.file(of)?.text,
       recheck: () => this.#live.recheck(),
+      trial: async (of, text) => {
+        const { diagnostics, error, exit } = await this.#compiler.request({ cmd: 'check', files: { ...this.#project!.tree(), [of]: text } });
+        return diagnostics?.[0]?.message ?? (diagnostics ? undefined : error ?? `終了コード ${exit}`);
+      },
       hear: () => this.#live.hear(),
       say: (trouble) => this.#say(trouble),
       pane: (of, whose) => this.#pane(of, whose),

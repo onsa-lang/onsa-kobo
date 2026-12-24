@@ -21,6 +21,7 @@ import type { KnobHands } from './flow-knob.ts';
 import type { Grouping } from '../window/grouping.ts';
 import { fold, foldedId } from '../wiring/groups.ts';
 import type { Folded, Group } from '../wiring/groups.ts';
+import { flowNameFor, gather, scatter } from '../wiring/gather.ts';
 import { GAP, spotIn } from './free-place.ts';
 import { isIn } from '../wiring/family.ts';
 import { h, put, set } from './dom.ts';
@@ -31,6 +32,8 @@ export interface Site {
   readonly grouping: Grouping;
   text(file: string): string | undefined;
   recheck(): Promise<void>;
+  /** Why the project would be no program with this text of a file. */
+  trial(file: string, text: string): Promise<string | undefined>;
   /** Checks and plays at once: what a hand does in the diagram is whole when it is done. */
   hear(): Promise<void>;
   say(trouble?: string): void;
@@ -517,7 +520,7 @@ export class WiringFace {
     const { groups } = this.#site.grouping;
     const own = groups.find((g) => g.boxes.length === boxes.length && g.boxes.every((b) => boxes.includes(b)));
     if ('boxes' in chosen || this.#ends.has(chosen.box)) {
-      return put(this.#actions, ...(own ? this.#groupActions(own) : [h('span', { class: 'note' }, `${boxes.length} 個の箱`), this.#groupChoice(boxes)]));
+      return put(this.#actions, ...(own ? this.#groupActions(own) : [h('span', { class: 'note' }, `${boxes.length} 個の箱`), this.#groupChoice(boxes), this.#gatherButton(boxes)]));
     }
     const box = this.view.diagram.boxes.find((b) => b.id === chosen.box);
     const called = this.#site.check.shapes.find((s) => s.path === box?.flow);
@@ -527,7 +530,8 @@ export class WiringFace {
       button('行を見る', 'コードのその行を見る', () => this.reveal(chosen.box)),
       called && button('別に開く', `${called.name} のウィンドウを開く`, () => this.#site.openFlow(called.path)),
       box?.kind !== 'output' && button('消す', 'Delete', () => this.#removeChosen()),
-      box?.kind !== 'output' && this.#groupChoice(boxes));
+      box?.kind !== 'output' && this.#groupChoice(boxes),
+      called && box?.kind === 'flow' && button('元にばらす', `${called.name} の中の箱を、ここに並べる。音は変わらない`, () => void this.#scatter(chosen.box)));
   }
 
   /** Into which group the boxes go. */
@@ -546,6 +550,82 @@ export class WiringFace {
     return h('label', { class: 'of-group' }, '組', choice);
   }
 
+  // ---- one flow of some boxes, and back (KT-43) ----
+
+  /** Asks for the name first. The column of the mixer stays outside unless it is told otherwise: its fader stays where it is. */
+  #gatherButton(boxes: readonly string[], group = ''): HTMLElement {
+    return h('button', { title: '箱を新しい flow に移し、ここにはその呼び出しを一つ残す。音は変わらない', onclick: () => {
+      const { shapes, files } = this.#site.check;
+      const shape = shapes.find((s) => s.path === this.#flow);
+      if (!shape) return;
+      const columns = this.#site.grouping.columns.filter((c) => boxes.includes(c));
+      const some = this.#full.boxes.some((b) => boxes.includes(b.id) && !columns.includes(b.id) && b.kind !== 'input');
+      const outside = h('input', { type: 'checkbox', checked: true });
+      const name: HTMLInputElement = h('input', { class: 'group-name', 'aria-label': '新しい flow の名前', value: flowNameFor(group, shape, files), spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', onkeydown: (e: KeyboardEvent) => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') make();
+        else if (e.key === 'Escape') this.#drawActions();
+        else return;
+        e.stopPropagation();
+        e.preventDefault();
+      } });
+      const make = () => void this.#gather(columns.length > 0 && some && outside.checked ? boxes.filter((b) => !columns.includes(b)) : boxes, name.value.trim());
+      put(this.#actions, h('label', {}, '新しい flow の名前', name),
+        columns.length > 0 && some && h('label', { title: 'フェーダーと M が、今の所に残る' }, outside, `${columns.join('、')} は外に残す`),
+        h('button', { onclick: make }, 'まとめる'), h('button', { onclick: () => this.#drawActions() }, 'やめる'));
+      name.focus();
+      name.select();
+    } }, '一つの flow にする');
+  }
+
+  async #gather(boxes: readonly string[], name: string): Promise<void> {
+    const all = boxes.flatMap((b) => this.#placeOf(b) ?? []);
+    const done = await this.#rewrite('まとめられません', (shape, files) => gather(shape, files, boxes, name));
+    if (!done) return;
+    const middle = (side: 'x' | 'y') => Math.round(all.reduce((sum, p) => sum + p[side], 0) / Math.max(1, all.length));
+    this.#seen[done.box] = { x: middle('x'), y: middle('y') };
+    await done.put();
+    if (this.view.places[done.box]) this.view.choose({ box: done.box });
+    this.#site.keep();
+  }
+
+  async #scatter(box: string): Promise<void> {
+    const at = this.#placeOf(box);
+    const done = await this.#rewrite('ばらせません', (shape, files) => scatter(shape, files, box, this.#site.check.shapes));
+    if (!done) return;
+    if (at && !done.boxes.some((b) => this.#seen[b])) done.boxes.forEach((b, i) => { this.#seen[b] = { x: at.x + 24 * i, y: at.y + 60 * i }; });
+    await done.put();
+    const there = done.boxes.filter((b) => this.view.places[b]);
+    if (there.length > 0) this.view.choose({ boxes: there });
+    this.#site.keep();
+  }
+
+  #placeOf = (box: string) => this.view.places[box] ?? this.#seen[box];
+
+  /** Another text of the file, once the compiler has said that it is a program: what it refuses is not written. */
+  async #rewrite<T extends { text: string }>(what: string, make: (shape: FlowShape, files: Tree) => T): Promise<T & { put(): Promise<void> } | undefined> {
+    const { file } = flowAt(this.#flow);
+    const whole = () => this.#site.text(file) === this.#site.check.files[file];
+    if (!whole()) await this.#site.recheck();
+    const shape = this.#site.check.shapes.find((s) => s.path === this.#flow);
+    if (!shape || !whole()) return undefined;
+    try {
+      const done = make(shape, this.#site.check.files);
+      const why = await this.#site.trial(file, done.text);
+      if (why !== undefined) throw new Trouble(why);
+      if (!whole()) return undefined;
+      this.#site.say();
+      return { ...done, put: async () => {
+        this.#code.replace(done.text);
+        await this.#site.hear();
+      } };
+    } catch (e) {
+      if (!(e instanceof Trouble)) throw e;
+      this.#site.say(`${what}。${e.message}`);
+      return undefined;
+    }
+  }
+
   #groupActions(group: Group): (HTMLElement | string)[] {
     const { grouping } = this.#site;
     const name: HTMLInputElement = h('input', { class: 'group-name', 'aria-label': '組の名前', value: group.name, spellcheck: 'false', autocomplete: 'off', onchange: () => this.#renameGroup(group, name.value) });
@@ -553,6 +633,7 @@ export class WiringFace {
     return [
       h('label', {}, '名前', name), h('label', {}, '色', hue),
       h('button', { onclick: () => this.#fold(group, !group.folded) }, group.folded ? '開く' : '畳む'),
+      this.#gatherButton(group.boxes, group.name),
       h('button', { title: '箱は残り、どの組にも入らなくなる', onclick: () => { grouping.dissolve(group.name); this.#drawActions(); } }, '組を解く'),
     ];
   }

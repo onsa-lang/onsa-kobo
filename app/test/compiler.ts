@@ -17,7 +17,10 @@ worker.unref();
 export function request(query: Query): Answer {
   Atomics.store(done, 0, 0);
   port1.postMessage(query);
-  if (Atomics.wait(done, 0, 0, 120_000) === 'timed-out') throw new Error('the compiler does not answer');
+  // The call that woke the wait of the query before may come only now, so being woken is not yet an answer.
+  while (Atomics.load(done, 0) === 0) {
+    if (Atomics.wait(done, 0, 0, 120_000) === 'timed-out') throw new Error('the compiler does not answer');
+  }
   return (receiveMessageOnPort(port1) as { message: Answer }).message;
 }
 

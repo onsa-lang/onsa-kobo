@@ -80,6 +80,14 @@ async function discard(app: App, root: HTMLElement): Promise<void> {
   }
 }
 
+/** The song may be open from the step before, so what is waited for is another window. */
+async function openSong(root: HTMLElement): Promise<void> {
+  const code = () => root.querySelector('.window[aria-label="song.song"] .cm-instance');
+  const was = code();
+  for (const button of root.querySelectorAll<HTMLButtonElement>('header button')) if (button.textContent === '曲の見本') button.click();
+  await until('曲が開きません', () => code() !== null && code() !== was);
+}
+
 /** What there is to see when a step fails, for who reads the result elsewhere. */
 function stateOf(root: HTMLElement): string {
   const all = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].map((e) => (e.textContent ?? '').trim());
@@ -1100,8 +1108,7 @@ ${more}  let osc = tone~(${hz} * 1.0)
     ['ミキサーのフェーダー、M、S が効き、大きさの棒が動く', async () => {
       // The step before has turned a knob of the song, and the question about it would wait for a hand.
       await discard(app, root);
-      find('header button', '曲の見本').click();
-      await until('曲が開きません', () => root.querySelector('.window[aria-label="song.song"] .cm-instance') !== null);
+      await openSong(root);
       const code = () => app.source('song.onsa')!;
       const before = code();
       find('.window.front > .bar [role=tab]', 'ミキサー').click();
@@ -1142,8 +1149,7 @@ ${more}  let osc = tone~(${hz} * 1.0)
     }],
     ['図の組を畳み、開くと元の図に戻る', async () => {
       await discard(app, root);
-      find('header button', '曲の見本').click();
-      await until('曲が開きません', () => root.querySelector('.window[aria-label="song.song"] .cm-instance') !== null);
+      await openSong(root);
       const code = app.source('song.onsa');
       find('.window.front > .bar [role=tab]', '図').click();
       await until('組が出ません', () => root.querySelectorAll('.chip').length === 4 && front('.box[data-id=hits]') !== null);
@@ -1159,6 +1165,30 @@ ${more}  let osc = tone~(${hz} * 1.0)
       if (app.source('song.onsa') !== code) throw new Error('コードが変わりました');
       find('.window.front > .bar [role=tab]', 'コード').click();
       return `畳むまで ${ms(time)}`;
+    }],
+    ['組が一つの flow になり、音が続き、元にばらせる', async () => {
+      await discard(app, root);
+      await openSong(root);
+      const code = app.source('song.onsa');
+      find('.window.front > .bar [role=tab]', '図').click();
+      await until('組が出ません', () => root.querySelectorAll('.chip').length === 4);
+      find('.transport .go').click();
+      await until('鳴りません', () => loudness() > 0.01);
+      find('.chip .name', 'drums').click();
+      find('.actions button', '一つの flow にする').click();
+      find('.actions button', 'まとめる').click();
+      const time = await until('一つの flow になりません', () => front('.box[data-id=drums_part1]') !== null && front('.box[data-id=hits]') === null);
+      const swapped = await until('音が新しい版になりません', () => /drums_part1/.test(front('.anew')?.textContent ?? ''));
+      await until('まとめた後、鳴りません', () => loudness() > 0.01);
+      front('.box[data-id=drums_part1]')!.click();
+      find('.actions button', '元にばらす').click();
+      await until('元にばらせません', () => front('.box[data-id=hits]') !== null && front('.box[data-id=drums_part1]') === null);
+      const lines = (text: string) => text.split('\n').filter((l) => l.trim() !== '').sort().join('\n');
+      if (lines(app.source('song.onsa') ?? '') !== lines(code ?? '')) throw new Error('ばらした後の行が、まとめる前と違います');
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `図が変わるまで ${ms(time)}、音が替わるまでさらに ${ms(swapped)}`;
     }],
     ['手で置いたノートが、置いた時に鳴り、止めると残らない', async () => {
       await discard(app, root);

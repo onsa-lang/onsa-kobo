@@ -21,7 +21,8 @@ export class Grouping {
   groups: readonly Group[] = [];
   #flow: string;
   #desk: Desk;
-  #columns: string[] = [];
+  /** The boxes that are columns of the mixer. */
+  columns: readonly string[] = [];
   #heard = new Set<() => void>();
 
   constructor(flow: string, desk: Desk) {
@@ -44,11 +45,11 @@ export class Grouping {
       const next = diagramOf(shape, files[shape.file] ?? '');
       const names = renamedBoxes(this.diagram, next);
       this.diagram = next;
-      this.#columns = columnsOf(shape, shapes, files).map((c) => c.id).filter((id) => id !== MASTER);
+      this.columns = columnsOf(shape, shapes, files).map((c) => c.id).filter((id) => id !== MASTER);
       const kept = this.#desk.kept();
       if (names.size > 0 && kept?.some((g) => g.boxes.some((b) => names.has(b)))) this.#desk.keep(kept.map((g) => ({ ...g, boxes: g.boxes.map((b) => names.get(b) ?? b) })));
     }
-    this.groups = groupsOf(this.diagram, this.#columns, this.#desk.kept());
+    this.groups = groupsOf(this.diagram, this.columns, this.#desk.kept());
   }
 
   of(box: string): Group | undefined {
