@@ -1,6 +1,6 @@
 // The file that keeps where the windows and the boxes of the diagrams are (KD-11). It is a file of the project like the sources, with the
 // same save and the same question when both sides changed, but nothing depends on it: without it the windows
-// are placed anew. Its name and its form are provisional (KD-18).
+// are placed anew. Its name, its form and when it is written are in KD-18.
 import { LAYOUT } from '../host/paths.ts';
 import type { Places } from '../wiring/diagram.ts';
 import type { WindowFace } from '../window/flow-window.ts';
