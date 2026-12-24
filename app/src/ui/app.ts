@@ -25,6 +25,7 @@ import { Live } from '../window/live.ts';
 import { STEPS, heirOf, windowAt } from '../window/steps.ts';
 import type { Step } from '../window/steps.ts';
 import type { First } from '../window/sight.ts';
+import { TableDesk } from '../window/table-desk.ts';
 import { Trail } from '../window/trail.ts';
 import { Transport } from '../window/transport.ts';
 import type { Places } from '../wiring/diagram.ts';
@@ -40,6 +41,7 @@ import { WiringFace } from './wiring-face.ts';
 import type { MakeEditor } from './editor.ts';
 import { h, mark, put, set } from './dom.ts';
 import { Surface } from './surface.ts';
+import type { CodeHands } from './timeline-face.ts';
 import type { WindowView } from './window-view.ts';
 import { transportView } from './transport-view.ts';
 import { codeShown, fileView, flowView, focusOn } from './window-view.ts';
@@ -426,6 +428,7 @@ export class App {
       hue: (of: string) => this.#hues.get(of),
       composer: () => this.#live.composer(this.#live.model(flow!.path)),
       time: this.#time,
+      tables: (code: CodePane) => this.#tableHands(this.#live.model(flow!.path), code),
       changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
@@ -533,6 +536,27 @@ export class App {
       along: (own, after, others) => this.#project && this.#joint.add(this.#project, own, after, others),
       picked: () => this.#drawFamily(),
       knobs: this.#knobHands,
+    };
+  }
+
+  #tableHands(flow: FlowWindow, code: CodePane): CodeHands {
+    const desk = new TableDesk(() => flow.flow, code, {
+      files: () => this.#project?.tree() ?? {},
+      shapes: () => this.#check.shapes,
+      // It is not seen: only its steps back are wanted.
+      writer: (file) => this.#pane(file, {}),
+      hear: () => void this.#live.hear(),
+    });
+    return {
+      tables: () => desk.tables(),
+      write: (table, row, changes) => desk.write(table, row, changes),
+      undo: (again) => desk.undo(again),
+      reveal: (table) => {
+        const pane = table.file === code.path ? code : this.#showFile(table.file)?.code;
+        if (pane === code) flow.setFace('code');
+        pane?.go(table.from, table.from);
+      },
+      close: () => desk.close(),
     };
   }
 

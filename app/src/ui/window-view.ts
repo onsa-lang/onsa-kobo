@@ -11,7 +11,7 @@ import type { GuiFace } from './gui-face.ts';
 import { guiFace } from './gui-face.ts';
 import type { MixerFace } from './mixer-face.ts';
 import { mixerFace } from './mixer-face.ts';
-import type { TimelineFace } from './timeline-face.ts';
+import type { CodeHands, TimelineFace } from './timeline-face.ts';
 import { timelineFace } from './timeline-face.ts';
 import type { Grouping } from '../window/grouping.ts';
 import type { Composer } from '../window/composer.ts';
@@ -55,6 +55,7 @@ export interface Around {
   /** The notes of the flow, and the time that they stand in. */
   composer(): Composer;
   time: Transport;
+  tables(code: CodePane): CodeHands;
   /** The sound began or ended, or the face changed. */
   changed(): void;
 }
@@ -92,7 +93,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const gui = guiFace(model, around.knobs);
   const face = (which: WindowFace, label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
   const mixer = mixerFace(model, { ...around, group: (box) => grouping.of(box)?.hue, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });
-  const timeline = timelineFace(model, around.composer(), around.time, (input) => grouping.of(input));
+  const timeline = timelineFace(model, around.composer(), around.time, (input) => grouping.of(input), around.tables(code));
   const tabs = { code: face('code', 'コード'), diagram: face('diagram', '図'), mixer: face('mixer', 'ミキサー'), timeline: face('timeline', '並び'), gui: face('gui', 'GUI') };
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });
   const tidy = tidyButton(name.file, around);

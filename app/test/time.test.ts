@@ -162,6 +162,8 @@ test('the page hears where the clock is, and which word of its own it has heard'
   const heard: { beat: number; playing: boolean; told: number }[] = [];
   audio.follow((at) => heard.push(at));
   await audio.render(100);
+  // Its words come by another way than the sound.
+  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(heard, [{ beat: 0, playing: false, told: 0 }]);
   audio.conduct({ playing: true });
   await audio.render(375);

@@ -1180,6 +1180,35 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('.window.front > .bar [role=tab]', 'コード').click();
       return `下がってから棒が下がるまで ${ms(quiet)}、握ってから棒が上がるまで ${ms(held)}`;
     }],
+    ['コードの表を升目で直すと、鳴ったまま、その字だけが変わる', async () => {
+      await discard(app, root);
+      await openSong(root);
+      const code = () => app.source('seq.onsa')!;
+      const before = code();
+      find('.window.front > .bar [role=tab]', '並び').click();
+      await until('表の行が出ません', () => root.querySelector('.window.front .lane.of-table') !== null);
+      find('.window.front .lane .name', 'drum_table').click();
+      const cell = (line: number, column: number) => front(`.cell[data-line="${line}"][data-column="${column}"]`)!;
+      const { width, height } = cell(0, 1).getBoundingClientRect();
+      if (width < 20 || height < 20) throw new Error(`升目の大きさが ${width} × ${height} px です`);
+      find('.transport .go').click();
+      await until('音が出ません', () => loudness() > 0.02);
+      const lost = late();
+      const { left, top } = cell(1, 1).getBoundingClientRect();
+      const hand = (type: string, x: number) => cell(1, 1).dispatchEvent(new PointerEvent(type, { clientX: left + 5 + x, clientY: top + 5, pointerId: 1, button: 0, bubbles: true, cancelable: true }));
+      hand('pointerdown', 0);
+      hand('pointerup', 0);
+      const changed = await until('コードが変わりません', () => code().includes('const SNARE: [U8; 16] = [0, 1, 0, 0, 1,'));
+      if (code().length !== before.length) throw new Error('ほかの字も変わりました');
+      await pause(600);
+      if (loudness() === 0) throw new Error('音が止まりました');
+      cell(1, 1).dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', metaKey: true, bubbles: true, cancelable: true }));
+      await until('取り消せません', () => code() === before);
+      find('header button', '全て止める').click();
+      await until('音が止まりません', () => loudness() === 0);
+      find('.window.front > .bar [role=tab]', 'コード').click();
+      return `押してからコードが変わるまで ${ms(changed)}、音が間に合わなかったのは ${times(lost, late())}`;
+    }],
     ['図の組を畳み、開くと元の図に戻る', async () => {
       await discard(app, root);
       await openSong(root);

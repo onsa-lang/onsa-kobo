@@ -314,6 +314,20 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .bars.upright i { position: relative; width: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bars.upright b { position: absolute; inset: 0; background: var(--sample); transform-origin: 50% 100%; transform: scaleY(0); }
 .bars.upright .over b { background: var(--bad); }
+/* The tables of the code. */
+.tables { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; }
+.tables .row, .tables .steps { display: flex; gap: 2px; margin-bottom: 3px; width: max-content; }
+.tables .name { position: sticky; left: 0; z-index: 1; flex: none; width: 104px; padding: 0 6px 0 0; background: var(--panel); text-align: left; border-radius: 0; }
+.tables .steps { margin-top: 8px; font: 10px/14px var(--mono); color: var(--soft); }
+.tables .steps span:not(.name) { width: 30px; }
+.tables .cell { position: relative; width: 30px; height: 30px; border-radius: 4px; background: color-mix(in srgb, var(--soft) 13%, var(--panel)); font: 11px/30px var(--mono); text-align: center; cursor: ns-resize; touch-action: none; user-select: none; overflow: hidden; }
+.tables .cell.switch { cursor: pointer; }
+.tables .steps span:nth-child(4n + 2):not(:nth-child(2)), .tables .cell:nth-child(4n + 2):not(:nth-child(2)) { margin-left: 6px; }
+.tables .cell.switch.on { background: var(--event); }
+.tables .cell:not(.switch)::before { content: ''; position: absolute; inset: auto 0 0; height: calc(100% * var(--part, 0)); background: color-mix(in srgb, var(--event) 38%, transparent); pointer-events: none; }
+.tables .cell.fixed { color: var(--soft); cursor: default; }
+.tables .cell input { width: 100%; height: 100%; padding: 0; border: 0; font: inherit; text-align: center; }
+.lane.of-table[aria-pressed=true] { background: color-mix(in srgb, var(--event) 14%, transparent); }
 /* A knob that has a line. */
 .on-line > .name::after, .level.on-line .unit::after { content: ' ∿'; color: var(--param); font-weight: 700; }
 /* The line of a knob, in the place of the keys and the notes. */
@@ -335,7 +349,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .curve .point span.below { bottom: auto; top: 6px; }
 .roll-tools input[type=number] { width: 84px; font-size: 12px; padding: 1px 4px; }
 /* The timeline: the ruler, the keys and the strengths stay while the notes go by under them. Its lengths are set by the face. */
-.timeline-face { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.timeline-face { width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .timeline-face .none { padding: 20px; }
 .roll-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
 .roll-tools label, .zoom { display: flex; align-items: center; gap: 5px; }

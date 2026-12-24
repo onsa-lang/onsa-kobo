@@ -1,6 +1,7 @@
 // The timeline of a flow (KT-36): a row for each input that takes notes and for each knob that has a line, and one of
 // them on the bars. A hand puts the notes on the keys; what it does to them is in `note-edit.ts`, and what comes of it
-// in `Composer`. The line of a knob is in `line-view.ts`.
+// in `Composer`. The line of a knob is in `line-view.ts`. The tables of the code that the flow reads have a row too, and
+// are in `table-view.ts`.
 import type { Point } from '../audio/lines.ts';
 import type { Note } from '../audio/notes.ts';
 import { noteOff, noteOn } from '../audio/notes.ts';
@@ -16,6 +17,9 @@ import { drag } from './drag.ts';
 import { h, put, set, svg } from './dom.ts';
 import { cornersOf, lineView } from './line-view.ts';
 import { eachFrame } from './scope-view.ts';
+import type { TableHands } from './table-view.ts';
+import { smallOf, tableView } from './table-view.ts';
+import type { TableSet } from '../wiring/tables.ts';
 
 export interface TimelineFace {
   element: HTMLElement;
@@ -24,6 +28,13 @@ export interface TimelineFace {
   /** True when the key was one of this face. */
   key(e: KeyboardEvent, command: boolean): boolean;
   focus(): void;
+  close(): void;
+}
+
+/** The tables are in the code, and so is what a hand does to them. */
+export interface CodeHands extends TableHands {
+  tables(): TableSet[];
+  undo(again: boolean): void;
   close(): void;
 }
 
@@ -42,10 +53,12 @@ const nameOf = (key: number): string => `${NAMES[key % 12]}${Math.floor(key / 12
 /** What was copied last, from its first beat on. It goes from one window to another. */
 let copied: readonly Note[] = [];
 
-export function timelineFace(model: FlowWindow, composer: Composer, time: Transport, groupOf: (box: string) => { name: string; hue: number } | undefined): TimelineFace {
+export function timelineFace(model: FlowWindow, composer: Composer, time: Transport, groupOf: (box: string) => { name: string; hue: number } | undefined, code: CodeHands): TimelineFace {
   let input: string | undefined;
   /** The id of the knob whose line is shown in the place of the notes. */
   let curve: string | undefined;
+  /** The flow whose tables are shown in the place of both. */
+  let reads: string | undefined;
   let chosen = new Set<Note>();
   /** Under a hand: the notes as they will be when it lets go. */
   let draft: { still: readonly Note[]; moved: readonly Note[] } | undefined;
@@ -62,6 +75,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   const grids: HTMLSelectElement = h('select', { 'aria-label': '升目', onchange: () => { grid = Number(grids.value); draw(); } },
     ...GRIDS.map(([value, label]) => h('option', { value, selected: value === grid }, label)));
   const wider = (step: number) => h('button', { 'aria-label': step > 0 ? '広げる' : '縮める', onclick: () => zoom(step) }, step > 0 ? '＋' : '−');
+  const rolls: HTMLElement[] = [];
   const hint = h('span', { class: 'note' });
   const fresh: HTMLSelectElement = h('select', { 'aria-label': 'つまみの線を足す', title: '曲に沿って、つまみを動かす', onchange: () => {
     const knob = knobOf(fresh.value);
@@ -71,7 +85,9 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     chooseLine(knob.id);
   } });
   const line = lineView(model, composer, time, { width: () => width, grid: () => grid, beats: () => long() });
-  const tools = h('div', { class: 'roll-tools' }, h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)), fresh, line.typed, hint);
+  rolls.push(h('label', {}, '升目', grids), h('span', { class: 'zoom', role: 'group', 'aria-label': '横の幅' }, '幅', wider(-1), wider(1)));
+  const table = tableView({ reveal: (one) => code.reveal(one), write(...what) { code.write(...what); update(); } });
+  const tools = h('div', { class: 'roll-tools' }, ...rolls, fresh, line.typed, hint);
   const none = h('p', { class: 'note none' });
 
   const bars = h('div', { class: 'bars-of' });
@@ -86,7 +102,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   const low = h('div', { class: 'nook low' }, '強さ');
   const sheet = h('div', { class: 'sheet' },
     h('div', { class: 'nook' }), ruler, keys, field, low, strengths, line.scale, line.field);
-  const element = h('div', { class: 'timeline-face' }, lanes, tools, none, sheet);
+  const element = h('div', { class: 'timeline-face' }, lanes, tools, none, table.element, sheet);
   for (let key = 127; key >= 0; key--) keys.append(h('div', { class: BLACK.has(key % 12) ? 'black' : '', 'data-key': key }, key % 12 === 0 && nameOf(key)));
 
   /** By note: one that stays the same keeps its elements, and the hand that is on it. */
@@ -170,7 +186,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   const run = eachFrame(drawHead);
 
   /** A row for each input, also for one that the code has no more. */
-  const drawLanes = (has: readonly string[]) => {
+  const drawLanes = (has: readonly string[], sets: readonly TableSet[]) => {
     const all = Object.entries(composer.notes);
     const lost = all.filter(([name, list]) => list.length > 0 && !has.includes(name));
     const lines = Object.entries(composer.points).filter(([, points]) => points.length > 0);
@@ -185,13 +201,15 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
         ...list.map(([at, length, key]) => svg('rect', { x: at, width: length, y: high === low ? 11 : 2 + 18 * (high - key) / (high - low), height: 2 })));
     };
     put(lanes,
-      ...has.map((name) => h('button', { class: `lane${groupOf(name) ? ' grouped' : ''}`, style: `--group: ${groupOf(name)?.hue ?? 0}`, 'aria-pressed': curve === undefined && name === input ? 'true' : 'false', onclick: () => choose(name) },
+      ...has.map((name) => h('button', { class: `lane${groupOf(name) ? ' grouped' : ''}`, style: `--group: ${groupOf(name)?.hue ?? 0}`, 'aria-pressed': reads === undefined && curve === undefined && name === input ? 'true' : 'false', onclick: () => choose(name) },
         h('span', { class: 'name', title: name }, name), h('span', { class: 'picture' }, picture(composer.of(name)), h('i', { class: 'playline' })))),
       ...lines.filter(([id]) => knobOf(id)).map(([id, points]) => {
         const group = groupOf(knobOf(id)!.input ?? '') ?? groupOf(nameOfKnob(id).split('.')[0]!);
-        return h('button', { class: `lane of-knob${group ? ' grouped' : ''}`, style: `--group: ${group?.hue ?? 0}`, 'aria-pressed': id === curve ? 'true' : 'false', onclick: () => chooseLine(id) },
+        return h('button', { class: `lane of-knob${group ? ' grouped' : ''}`, style: `--group: ${group?.hue ?? 0}`, 'aria-pressed': reads === undefined && id === curve ? 'true' : 'false', onclick: () => chooseLine(id) },
           h('span', { class: 'name', title: nameOfKnob(id) }, nameOfKnob(id)), h('span', { class: 'picture' }, way(id, points), h('i', { class: 'playline' })));
       }),
+      ...sets.map((one) => h('button', { class: 'lane of-table', 'aria-pressed': one.flow === reads ? 'true' : 'false', title: 'コードの表。押すと、升目で直せます', onclick: () => chooseTables(one.flow) },
+        h('span', { class: 'name', title: one.flow }, one.name), h('span', { class: 'note' }, smallOf(one)))),
       ...gone.map(([id, points]) => {
         const to: HTMLSelectElement = h('select', { 'aria-label': `${nameOfKnob(id)} の線を移すつまみ`, onchange: () => { if (to.value) composer.giveLine(id, to.value); } },
           h('option', { value: '' }, '別のつまみへ移す'), ...knobs().filter((k) => !composer.points[k.id]).map((k) => h('option', { value: k.id }, nameOfKnob(k.id))));
@@ -202,7 +220,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
           h('option', { value: '' }, '別の入力へ移す'), ...has.map((other) => h('option', { value: other }, other)));
         return h('div', { class: 'lane lost' }, h('span', { class: 'name', title: name }, name), h('span', { class: 'note' }, `この入力は、コードにありません（ノート ${list.length} 個）`), has.length > 0 && to, h('button', { onclick: () => composer.drop(name) }, '消す'));
       }));
-    set(lanes, { hidden: has.length + lines.length < 2 && lost.length + gone.length === 0 });
+    set(lanes, { hidden: has.length + lines.length + sets.length < 2 && lost.length + gone.length === 0 });
     const form = JSON.stringify([model.knobs, model.inner].map((all) => all.map((k) => [k.id, k.ranged, composer.points[k.id] !== undefined])));
     if (form === offered) return;
     offered = form;
@@ -223,22 +241,28 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     }
     const has = inputs();
     if (input === undefined || !has.includes(input)) [input, asked] = [has[0], false];
+    const sets = code.tables();
+    if (!sets.some((s) => s.flow === reads)) reads = undefined;
     if (curve !== undefined && (!composer.points[curve] || !knobOf(curve))) curve = undefined;
     if (curve === undefined && input === undefined) curve = Object.keys(composer.points).find(knobOf);
+    if (model.table && curve === undefined && input === undefined) reads ??= sets[0]?.flow;
     const list = new Set(now());
     chosen = new Set([...chosen].filter((n) => list.has(n)));
-    drawLanes(has);
-    const some = input !== undefined || curve !== undefined;
+    drawLanes(has, sets);
+    const some = reads === undefined && (input !== undefined || curve !== undefined);
+    table.draw(sets.find((s) => s.flow === reads));
     set(sheet, { hidden: !some });
-    set(tools, { hidden: !some && knobs().length === 0 });
+    set(tools, { hidden: !some && reads === undefined && knobs().length === 0 });
+    for (const part of rolls) set(part, { hidden: !some });
+    if (!some) line.draw(undefined);
     for (const part of [keys, field, strengths, low]) set(part, { hidden: curve !== undefined });
     for (const part of [line.scale, line.field]) set(part, { hidden: curve === undefined });
     sheet.classList.toggle('lined', curve !== undefined);
-    put(hint, curve !== undefined ? '空いた所を押すと点を足し、引くと動きます。⌫ で消します' : some && '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
-    set(none, { hidden: some });
+    put(hint, reads !== undefined ? 'コードの表です。押すと入り切り、数は上下に引くか、二度押して書きます' : curve !== undefined ? '空いた所を押すと点を足し、引くと動きます。⌫ で消します' : some && '空いた所を押すと足し、右へ引くと長くなります。⌫ で消します');
+    set(none, { hidden: some || reads !== undefined });
     put(none, model.table ? 'この flow には、ノートの入力がありません。入力に「notes: midi.Message at event」を足すと、ここに並べられます' : 'flow を読み込んでいます');
     if (some) draw();
-    if (input !== undefined && curve === undefined && !asked) {
+    if (some && input !== undefined && curve === undefined && !asked) {
       asked = true;
       // To where the notes are.
       const middle = list.size > 0 ? [...list].reduce((sum, n) => sum + n[2], 0) / list.size : 64;
@@ -247,11 +271,16 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     run(time.playing);
   };
   const choose = (name: string) => {
-    [input, curve, asked, chosen] = [name, undefined, false, new Set()];
+    [input, curve, reads, asked, chosen] = [name, undefined, undefined, false, new Set()];
     update();
   };
+  const chooseTables = (flow: string) => {
+    reads = flow;
+    update();
+    table.focus();
+  };
   const chooseLine = (id: string) => {
-    curve = id;
+    [curve, reads] = [id, undefined];
     update();
     line.field.focus({ preventScroll: true });
   };
@@ -466,13 +495,15 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
   return {
     element,
     update,
-    focus: () => (curve === undefined ? field : line.field).focus({ preventScroll: true }),
+    focus: () => (reads !== undefined ? table.focus() : (curve === undefined ? field : line.field).focus({ preventScroll: true })),
     key(e, command) {
       if ((e.target as Element).closest?.('input, select')) return false;
       if (command && e.code === 'KeyZ') {
-        composer.undo(e.shiftKey);
+        if (reads !== undefined) code.undo(e.shiftKey), update();
+        else composer.undo(e.shiftKey);
         return true;
       }
+      if (reads !== undefined) return table.key(e, command);
       if (curve !== undefined) return !line.held() && line.key(e, command);
       if (input === undefined || draft) return false;
       if (command) {
@@ -499,6 +530,7 @@ export function timelineFace(model: FlowWindow, composer: Composer, time: Transp
     },
     close() {
       tryOut(undefined);
+      code.close();
       for (const stop of stops) stop();
       run(false);
     },
