@@ -1,8 +1,8 @@
 // A knob over a number of the code (KT-29): it comes when the mouse rests on the number, or when it is asked for at
 // the cursor. It floats over the text and puts nothing into it, so no letter moves until a hand turns the knob.
-import { isolateHistory } from '@codemirror/commands';
+import { isolateHistory, undo } from '@codemirror/commands';
 import type { Extension } from '@codemirror/state';
-import { Annotation, StateEffect, StateField } from '@codemirror/state';
+import { Annotation, StateEffect, StateField, Transaction } from '@codemirror/state';
 import type { DecorationSet, Tooltip } from '@codemirror/view';
 import { Decoration, EditorView, keymap, showTooltip, ViewPlugin, WidgetType } from '@codemirror/view';
 import { wordAt } from '../wiring/numbers.ts';
@@ -16,6 +16,7 @@ export interface Numbers {
   readonly wanted: boolean;
 }
 
+const MAC = /Mac/.test(globalThis.navigator?.platform ?? '');
 /** Milliseconds that the mouse rests before the knob comes, and that it may be beside it before the knob goes. */
 const REST = 300;
 const AWAY = 250;
@@ -27,6 +28,8 @@ interface Shown {
   /** What stands in the place of the number while a hand has it. */
   text?: string;
   tooltip: Tooltip;
+  /** Writes what a hand or a key has turned and not yet let go. */
+  finish: { run(): void };
 }
 
 const show = StateEffect.define<Shown | undefined>();
@@ -72,6 +75,7 @@ function inPlace({ from, to, text }: Shown): DecorationSet {
 }
 
 function shownOf(number: Turning): Shown {
+  const finish = { run() {} };
   const create = (view: EditorView) => {
     const late = h('p', { class: 'note' });
     let turns = false;
@@ -88,32 +92,65 @@ function shownOf(number: Turning): Shown {
       number.turn(value);
       view.dispatch({ effects: turned.of(number.text) });
       tell();
-    }, () => {
+    }, (by) => write(by === 'keys'), true);
+    /** The last thing in the history is what the keys wrote here. */
+    let joins = false;
+    const write = (keys: boolean) => {
       if (!turns) return;
       turns = false;
       const { from, to } = view.state.field(field) ?? {};
       if (from === undefined || to === undefined) return;
       void number.write(from, (insert) => {
         const same = view.state.sliceDoc(from, to) === insert;
-        view.dispatch({ ...(!same && { changes: { from, to, insert } }), effects: turned.of(undefined), annotations: [written.of(true), isolateHistory.of('full')] });
+        // The cursor stays in the number. Its own place would go to one of the ends.
+        const { head, empty } = view.state.selection.main;
+        const inside = empty && head > from && head < to && view.state.selection.ranges.length === 1;
+        view.dispatch({
+          ...(!same && { changes: { from, to, insert } }), ...(inside && { selection: { anchor: Math.min(head, from + insert.length) } }), effects: turned.of(undefined),
+          // All that the keys do until the knob goes is taken back at once; each turn by the hand is a step of its own.
+          annotations: [written.of(true), ...(keys && joins ? [Transaction.userEvent.of('input.type.compose')] : [isolateHistory.of('full')])],
+        });
+        if (!same) joins = keys;
       }).then(tell);
-    });
+    };
+    finish.run = () => write(true);
+    const start = number.value;
     const dom = h('div', { class: 'cm-knob' }, knob.element, late);
     dom.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' && (e.key !== 'Enter' || (e.target as Element).closest('input'))) return;
+      const command = (MAC ? e.metaKey : e.ctrlKey) && !e.altKey;
+      const back = command && e.code === 'KeyZ' && !(e.target as Element).closest('input');
+      // What the page does with a key, like a save, is done with the number of now.
+      if (e.metaKey || e.ctrlKey) write(true);
+      if (e.key !== 'Escape' && !(command && e.code === 'KeyI') && !back && (e.key !== 'Enter' || (e.target as Element).closest('input'))) return;
       e.preventDefault();
+      e.stopPropagation();
       close(view);
+      if (back && !e.shiftKey) undo(view);
+    });
+    dom.addEventListener('focusout', (e) => {
+      const to = e.relatedTarget as Node | null;
+      if (to && dom.contains(to)) return;
+      write(true);
+      // Gone from the editor by the keys, like Ctrl+W.
+      if (to && !view.dom.contains(to)) close(view);
     });
     tell();
-    return { dom, destroy: () => clearTimeout(asking) };
+    return { dom, destroy() {
+      clearTimeout(asking);
+      // Someone wrote over the number under the hand: what is heard follows the code again.
+      if (turns) number.turn(start);
+    } };
   };
-  return { from: number.from, to: number.to, number, tooltip: { pos: number.from, above: true, create } };
+  return { from: number.from, to: number.to, number, finish, tooltip: { pos: number.from, above: true, create } };
 }
 
 function close(view: EditorView): void {
-  if (!view.state.field(field, false)) return;
+  const shown = view.state.field(field, false);
+  if (!shown) return;
   const inside = knobIn(view)?.contains(document.activeElement);
-  view.dispatch({ effects: show.of(undefined) });
+  shown.finish.run();
+  // What is typed next is another step of the history.
+  view.dispatch({ effects: show.of(undefined), annotations: isolateHistory.of('full') });
   if (inside) view.focus();
 }
 

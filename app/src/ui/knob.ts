@@ -7,8 +7,17 @@ const TRAVEL = 180;
 /** Degrees from one end to the other. */
 const SWEEP = 270;
 
-/** Told when the hand is off the knob again, and after each step by a key. */
-type Done = (() => void) | undefined;
+/** Told when the hand is off the knob again, and when the keys that turned it are up. */
+type Done = ((by?: 'keys') => void) | undefined;
+
+/** As in vim: `k` and `l` are more, `j` and `h` less, and the sideways ones go far. */
+const LETTERS: Record<string, { way: number; far: boolean }> = { k: { way: 1, far: false }, j: { way: -1, far: false }, l: { way: 1, far: true }, h: { way: -1, far: true } };
+
+/** The value one step on: a hundredth of the way around, or a tenth when it goes `far`. A stepped knob goes by its steps, and by two at least when it goes far. */
+export function stepped(k: Knob, value: number, way: number, far: boolean, fine: boolean): number {
+  if (k.step !== undefined) return value + way * k.step * (far ? Math.max(2, Math.round((k.max - k.min) / k.step / 10)) : 1);
+  return fromPlace(k, (toPlace(k, value) || 0) + way * (far ? 0.1 : 0.01) * (fine ? 0.1 : 1));
+}
 
 /** 0 to 1 on the way around, by the scale of the knob. */
 export function toPlace(k: Knob, value: number): number {
@@ -33,9 +42,10 @@ export interface KnobView {
   refresh(): void;
 }
 
-export function knobView(k: Knob, get: () => number, turn: (value: number) => void, done?: () => void): KnobView {
+/** `letters`: `h`, `j`, `k` and `l` turn it too. Not where the letters of the computer play notes. */
+export function knobView(k: Knob, get: () => number, turn: (value: number) => void, done?: Done, letters = false): KnobView {
   if (k.kind === 'bool') return switchView(k, get, turn, done);
-  return k.ranged ? dialView(k, get, turn, done) : numberView(k, get, turn, done);
+  return k.ranged ? dialView(k, get, turn, done, letters) : numberView(k, get, turn, done);
 }
 
 /** An input without a range has no ends to turn between: only a number. */
@@ -55,7 +65,7 @@ function switchView(k: Knob, get: () => number, turn: (value: number) => void, d
   return { element: h('label', { class: 'knob switch', 'data-id': k.id }, h('span', { class: 'name', title: k.id }, k.label), box), refresh };
 }
 
-function dialView(k: Knob, get: () => number, turn: (value: number) => void, done: Done): KnobView {
+function dialView(k: Knob, get: () => number, turn: (value: number) => void, done: Done, letters: boolean): KnobView {
   const ring = (name: string, degrees: number) => svg('circle', {
     cx: 24, cy: 24, r: 20, pathLength: 360, class: name, transform: 'rotate(135 24 24)', 'stroke-dasharray': `${degrees} 360`,
   });
@@ -85,6 +95,8 @@ function dialView(k: Knob, get: () => number, turn: (value: number) => void, don
   let place = 0;
   let last: number | undefined;
   let moved = false;
+  /** A key turned it and is still down. */
+  let keyed = false;
   const release = () => {
     last = undefined;
     if (moved) done?.();
@@ -111,16 +123,19 @@ function dialView(k: Knob, get: () => number, turn: (value: number) => void, don
       done?.();
     },
     onkeydown(e: KeyboardEvent) {
-      const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+      // With a Japanese input method on, the key may have another letter.
+      const letter = /^[ -~]$/.test(e.key) ? e.key : /^Key(.)$/.exec(e.code)?.[1] ?? '';
+      const { way = undefined, far = false } = (letters && !e.metaKey && !e.ctrlKey && !e.altKey ? LETTERS[letter.toLowerCase()] : undefined)
+        ?? { way: { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key] };
       const end = { Home: k.min, End: k.max }[e.key];
       if (way === undefined && end === undefined) return;
       e.preventDefault();
-      if (end !== undefined) to(end);
-      else if (k.step !== undefined) to(get() + way! * k.step);
-      else to(fromPlace(k, toPlace(k, get()) + way! * (e.shiftKey ? 0.001 : 0.01)));
+      keyed = true;
+      to(end ?? stepped(k, get(), way!, far, e.shiftKey));
     },
-    onkeyup(e: KeyboardEvent) {
-      if (/^Arrow|^Home$|^End$/.test(e.key)) done?.();
+    onkeyup() {
+      if (keyed) done?.('keys');
+      keyed = false;
     },
   });
   set(field, {

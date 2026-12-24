@@ -765,11 +765,18 @@ ${more}  let osc = tone~(${hz} * 1.0)
       if (!line().matches('.speed-sample') || image() === 'none') throw new Error('let src の行に色がありません');
       const kinds = new Set([...root.querySelectorAll('.window.front .cm-speed')].map((l) => getComputedStyle(l).backgroundImage));
       box.click();
-      const off = [image(), letters()];
+      const off = image();
       box.click();
       if (!was) box.click();
-      if (off[0] !== 'none' && off[0] !== '') throw new Error('切っても色が残ります');
-      if (off[1] !== before) throw new Error(`字が ${before} から ${off[1]} に動きました`);
+      if (off !== 'none' && off !== '') throw new Error('切っても色が残ります');
+      // None of what is laid over the code may move it, turned off or on.
+      for (const one of root.querySelectorAll<HTMLInputElement>('.over input')) {
+        for (const how of [one.checked ? '切る' : '入れる', one.checked ? '入れる' : '切る']) {
+          one.click();
+          await new Promise(requestAnimationFrame);
+          if (letters() !== before) throw new Error(`「${one.parentElement!.textContent}」を${how}と、字が ${before} から ${letters()} に動きました`);
+        }
+      }
       return `${kinds.size} 色`;
     }],
     ['コードの数に触れるとつまみが出て、回すとすぐ聞こえる', async () => {
@@ -807,6 +814,32 @@ ${more}  let osc = tone~(${hz} * 1.0)
       play.click();
       await until('音が止まりません', () => loudness() === 0);
       return `触れてから ${ms(shown)}（うち待ち時間 300 ms）、回してから ${ms(time)}、80.0 が ${text} に`;
+    }],
+    ['キーだけでつまみを出し、回し、閉じる', async () => {
+      await reopen();
+      const code = () => app.source('voice.onsa');
+      const before = code();
+      const number = find('.window.front .cm-number', '80.0');
+      const editor = find('.window.front .cm-content');
+      editor.focus();
+      getSelection()!.collapse(number.firstChild, 1);
+      await pause(50);
+      const mac = /Mac/.test(navigator.platform);
+      const command = (key: string, code: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+      command('i', 'KeyI');
+      const shown = await until('つまみが出ません', () => document.activeElement?.matches('.cm-knob .dial') === true);
+      const seen: string[] = [];
+      for (const key of ['k', 'l', 'j', 'h', 'l']) {
+        for (const type of ['keydown', 'keyup']) document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true }));
+        seen.push(/vowel_f1, ([\d.]+)\)/.exec(code()!)![1]!);
+      }
+      if (seen.join() !== '82.0,102.0,100.0,80.0,100.0') throw new Error(`数が ${seen.join('、')} と動きました`);
+      command('i', 'KeyI');
+      if (root.querySelector('.cm-knob')) throw new Error('もう一度押しても、つまみが閉じません');
+      if (document.activeElement !== editor) throw new Error('閉じた後、キーが編集の画面に戻りません');
+      command('z', 'KeyZ');
+      await until('一回の取り消しで戻りません', () => code() === before);
+      return `押してから ${ms(shown)}、80.0 から ${seen.join('、')}`;
     }],
     ['部品の中の数も、鳴らしたまま回せる', async () => {
       await reopen();
