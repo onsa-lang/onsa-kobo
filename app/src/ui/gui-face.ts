@@ -14,6 +14,8 @@ import { h, put, set } from './dom.ts';
 import type { ScreenView } from './screen-view.ts';
 import { screenView } from './screen-view.ts';
 import { traceView } from './scope-view.ts';
+import type { SpectrogramView } from './spectrogram-view.ts';
+import { spectrogramView } from './spectrogram-view.ts';
 
 const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波', left: '左', right: '右', sum: '左と右の和', sides: '左と右を別々に' };
 
@@ -26,6 +28,8 @@ export interface GuiFace {
   release(): void;
   /** Of the screen that the code has. */
   readonly spent: ScreenView['spent'];
+  /** Of the spectrogram. */
+  readonly heights: SpectrogramView['spent'];
   /** The window goes away. */
   close(): void;
 }
@@ -79,7 +83,13 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
   const sections = { knobs: h('section', { class: 'knobs' }), sounds: h('section'), events: h('section') };
   /** Only while it sounds: at rest there is nothing to see of it. */
   const trace = traceView(() => window.scopes, 2048);
-  const out = h('section', { class: 'outgoing', hidden: true }, h('h3', {}, '出る音'), trace.element);
+  const heights = spectrogramView(() => window.scopes);
+  const eyes = {
+    wave: h('button', { onclick: () => window.setEye('wave') }, '波形'),
+    heights: h('button', { title: 'どの高さの音が、どれだけ強いか', onclick: () => window.setEye('heights') }, 'スペクトログラム'),
+  };
+  const out = h('section', { class: 'outgoing', hidden: true },
+    h('div', { class: 'eyes', role: 'group', 'aria-label': '出る音の見せ方' }, h('h3', {}, '出る音'), eyes.wave, eyes.heights), trace.element, heights.element);
   const none = h('p', { class: 'note' }, 'つまみを読み込んでいます');
   const automatic = h('div', { class: 'automatic' }, sections.knobs, sections.sounds, sections.events, none, out);
   // Under a screen that the code has, what is made from the table is folded: two of one knob only confuse (the user, KT-50).
@@ -136,7 +146,13 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
     element.classList.toggle('silent', !window.sounding);
     const seen = window.watched && table?.output !== undefined;
     set(out, { hidden: !seen });
-    trace.run(seen && window.sounding);
+    const { eye } = window;
+    set(eyes.wave, { 'aria-pressed': eye === 'wave' ? 'true' : 'false' });
+    set(eyes.heights, { 'aria-pressed': eye === 'heights' ? 'true' : 'false' });
+    set(trace.element, { hidden: eye !== 'wave' });
+    set(heights.element, { hidden: eye !== 'heights' });
+    trace.run(seen && window.sounding && eye === 'wave');
+    heights.run(seen && window.sounding && eye === 'heights');
     along(window.face === 'gui');
     screen.run(window.face === 'gui');
     drawFold();
@@ -146,12 +162,14 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
   return {
     element,
     spent: screen.spent,
+    heights: heights.spent,
     update,
     key: (e) => keyboards[0]?.key(e) ?? false,
     release,
     close: () => {
       deaf();
       trace.run(false);
+      heights.close();
       along(false);
       screen.run(false);
     },

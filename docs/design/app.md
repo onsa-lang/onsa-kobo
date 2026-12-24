@@ -50,6 +50,7 @@ main ──> 全部と host/browser
 | `src/window/steps.ts` | Ctrl+W の次のキーの意味と、どのウィンドウがその側にあるか（KT-34）。画面を知らない |
 | `src/audio/watching.ts` | 音のスレッドで、状態の中の値を一サンプルごとに読む |
 | `src/audio/scope.ts` | 見るための音。最近のサンプルを覚え、止まって見える波形と、大きさを計算する。画面を知らない |
+| `src/audio/spectrogram.ts` | その音から、高さごとの強さを一列ずつ計算する（KT-52）。見た時だけ、ページの側で働く。画面を知らない |
 | `src/ui/` | 画面。編集の部品は `editor.ts` の型だけで扱う。CodeMirror を知るのは `code-*.ts` のうち `code-pane.ts` のほかだけ |
 | `src/wiring/diagram.ts` | 図の箱と線を、コンパイラの答え（`FlowShape`）から作る。線の付く所の計算。画面を知らない |
 | `src/wiring/arrange.ts`、`route.ts` | 箱の並べ方と、線の通り道。並べ方は、音の進む列に分け、線の交差が減る順にし、線が水平に近づく高さに置く。線は、ほかの箱の下を通りそうなら上か下をよける |
@@ -85,6 +86,7 @@ main ──> 全部と host/browser
 | `src/wiring/mixer.ts` | ミキサーの列をコードから決める。S の時に、どのつまみを切るか。画面を知らない |
 | `src/ui/mixer-face.ts` | ウィンドウのミキサーの面。値とコードへの書き込みは、箱の中のつまみと同じ所を通る |
 | `src/ui/scope-view.ts` | 波形と大きさの棒。画面の一コマごとに描き、鳴っていない時は休む |
+| `src/ui/spectrogram-view.ts` | スペクトログラム。強さに色を付け、指した所を読む。止めた後も絵を残す |
 | `src/wiring/screen.ts`、`src/window/screen.ts`、`src/ui/screen-view.ts` | flow で書いた画面（試し）。見つける、動かす、描く（[`screen.md`](screen.md)） |
 | `src/compiler/names.ts`、`complete.ts` | 補完。宣言の頭だけを読んだ名前と、カーソルの所に書ける物。画面を知らない |
 | `src/compiler/look.ts` | 名前の型とクロック、定義の場所。LSP のメッセージを作って読むのは、ここだけ。std のファイルの経路は `onsa:///` で始まる |

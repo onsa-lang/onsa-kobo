@@ -14,6 +14,7 @@ import { valueAt } from '../audio/lines.ts';
 import type { Score } from '../audio/notes.ts';
 import { renamed } from '../audio/notes.ts';
 import { Scope } from '../audio/scope.ts';
+import { keptFor } from '../audio/spectrogram.ts';
 import { unplayable } from '../audio/runner.ts';
 import type { Reading } from '../audio/watching.ts';
 import type { Inside, Want } from '../wiring/probes.ts';
@@ -57,10 +58,17 @@ export type Source = Heard & {
 export type WindowFace = 'code' | 'diagram' | 'gui' | 'mixer' | 'timeline';
 export const FACES: readonly WindowFace[] = ['code', 'diagram', 'gui', 'mixer', 'timeline'];
 
+/** A line of the last moments, or which heights are in it. */
+export type Eye = 'wave' | 'heights';
+
 export class FlowWindow {
   /** `dsp.voice`. It changes with the name of its file. */
   flow: string;
   face: WindowFace = 'code';
+  /** How what goes out is shown in the GUI face. */
+  eye: Eye = 'wave';
+  /** Hears which one was chosen by hand. */
+  eyed: ((eye: Eye) => void) | undefined;
   #compiler: Pick<CompilerClient, 'request'>;
   #audio: Audio;
   #source: () => Promise<Source>;
@@ -285,6 +293,12 @@ export class FlowWindow {
     this.#tell();
   }
 
+  setEye(eye: Eye): void {
+    this.eye = eye;
+    this.eyed?.(eye);
+    this.#tell();
+  }
+
   /** Whether what it puts out is wanted for the eye. */
   watch(on: boolean): void {
     if (on === this.#watched) return;
@@ -336,7 +350,7 @@ export class FlowWindow {
     voice.watch(!this.#watched ? undefined : (sides) => {
       if (this.#playing?.voice !== voice) return;
       // The next version may have other sides.
-      if (this.scopes.length !== sides.length) this.scopes = sides.map(() => new Scope(this.#rate));
+      if (this.scopes.length !== sides.length) this.scopes = sides.map(() => new Scope(this.#rate, keptFor(this.#rate)));
       sides.forEach((samples, i) => this.scopes[i]!.take(samples));
     });
   }

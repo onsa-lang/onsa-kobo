@@ -188,6 +188,25 @@ test('what goes out is seen beside the last line, in the bar and in the GUI face
   localStorage.clear();
 });
 
+test('the GUI face shows the line or the spectrogram, and the next window begins with the one chosen last', async () => {
+  const face = () => page.find('.window.front .gui-face .outgoing');
+  const seen = () => ['.trace', '.heights'].filter((one) => !face().querySelector<HTMLElement>(one)!.hidden);
+  const pressed = () => [...face().querySelectorAll('.eyes [aria-pressed=true]')].map((b) => b.textContent);
+  await page.click('.play');
+  await page.until(() => page.find('.play').classList.contains('on'));
+  await page.until(() => !face().hidden);
+  assert.deepEqual([seen(), pressed()], [['.trace'], ['波形']]);
+  await page.click('.window.front .eyes button', 'スペクトログラム');
+  assert.deepEqual([seen(), pressed()], [['.heights'], ['スペクトログラム']]);
+  assert.equal(page.app.eye, 'heights');
+  await page.click('.sidebar button', 'echo');
+  assert.deepEqual(seen(), ['.trace'], 'one that is open keeps its own');
+  await page.click('.window.front button.close');
+  await page.click('.sidebar button', 'echo');
+  assert.deepEqual(seen(), ['.heights']);
+  localStorage.clear();
+});
+
 test('how far a key goes, by the ends, the scale and the steps', async () => {
   const { stepped } = await import('../src/ui/knob.ts');
   const knob = (more: Partial<Knob>): Knob => ({ id: '', label: '', unit: '', kind: 'float', ranged: true, min: 0, max: 200, initial: 0, scale: 'linear', ty: 'F32', offset: 0, input: '', ...more });

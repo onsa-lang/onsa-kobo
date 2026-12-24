@@ -11,6 +11,13 @@
   --sample: light-dark(#257de0, #338ced);
   --param: light-dark(#009c7d, #00a888);
   --event: light-dark(#dd5f1e, #e76624);
+  /* From what is not heard to the loudest (the spectrogram): one hue, always further from the panel. */
+  --heat-0: light-dark(#ffffff, #242629);
+  --heat-1: light-dark(#cfe3fa, #1f3a5c);
+  --heat-2: light-dark(#7db4f0, #2563ab);
+  --heat-3: light-dark(#257de0, #338ced);
+  --heat-4: light-dark(#14498a, #8cc3fa);
+  --heat-5: light-dark(#0a1f3d, #eaf4ff);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font: 14px/1.5 system-ui, "Hiragino Sans", sans-serif;
   color: var(--text);
@@ -277,6 +284,21 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .lamp { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid currentColor; color: var(--sample); opacity: .45; }
 .lamp.on { background: currentColor; opacity: 1; }
 .gui-face .outgoing .trace { display: block; width: 100%; max-width: 640px; height: 96px; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
+/* The line of what goes out, or its heights: frequencies at the left, the time below, and the picture between them. */
+.eyes { display: flex; align-items: center; gap: 6px; }
+.eyes h3 { margin-right: 6px; }
+.eyes button { padding: 1px 8px; font-size: 12px; }
+.heights { display: grid; grid-template: 200px auto / 30px minmax(0, 1fr); gap: 4px 6px; max-width: 676px; margin-top: 6px; font: 11px/16px var(--mono); color: var(--soft); }
+.heights .hertz { position: relative; }
+.heights .hertz span { position: absolute; right: 0; transform: translateY(50%); }
+.heights .plate { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: crosshair; }
+.heights canvas { display: block; width: 100%; height: 100%; }
+.heights .plate i { position: absolute; left: 0; right: 0; height: 1px; background: var(--text); opacity: .13; pointer-events: none; }
+.heights .plate .pointed { opacity: .7; }
+.heights .under { grid-column: 2; display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.heights .under output { color: var(--text); overflow: hidden; }
+.heights .strength-scale { display: flex; align-items: center; gap: 6px; }
+.heights .strength-scale b { width: 96px; height: 8px; border-radius: 2px; background: linear-gradient(90deg, var(--heat-0), var(--heat-1), var(--heat-2), var(--heat-3), var(--heat-4), var(--heat-5)); box-shadow: 0 0 0 1px var(--line); }
 /* The speed of a line, in the room beside its letters. What is slower than the sound has the colour of the sound in pieces. */
 .speed-sample { --speed: linear-gradient(var(--sample) 0 0); }
 .speed-slow { --speed: repeating-linear-gradient(var(--sample) 0 3px, transparent 3px 5px); }

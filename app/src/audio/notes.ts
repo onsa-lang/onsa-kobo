@@ -15,6 +15,12 @@ export const isOn = (message: number): boolean => message >> 20 === 9 && (messag
 export const isOff = (message: number): boolean => message >> 20 === 8 || (message >> 20 === 9 && (message & 127) === 0);
 export const keyOf = (message: number): number => (message >> 8) & 127;
 
+const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+/** `C4` is 60. */
+export const nameOf = (key: number): string => `${NAMES[((key % 12) + 12) % 12]}${Math.floor(key / 12) - 1}`;
+/** Of the key that is nearest to a frequency. */
+export const nameNear = (hertz: number): string => nameOf(Math.round(69 + 12 * Math.log2(hertz / 440)));
+
 /** What comes to an input of events in this block. */
 export interface Coming {
   frame: number;

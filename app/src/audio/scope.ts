@@ -1,7 +1,7 @@
 // What an eye gets of a signal (KT-31): its last moments as a line that stands still, and how high it goes. It is
 // told the samples and draws nothing; the same will do for the signals inside of a flow (KT-32).
 
-/** Samples that are kept. */
+/** Samples that are kept for a line. */
 const KEPT = 4096;
 /** Decibels that the level falls in a second. */
 const FALL = 24;
@@ -9,8 +9,10 @@ const FALL = 24;
 const SAID = 1;
 
 export class Scope {
-  #rate: number;
-  #ring = new Float32Array(KEPT);
+  readonly rate: number;
+  /** Samples that are kept. */
+  readonly kept: number;
+  #ring: Float32Array;
   /** All that was ever told. */
   #count = 0;
   /** Samples since one was over 1, and since one was no number. */
@@ -21,26 +23,30 @@ export class Scope {
   /** The highest peak, which falls slowly. 1 is the most that a speaker takes. */
   level = 0;
 
-  constructor(sampleRate: number) {
-    this.#rate = sampleRate;
+  constructor(sampleRate: number, kept = KEPT) {
+    this.rate = sampleRate;
+    this.kept = kept;
+    this.#ring = new Float32Array(kept);
   }
 
-  get over(): boolean { return this.#over < SAID * this.#rate; }
+  get count(): number { return this.#count; }
+
+  get over(): boolean { return this.#over < SAID * this.rate; }
   /** NaN or an infinity came: what is heard is then silence. */
-  get broken(): boolean { return this.#broken < SAID * this.#rate; }
+  get broken(): boolean { return this.#broken < SAID * this.rate; }
 
   take(samples: Float32Array): void {
     let peak = 0;
     for (const v of samples) {
       const size = Math.abs(v);
       const broken = !(size < Infinity);
-      this.#ring[this.#count++ % KEPT] = broken ? 0 : v;
+      this.#ring[this.#count++ % this.kept] = broken ? 0 : v;
       this.#broken = broken ? 0 : this.#broken + 1;
       this.#over = size > 1 && !broken ? 0 : this.#over + 1;
       if (!broken && size > peak) peak = size;
     }
     if (samples.length > 0) this.last = samples[samples.length - 1]!;
-    this.level = Math.max(peak, this.level * 10 ** (-FALL * samples.length / this.#rate / 20));
+    this.level = Math.max(peak, this.level * 10 ** (-FALL * samples.length / this.rate / 20));
   }
 
   /**
@@ -49,7 +55,7 @@ export class Scope {
    */
   trace(columns: number, span: number, moving = false): { low: Float32Array; high: Float32Array } {
     const [low, high] = [new Float32Array(columns), new Float32Array(columns)];
-    const from = moving ? this.#count - span - 1 : this.#begin(Math.min(span, KEPT / 2));
+    const from = moving ? this.#count - span - 1 : this.#begin(Math.min(span, this.kept / 2));
     for (let c = 0; c < columns; c++) {
       // One more than its own, so that the columns meet.
       const [a, b] = [Math.floor(c * span / columns), Math.max(Math.floor((c + 1) * span / columns), Math.floor(c * span / columns) + 1)];
@@ -65,10 +71,20 @@ export class Scope {
     return { low, high };
   }
 
+  /** Fills `into` with the samples from this one on, 0 for those before the first. Those older than `kept` are lost. */
+  copy(from: number, into: Float64Array): void {
+    const before = Math.min(into.length, Math.max(0, -from));
+    into.fill(0, 0, before);
+    for (let i = before, at = (from + before) % this.kept; i < into.length; i++) {
+      into[i] = this.#ring[at]!;
+      if (++at === this.kept) at = 0;
+    }
+  }
+
   #at(index: number): number {
     // Before the first one it stood where that one is, so that a line does not begin with a step.
     const at = Math.max(index, 0);
-    return at >= this.#count ? 0 : this.#ring[at % KEPT]!;
+    return at >= this.#count ? 0 : this.#ring[at % this.kept]!;
   }
 
   /** The newest place to begin at, with `span` samples after it. */

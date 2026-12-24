@@ -22,7 +22,7 @@ import { Joint } from '../project/joint.ts';
 import { Project } from '../project/project.ts';
 import { SongFile } from '../project/song-file.ts';
 import { hearsTime } from '../audio/table.ts';
-import type { FlowWindow } from '../window/flow-window.ts';
+import type { Eye, FlowWindow } from '../window/flow-window.ts';
 import { MidiDesk } from '../window/midi-desk.ts';
 import { SoundDesk } from '../window/sound-desk.ts';
 import { Foresight } from '../window/foresight.ts';
@@ -62,6 +62,8 @@ const VOLUME_KEY = 'onsa-kobo.volume';
 const VIM_KEY = 'onsa-kobo.vim';
 const KNOBS_KEY = 'onsa-kobo.number-knobs';
 const SCOPES_KEY = 'onsa-kobo.scopes';
+/** 1: a window begins with the spectrogram, because that was chosen last. */
+const EYE_KEY = 'onsa-kobo.spectrogram';
 const SPEEDS_KEY = 'onsa-kobo.speed-colours';
 const LINKS_KEY = 'onsa-kobo.code-links';
 const SOUND_KEY = 'onsa-kobo.sound-devices';
@@ -272,6 +274,16 @@ export class App {
     return this.#views.get(this.#front ?? '')?.flow?.gui.spent;
   }
 
+  /** How the next window shows what goes out: as it was chosen last. */
+  get eye(): Eye {
+    return kept(EYE_KEY) === 1 ? 'heights' : 'wave';
+  }
+
+  /** The same of its spectrogram. */
+  get heightsTimes(): GuiFace['heights'] | undefined {
+    return this.#views.get(this.#front ?? '')?.flow?.gui.heights;
+  }
+
   async save(): Promise<void> {
     const project = this.#project;
     if (!project) return;
@@ -480,6 +492,8 @@ export class App {
     if (flow) {
       const model = this.#live.model(flow.path);
       if (placed?.face) model.setFace(placed.face);
+      model.eye = this.eye;
+      model.eyed = (eye) => globalThis.localStorage?.setItem(EYE_KEY, eye === 'heights' ? '1' : '0');
       model.watch(this.#scopes);
       const code = this.#pane(flow.file, { model });
       const grouping = new Grouping(flow.path, {

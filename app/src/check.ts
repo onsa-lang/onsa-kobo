@@ -1,4 +1,4 @@
-// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48, KT-50, KT-51). The tests
+// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48, KT-50 to KT-52). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -173,7 +173,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど、低い音が 3 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど、低い音が 3 秒ほど、高い「ピー」という音が 2 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -195,6 +195,12 @@ export const THROUGH = { 'onsa.toml': MANIFEST_TEXT, 'main.onsa': '@export\npub 
 export const GATE = {
   'onsa.toml': MANIFEST_TEXT,
   'main.onsa': 'use std.midi\n\n@export\npub flow gate(m: midi.Message at event) -> F32 at sample {\n  let held = next(prev~(^held), m)\n  held at sample\n}\n\nrt fn next(was: F32, m: midi.Message) -> F32 {\n  if midi.is_note_on(m) {\n    0.3\n  } else if midi.is_note_off(m) {\n    0.0\n  } else {\n    was\n  }\n}\n',
+};
+
+/** 1 kHz, half as high as it may go. */
+export const SINE = {
+  'onsa.toml': MANIFEST_TEXT,
+  'main.onsa': 'use std.math.{floor, sin}\n\n@export\npub flow sine() -> F32 at sample {\n  let x = prev~(^phase) + 1000.0 / sample_rate()\n  let phase = x - floor(x)\n  0.5 * sin(2.0 * F32.PI * phase)\n}\n',
 };
 
 function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
@@ -1647,6 +1653,58 @@ ${more}  let osc = tone~(${hz} * 1.0)
       await reopen(files);
       const plain = await cost(128, 240, 120);
       return `一コマごとに、見本の画面は ${plain}、4096 点の折れ線を足すと ${dense}（60 fps なら合わせて 16.7 ms まで）。開いてすぐの 60 コマは、見本で ${early}`;
+    }],
+    ['スペクトログラムに切り替わり、1 kHz の音が 1 kHz に出る', async () => {
+      const chosen = app.eye;
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', SINE));
+      await until('flow が開きません', () => root.querySelector('.window[aria-label="main.sine"]') !== null);
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      find('.window.front .play').click();
+      await until('音が出ません', () => loudness() > 0.1);
+      const lost = late();
+      try {
+        find('.window.front .eyes button', '波形').click();
+        await pause(200);
+        if (inked(find('.window.front .outgoing .trace') as HTMLCanvasElement) < 0.2) throw new Error('波形が描かれていません');
+        find('.window.front .eyes button', 'スペクトログラム').click();
+        const plate = find('.window.front .heights .plate');
+        const reading = find('.window.front .heights output');
+        plate.scrollIntoView({ block: 'center' });
+        const spent = () => ({ ...app.heightsTimes! });
+        const shown = await until('絵が出ません', () => spent().columns > 0);
+        await until('60 コマが進みません', () => spent().frames >= 60);
+        const { left, right, top, height } = plate.getBoundingClientRect();
+        const point = (part: number) => {
+          plate.dispatchEvent(new PointerEvent('pointermove', { clientX: right - 4, clientY: top + part * height, bubbles: true }));
+          return reading.textContent!;
+        };
+        // All rows from the top down: the strongest is the tone.
+        const rows = Array.from({ length: 360 }, (_, i) => point((i + 0.5) / 360)).map((words) => {
+          const [, hertz, sign, size] = /^([\d.]+) Hz.*?(−?)(\d+) dB/.exec(words) ?? [];
+          return { words, hertz: Number(hertz), decibels: Number(size) * (sign ? -1 : 1) };
+        });
+        const strongest = rows.reduce((a, b) => (b.decibels > a.decibels ? b : a));
+        if (Math.abs(strongest.hertz / 1000 - 1) > 0.03 || Math.abs(strongest.decibels + 6) > 1.5) throw new Error(`一番強い所が ${strongest.words} です`);
+        const canvas = plate.querySelector('canvas')!;
+        const pixel = (hertz: number) => canvas.getContext('2d')!.getImageData(canvas.width - 5, Math.floor(rows.findIndex((r) => r.hertz <= hertz)), 1, 1).data.slice(0, 3).join();
+        if (pixel(1000) === pixel(100)) throw new Error('音のある所と無い所が、同じ色です');
+        const from = spent();
+        const [middle, longest] = await frames();
+        const to = spent();
+        const count = to.frames - from.frames;
+        const cost = (what: 'making' | 'drawing') => `${((to[what] - from[what]) / count).toFixed(2)} ms`;
+        find('.window.front .play').click();
+        await until('音が止まりません', () => loudness() === 0);
+        await pause(100);
+        const still = spent().columns;
+        await pause(200);
+        if (spent().columns !== still) throw new Error('止めても計算が続いています');
+        plate.dispatchEvent(new PointerEvent('pointerleave', { clientX: left }));
+        return `一番強い所は ${strongest.words}。絵が出るまで ${ms(shown)}、一コマに計算 ${cost('making')}・描く ${cost('drawing')}（${context!.sampleRate} Hz、${count} コマで ${to.columns - from.columns} 列）、画面のコマの間隔は真ん中が ${middle} ms、一番長い物が ${longest} ms、音が間に合わなかったのは ${times(lost, late())}`;
+      } finally {
+        find('.window.front .eyes button', chosen === 'heights' ? 'スペクトログラム' : '波形').click();
+      }
     }],
   ];
 }

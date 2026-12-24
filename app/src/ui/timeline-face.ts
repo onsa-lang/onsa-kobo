@@ -4,7 +4,7 @@
 // are in `table-view.ts`.
 import type { Point } from '../audio/lines.ts';
 import type { Note } from '../audio/notes.ts';
-import { noteOff, noteOn } from '../audio/notes.ts';
+import { nameOf, noteOff, noteOn } from '../audio/notes.ts';
 import type { Knob } from '../audio/table.ts';
 import { MIDI_MESSAGE } from '../audio/table.ts';
 import { LEAST, endOf, louder, onLine, shifted, stretched, together } from '../project/note-edit.ts';
@@ -62,9 +62,7 @@ const EDGE = 8;
 /** Of a quarter note. */
 const WIDTHS = [12, 18, 24, 36, 48, 72, 96, 144, 216, 320];
 const GRIDS: [number, string][] = [[1, '4 分'], [1 / 2, '8 分'], [1 / 3, '8 分 3 連'], [1 / 4, '16 分'], [1 / 6, '16 分 3 連'], [1 / 8, '32 分'], [0, 'なし']];
-const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const BLACK = new Set([1, 3, 6, 8, 10]);
-const nameOf = (key: number): string => `${NAMES[key % 12]}${Math.floor(key / 12) - 1}`;
 
 /** What was copied last, from its first beat on. It goes from one window to another. */
 let copied: readonly Note[] = [];
