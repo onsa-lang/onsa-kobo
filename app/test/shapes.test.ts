@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { toRange } from '../src/compiler/places.ts';
 import type { At, FlowShape, ReadShape, Tree } from '../src/compiler/protocol.ts';
 import { edit } from '../src/wiring/edit.ts';
+import { gather, readsOf } from '../src/wiring/gather.ts';
 import { check } from './compiler.ts';
 
 const parts = `pub struct Level {
@@ -83,6 +84,28 @@ test('the place of ^low begins at its ^, and the ^ between two values is none', 
   const { lets: [first] } = shapeOf(bits, false);
   assert.ok(first!.value.kind === 'delay');
   assert.deepEqual(says(bits, first!.value.args[0]!.reads), ['low~']);
+});
+
+test('the brackets around a name belong to its place, and what is written there finds the name in them', () => {
+  const files = tree(`  let a = prev~((^low)) + (x)
+  let low = gain~(a, k)
+  let b = both~((low))
+  // no brackets around the whole
+  (b).one + ( low ) + prev~((low), 0.0)
+`);
+  const shape = shapeOf(files);
+  assert.deepEqual(says(files, readsOf(shape.lets[0]!.value)), ['(^low)~', '(x)']);
+  assert.deepEqual(says(files, readsOf(shape.output!)), ['(b).one', '( low )', '(low)~']);
+  const step = (done: Parameters<typeof edit>[2]) => {
+    const { text } = edit(shape, files, done);
+    shapeOf({ ...files, 'main.onsa': text });
+    return text;
+  };
+  const other = step({ do: 'rename', box: 'low', name: 'deep' });
+  assert.match(other, /prev~\(\(\^deep\)\) \+ \(x\)/);
+  assert.match(other, /\(b\)\.one \+ \( deep \) \+ prev~\(\(deep\), 0\.0\)/);
+  const { text } = gather(shape, files, ['b', 'low'], 'group');
+  shapeOf({ ...files, 'main.onsa': text });
 });
 
 test('a let of a struct has its fields, however it came to it', () => {

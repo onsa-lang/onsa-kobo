@@ -43,11 +43,14 @@ git('clean', '--quiet', '-fd');
 
 console.log('building (a few minutes the first time)');
 const target = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(source, 'target');
+// From the root: `cargo web` calls a script of onsalang by a path from there.
 run('cargo', ['web'], { cwd: source, env: { ...process.env, CARGO_TARGET_DIR: target } });
 
 mkdirSync(out, { recursive: true });
 copyFileSync(join(target, 'wasm32-unknown-unknown/web/onsa_web.wasm'), join(out, 'onsa_web.wasm'));
 // onsa_state.js moves the state of a flow that sounds into its new version (app/src/audio/state.ts).
 for (const part of ['onsa_web.js', 'onsa_state.js']) copyFileSync(join(source, 'crates/onsa_web', part), join(out, part));
+// Whoever gets the .wasm gets these with it (onsalang S-1508).
+for (const part of ['LICENSE', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(source, part), join(out, part));
 writeFileSync(join(out, 'commit'), `${commit}\n`);
 console.log(`compiler/out: ${(statSync(join(out, 'onsa_web.wasm')).size / 1e6).toFixed(1)} MB, onsalang ${commit.slice(0, 9)}`);

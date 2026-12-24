@@ -8,6 +8,16 @@ export function toRange(text: string, span: Pick<Span, 'line' | 'col' | 'end_lin
   return { from, to: Math.max(from, toOffset(text, span.end_line, span.end_col)) };
 }
 
+/**
+ * Where the name of a read is, and the `^` before it, when its place begins at `from`: the brackets around the name
+ * belong to that place (onsalang S-1532).
+ */
+export function nameAt(text: string, from: number): { from: number; caret?: number } {
+  const skip = (at: number) => at + /^(?:[\s(]|\/\/[^\n]*)*/.exec(text.slice(at))![0].length;
+  const at = skip(from);
+  return text[at] === '^' ? { from: skip(at + 1), caret: at } : { from: at };
+}
+
 function toOffset(text: string, line: number, col: number): number {
   let at = 0;
   for (let i = 1; i < line; i++) {

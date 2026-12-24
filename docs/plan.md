@@ -177,7 +177,8 @@ KT-3・KT-4 と KT-5・KT-6 は並べて進められる。
 | [KT-16](tasks/KT-16.md) | 修正候補を当てる |
 | [KT-17](tasks/KT-17.md) | 補完 |
 | [KT-18](tasks/KT-18.md) | vim のキー |
-| [KT-34](tasks/KT-34.md) | vim の `:q` と、Ctrl+W でのウィンドウの移動。入り、確かめ待ち |
+| [KT-34](tasks/KT-34.md) | vim の `:q` と、Ctrl+W でのウィンドウの移動。入った |
+| [KT-49](tasks/KT-49.md) | 使う onsalang を、M7 の終わった版に進める。入り、確かめ待ち |
 
 ## 決めること
 

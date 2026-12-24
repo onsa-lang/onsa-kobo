@@ -93,7 +93,7 @@ export class Foresight {
     const made = aheadOf(shape, files, box);
     const { flows } = await compiler.request({ cmd: 'check', files: made.files, flows: true });
     if (!goesOn() || !flows) return undefined;
-    const shapes = shapesOf(flows, made.files);
+    const shapes = shapesOf(flows);
     const own = shapes.find((s) => s.path === made.flow);
     if (!own) return undefined;
     // The numbers of its boxes are inputs, as in what is heard: a line may move them.

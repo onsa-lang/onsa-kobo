@@ -91,7 +91,7 @@ export class Checker {
     if (answer.some((f) => f.lets.some((l) => !Array.isArray(l.value)) || f.output && !Array.isArray(f.output))) {
       return { ...old, failure: 'コンパイラが前の版です。`npm run compiler` で作り直し、読み直してください' };
     }
-    const shapes = shapesOf(answer, files);
+    const shapes = shapesOf(answer);
     const flows = shapes.map((f) => ({ path: f.path, name: f.name, file: f.file, exported: f.export }));
     return { diagnostics, flows: JSON.stringify(flows) === JSON.stringify(old.flows) ? old.flows : flows, shapes, failure: undefined, files };
   }

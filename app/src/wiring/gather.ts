@@ -1,7 +1,7 @@
 // A group becomes one flow, and a flow becomes the boxes that are in it (KT-43). The new flow stands in the same file
 // above the one that calls it, so what the boxes name is there too, and one undo takes all of it back. Whether the
 // result is a program is for the compiler to say: the caller has it checked before it is written.
-import { toRange } from '../compiler/places.ts';
+import { nameAt, toRange } from '../compiler/places.ts';
 import { namesOf } from '../compiler/names.ts';
 import type { At, FlowShape, PortShape, ReadShape, Tree, ValueShape } from '../compiler/protocol.ts';
 import { idsOf } from './diagram.ts';
@@ -41,7 +41,13 @@ export class Page {
 
   /** `^x`: it may stand above what it reads. A delay reads `x` too as it was before, but not from below. */
   below(read: ReadShape): boolean {
-    return this.source[this.range(read.span).from] === '^';
+    return nameAt(this.source, this.range(read.span).from).caret !== undefined;
+  }
+
+  /** Its name, without its fields. */
+  name(read: ReadShape): { from: number; to: number } {
+    const { from } = nameAt(this.source, this.range(read.span).from);
+    return { from, to: from + read.name.length };
   }
 
   words(at: At): string {
@@ -196,10 +202,7 @@ export function gather(shape: FlowShape, files: Tree, ids: readonly string[], na
     type = saying(kind.ty, id);
     clock = kind.clock ?? 'param';
     result = clock === 'event' ? `Some(${id})` : id;
-    for (const r of outs.get(id)!) {
-      const from = page.range(r.span).from + (page.below(r) ? 1 : 0);
-      edits.push({ from, to: from + id.length, insert: box });
-    }
+    for (const r of outs.get(id)!) edits.push({ ...page.name(r), insert: box });
   } else {
     const fields = new Map<string, { ty: string; words: string }>();
     for (const [id, reads] of outs) {
@@ -231,7 +234,9 @@ export function gather(shape: FlowShape, files: Tree, ids: readonly string[], na
 
   const { from: above } = page.whole();
   const indent = /^\s*/.exec(source.slice(page.block(last).from))![0].replace(/.*\n/s, '');
-  const call = `${indent}let ${box} = ${name}~(${all.map((i) => i.words).join(', ')})\n`;
+  // What reads it from above has to know its type before.
+  const early = [...outs.values()].flat().some((r) => page.below(r));
+  const call = `${indent}let ${box}${early ? `: ${type}` : ''} = ${name}~(${all.map((i) => i.words).join(', ')})\n`;
   const moved = [...after].filter((i) => i < last).sort((a, b) => a - b);
   const changes: Edit[] = [{ from: above, to: above, insert: flow }];
   for (const i of [...order, ...moved]) {
@@ -326,9 +331,7 @@ export function scatter(shape: FlowShape, files: Tree, box: string, shapes: read
   const swap = (reads: readonly ReadShape[]) => {
     for (const r of reads) {
       const to = names.get(r.name) ?? given.get(r.name);
-      if (to === undefined) continue;
-      const from = inner.range(r.span).from + (inner.below(r) ? 1 : 0);
-      edits.push({ from, to: from + r.name.length, insert: to });
+      if (to !== undefined) edits.push({ ...inner.name(r), insert: to });
     }
   };
   called.lets.forEach((l) => {

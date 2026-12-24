@@ -136,11 +136,11 @@ interface FlowHead {
   out: Omit<PortShape, 'name'>;
   inputs: (PortShape & { span: At })[];
 }
-interface LetHead { names: string[]; span: At; name_span: At; ty?: string; clock?: string }
+interface LetHead { names: string[]; span: At; name_span: At; ty?: string; clock?: string; fields?: [string, string][] }
 
 /** A flow for the diagram: one box for each `let`. */
 export interface FlowShape extends FlowHead {
-  lets: (LetHead & { fields?: [string, string][]; value: ValueShape })[];
+  lets: (LetHead & { value: ValueShape })[];
   output?: ValueShape;
 }
 
@@ -165,7 +165,7 @@ export interface ModifierShape { name: string; span: At; args: ArgShape[] }
 export interface ReadShape {
   name: string;
   fields?: string[];
-  /** With its fields and its `^`. */
+  /** With its fields, its `^` and the brackets around its name: `(^low).l`. `nameAt` (places.ts) finds the name in it. */
   span: At;
   /** Heard a tick or more later. */
   back?: boolean;

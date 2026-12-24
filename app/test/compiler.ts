@@ -27,7 +27,7 @@ export function request(query: Query): Answer {
 /** What `Checker` makes of these sources. */
 export function check(files: Tree): { shapes: FlowShape[]; diagnostics: Diagnostic[] } {
   const { flows, diagnostics } = request({ cmd: 'check', files, flows: true });
-  return { shapes: shapesOf(flows!, files), diagnostics: diagnostics! };
+  return { shapes: shapesOf(flows!), diagnostics: diagnostics! };
 }
 
 /** A package of one file `main.onsa`. */

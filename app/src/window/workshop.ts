@@ -71,7 +71,7 @@ export class Workshop {
     const look = async (files: Tree) => {
       const { flows, error, exit } = await compiler.request({ cmd: 'check', files, flows: true });
       if (!flows) throw new Trouble(error ?? `終了コード ${exit}`);
-      return shapesOf(flows, files);
+      return shapesOf(flows);
     };
     const done = await rewrite(this.#tools, this.#flow(), WHAT[what.do], async (_, files, shapes) => {
       const { made: name, files: written } = await craft(this.#flow(), what, files, shapes, look, ready());

@@ -2,7 +2,7 @@
 // do: an argument, a name, whole lines of `let`. The rest of the file and its comments stay as they are.
 // The compiler says where everything is; what is read here from the text itself is only what stands between
 // two of its places.
-import { toRange } from '../compiler/places.ts';
+import { nameAt, toRange } from '../compiler/places.ts';
 import { namesOf } from '../compiler/names.ts';
 import type { ArgShape, At, FlowShape, PortShape, ReadShape, Tree, ValueShape } from '../compiler/protocol.ts';
 import { DELAY_INLETS, diagramOf, idsOf, outletOf } from './diagram.ts';
@@ -571,8 +571,8 @@ class Draft {
     this.#edits.push({ from, to, insert: name });
     if (old !== undefined) {
       for (const read of [...this.#lines.flatMap((l) => l.slots), ...this.#out].flatMap((s) => s.reads.filter((r) => r.name === old).map((r) => s.from + r.from))) {
-        const at = this.#source[read] === '^' ? read + 1 : read;
-        this.#edits.push({ from: at, to: at + old.length, insert: name });
+        const { from } = nameAt(this.#source, read);
+        this.#edits.push({ from, to: from + old.length, insert: name });
       }
       for (const slot of [...this.#lines.flatMap((l) => l.slots), ...this.#out]) for (const r of slot.reads) if (r.name === old) r.name = name;
       if (this.#before.has(old)) this.#before.add(name);
@@ -1041,13 +1041,12 @@ class Draft {
       for (const slot of line.slots) for (const read of slot.reads) {
         const from = this.#lines.findIndex((l) => l.names.includes(read.name));
         if (!read.back || !read.shape || from < 0) continue;
-        const at = slot.from + read.from;
-        const has = this.#source[at] === '^';
-        if (from >= i && !has) {
+        const { from: at, caret } = nameAt(this.#source, slot.from + read.from);
+        if (from >= i && caret === undefined) {
           if (read.shape.fields && !this.#annotate(this.#lines[from]!)) throw new Trouble(`${read.name} の let に型を書いてから、もう一度してください`);
           this.#edits.push({ from: at, to: at, insert: '^' });
         }
-        if (from < i && has) this.#edits.push({ from: at, to: at + 1, insert: '' });
+        if (from < i && caret !== undefined) this.#edits.push({ from: caret, to: caret + 1, insert: '' });
       }
     });
   }
