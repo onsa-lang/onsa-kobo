@@ -8,7 +8,7 @@ import { changes } from '../src/project/changes.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
 import { Project } from '../src/project/project.ts';
 import { codeEditor } from '../src/ui/code-editor.ts';
-import { colours } from '../src/ui/highlight.ts';
+import { colours } from '../src/compiler/highlight.ts';
 import { example, request, single } from './compiler.ts';
 
 const apply = (text: string, list: ReturnType<typeof changes>) =>
@@ -50,7 +50,7 @@ test('the colours', () => {
   assert.deepEqual(of('"open'), ['string:"open']);
 });
 
-const around = { complete: () => undefined, look: async () => undefined, define() {}, back() {}, save() {} };
+const around = { complete: () => undefined, look: async () => undefined, number: async () => undefined, knobs: () => false, define() {}, back() {}, save() {} };
 
 async function open(path = 'voice.onsa') {
   const project = await Project.open(new MemoryFolder('p', example('first')));

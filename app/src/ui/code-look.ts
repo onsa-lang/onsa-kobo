@@ -5,11 +5,13 @@ import type { Tooltip } from '@codemirror/view';
 import { EditorView, hoverTooltip, keymap, showTooltip } from '@codemirror/view';
 import type { Look } from '../compiler/look.ts';
 import { h } from './dom.ts';
-import { colours } from './highlight.ts';
+import type { Numbers } from './code-number.ts';
+import { colours } from '../compiler/highlight.ts';
 
 /** What the editor asks of the page. All places are of the text of now. */
 export interface Asks {
   look(at: number): Promise<Look | undefined>;
+  readonly numbers: Numbers;
   /** Goes to where the name is declared. */
   define(at: number): void;
   /** To where the last `define` began. */

@@ -20,9 +20,24 @@ export interface PartKnob {
   knob: Knob;
 }
 
+/** A number in the body of a flow while a hand has it (numbers.ts). There is one at a time. */
+export interface Held {
+  id: string;
+  file: string;
+  /** Where the number is in the file, also after another one was written there. */
+  from: number;
+  to: number;
+  knob: Knob;
+  value: number;
+  /** The flows that cannot be built with an input in its place: they get it when it is in the code. */
+  refused: Set<string>;
+}
+
 export interface Heard {
   files: Tree;
   parts: PartKnob[];
+  /** What is an input in these files too, by the id that it has there. */
+  held?: { built: string; of: Held };
 }
 
 const LIMITS: Record<string, [string, string]> = {
@@ -31,15 +46,21 @@ const LIMITS: Record<string, [string, string]> = {
 };
 const NUMBER = /^-?\d[\d_]*(?:\.[\d_]+)?$/;
 
+/** The `@param` of an input of the copy. Without the range of the part: the code may have a number out of it, and that is what has to be heard. */
+const widest = (ty: string, id: string): Record<string, string> =>
+  ({ ...(ty === 'Bool' ? { default: 'false' } : { min: LIMITS[ty]![0], max: LIMITS[ty]![1], default: ty.startsWith('F') ? '0.0' : '0' }), id: `"${id}"` });
+
+interface Edit { from: number; to: number; insert: string }
+
 /** The same program for the ear. The numbers of the code are not in it, so that another number needs no new build. */
-export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files: Tree): Heard {
+export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files: Tree, held?: Held): Heard {
   const source = files[shape.file];
   if (source === undefined || !shape.read) return { files, parts: [] };
-  const range = ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });
+  const range = rangesOf(source);
   const open = headOf(source, range(shape.name_span).to);
   if (open === undefined) return { files, parts: [] };
   const parts: PartKnob[] = [];
-  const edits: { from: number; to: number; insert: string }[] = [];
+  const edits: Edit[] = [];
   const inputs: string[] = [];
   const ids = idsOf(shape);
   const values = [...shape.lets.map((l, i) => [ids[i], l.value] as const), ...(shape.output ? [['_out', shape.output] as const] : [])];
@@ -53,23 +74,74 @@ export function withKnobs(shape: FlowShape, shapes: readonly FlowShape[], files:
       if (clock !== 'param' || !(ty === 'Bool' ? /^(?:true|false)$/ : NUMBER).test(text) || ty !== 'Bool' && !LIMITS[ty]) return;
       const id = partId(box, name);
       const built = `.${parts.length}`;
-      // Without the range of the part: the code may have a number out of it, and that is what has to be heard.
-      const keys = { ...(ty === 'Bool' ? { default: 'false' } : { min: LIMITS[ty]![0], max: LIMITS[ty]![1], default: ty.startsWith('F') ? '0.0' : '0' }), id: `"${built}"` };
       let own = `${box}_${name}`.replace(/^_+/, 'part_').replace(/_+/g, '_').replace(/_$/, '');
       while (new RegExp(`\\b${own}\\b`).test(source) || inputs.some((n) => n.includes(` ${own}:`))) own += '_x';
-      inputs.push(`${written(keys)} ${own}: ${ty} at param`);
+      inputs.push(`${written(widest(ty, built))} ${own}: ${ty} at param`);
       edits.push({ from, to, insert: own });
       parts.push({ id, built, value: ty === 'Bool' ? Number(text === 'true') : Number(text.replaceAll('_', '')), knob: knobOf(id, name, ty, called && attributeOf(called, i, files)) });
     });
   }
-  if (parts.length === 0) return { files, parts };
+  const all = new Map([[shape.file, edits]]);
+  const built = `.${parts.length}`;
+  const own = held && !edits.some((e) => held.file === shape.file && e.from <= held.from && held.to <= e.to) ? passHeld(shape, shapes, files, held, all) : undefined;
+  if (held && own !== undefined) inputs.push(`${written(widest(held.knob.ty, built))} ${own}: ${held.knob.ty} at param`);
+  if (inputs.length === 0) return { files, parts };
   // On the line of the bracket, so that a panic tells the same lines.
   edits.push({ from: open, to: open, insert: inputs.join(', ') + (shape.inputs.length > 0 ? ', ' : '') });
-  const text = edits.sort((a, b) => b.from - a.from).reduce((all, e) => all.slice(0, e.from) + e.insert + all.slice(e.to), source);
-  return { files: { ...files, [shape.file]: text }, parts };
+  const changed = Object.fromEntries([...all].map(([file, list]) => [file, applied(files[file]!, list)]));
+  return { files: { ...files, ...changed }, parts, ...(held && own !== undefined && { held: { built, of: held } }) };
 }
 
-function knobOf(id: string, name: string, ty: string, keys: Record<string, string> | undefined): Knob {
+const rangesOf = (source: string) => ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });
+
+/** Where two begin at one place, what is put in comes before what is put in the place of something. */
+const applied = (text: string, edits: Edit[]): string =>
+  edits.sort((a, b) => b.from - a.from || b.to - a.to).reduce((all, e) => all.slice(0, e.from) + e.insert + all.slice(e.to), text);
+
+/**
+ * Puts a name in the place of the number, and hands its value down from the flow that sounds to the flow that has it:
+ * each flow between the two gets an input, and each call one more argument. Returns the name. `undefined`: the flow
+ * that sounds does not have the number in it. Only the words are looked at; what is wrong then does not compile, and
+ * the number is heard when it is in the code.
+ */
+function passHeld(top: FlowShape, shapes: readonly FlowShape[], files: Tree, held: Held, all: Map<string, Edit[]>): string | undefined {
+  const bodies = shapes.flatMap((flow) => {
+    const text = files[flow.file];
+    return text === undefined || !flow.body_span ? [] : [{ flow, text, ...rangesOf(text)(flow.body_span) }];
+  });
+  const owner = bodies.find((b) => b.flow.file === held.file && b.from <= held.from && held.to <= b.to);
+  if (!owner || !LIMITS[held.knob.ty]) return undefined;
+  const calls = ({ text, from, to }: typeof owner, names: string) => [...wordsOf(text).slice(from, to).matchAll(new RegExp(`\\b(?:${names})~\\s*\\(`, 'g'))].map((m) => from + m.index + m[0].length);
+  const between = new Set([owner]);
+  const names = () => [...between].map((b) => b.flow.name).join('|');
+  for (let size = 0; size < between.size;) {
+    size = between.size;
+    for (const body of bodies) if (calls(body, names()).length > 0) between.add(body);
+  }
+  if (![...between].some((b) => b.flow === top)) return undefined;
+  let own = 'in_hand';
+  while (Object.values(files).some((text) => text.includes(own))) own += '_x';
+  const heads = new Map([...between].map(({ flow, text }) => [flow, headOf(text, rangesOf(text)(flow.name_span).to)]));
+  if ([...heads.values()].includes(undefined)) return undefined;
+  for (const body of between) {
+    const { flow, text } = body;
+    const edits = all.get(flow.file) ?? [];
+    all.set(flow.file, edits);
+    if (flow !== top) {
+      // What is exported has no input at `param` without its attribute.
+      const head = heads.get(flow)!;
+      edits.push({ from: head, to: head, insert: `${flow.export ? `${written(widest(held.knob.ty, '.0'))} ` : ''}${own}: ${held.knob.ty} at param${flow.inputs.length > 0 ? ', ' : ''}` });
+    }
+    for (const at of calls(body, names())) edits.push({ from: at, to: at, insert: /^\s*\)/.test(text.slice(at)) ? own : `${own}, ` });
+  }
+  all.get(held.file)!.push({ from: held.from, to: held.to, insert: own });
+  return own;
+}
+
+/** The text without the letters of its comments and strings, which keep their length. */
+export const wordsOf = (text: string): string => text.replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
+
+export function knobOf(id: string, name: string, ty: string, keys: Record<string, string> | undefined): Knob {
   const number = (key: string, other: number) => (keys?.[key] === undefined ? other : Number(keys[key].replaceAll('_', '')));
   const words = (key: string) => (keys?.[key] ? JSON.parse(keys[key]) as string : '');
   const kind = ty === 'Bool' ? 'bool' : ty.startsWith('F') ? 'float' : 'integer';
@@ -106,22 +178,34 @@ export function attributeOf(flow: FlowShape, input: number, files: Tree): Record
   return 'default' in keys ? keys : undefined;
 }
 
+/** Where the `default` of an input stands in the code, when it is written out as a number. */
+export function defaultAt(flow: FlowShape, input: number, files: Tree): { from: number; to: number } | undefined {
+  const source = files[flow.file] ?? '';
+  const at = rangesOf(source);
+  const from = input === 0 ? at(flow.name_span).to : at(flow.inputs[input - 1]!.span).to;
+  // Comments and strings may have the same words.
+  const words = wordsOf(source.slice(from, at(flow.inputs[input]!.span).from));
+  const found = /@param\([^]*?\bdefault\s*:\s*(-?\d[\d_]*(?:\.[\d_]+)?|true|false)\s*(?=[,)])/.exec(words);
+  if (!found) return undefined;
+  const start = from + found.index + found[0].lastIndexOf(found[1]!);
+  return { from: start, to: start + found[1]!.length };
+}
+
 /** The code with another `default` for an input, and the number that is written. `undefined`: there is no number to change. */
 export function withDefault(flow: FlowShape, knob: Knob, files: Tree, value: number): { text: string; value: number } | undefined {
   const source = files[flow.file] ?? '';
-  const at = ([line, col, end_line, end_col]: At) => toRange(source, { line, col, end_line, end_col });
   const input = flow.inputs.findIndex((i) => i.name === knob.input);
-  if (input < 0) return undefined;
-  const from = input === 0 ? at(flow.name_span).to : at(flow.inputs[input - 1]!.span).to;
-  // Comments and strings may have the same words: they keep their length and lose their letters.
-  const words = source.slice(from, at(flow.inputs[input]!.span).from).replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
-  const found = /@param\([^]*?\bdefault\s*:\s*(-?\d[\d_]*(?:\.[\d_]+)?|true|false)\s*(?=[,)])/.exec(words);
+  const found = input < 0 ? undefined : defaultAt(flow, input, files);
   if (!found) return undefined;
+  const text = inRange(knob, value);
+  return { text: source.slice(0, found.from) + text + source.slice(found.to), value: knob.kind === 'bool' ? value : Number(text) };
+}
+
+/** A value of a knob as the code writes it. */
+export function inRange(knob: Knob, value: number): string {
   const rough = numberOf(value, knob.ty);
   // The few figures may be over the end of the range (E0809).
-  const text = knob.kind === 'float' && (Number(rough) < knob.min || Number(rough) > knob.max) ? exact(value) : rough;
-  const start = from + found.index + found[0].lastIndexOf(found[1]!);
-  return { text: source.slice(0, start) + text + source.slice(start + found[1]!.length), value: knob.kind === 'bool' ? value : Number(text) };
+  return knob.kind === 'float' && knob.ranged && (Number(rough) < knob.min || Number(rough) > knob.max) ? exact(value) : rough;
 }
 
 const exact = (value: number): string => Number(value.toPrecision(7)).toFixed(10).replace(/(\.\d+?)0+$/, '$1');

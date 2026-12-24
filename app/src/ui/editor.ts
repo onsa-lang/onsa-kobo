@@ -2,6 +2,7 @@
 import type { Completion } from '../compiler/complete.ts';
 import type { Look } from '../compiler/look.ts';
 import type { Project } from '../project/project.ts';
+import type { Turning } from '../window/live.ts';
 
 export interface Mark {
   from: number;
@@ -36,6 +37,10 @@ export interface Around {
   complete(path: string, text: string, at: number, asked: boolean): Completion | undefined;
   /** What the name at a place of a file is. */
   look(path: string, at: number): Promise<Look | undefined>;
+  /** The number at a place of a file, for a hand to turn. */
+  number(path: string, at: number): Promise<Turning | undefined>;
+  /** Whether the numbers get their knobs. */
+  knobs(): boolean;
   /** Goes to where it is declared. */
   define(path: string, at: number): void;
   /** Goes back to where the last `define` began. */

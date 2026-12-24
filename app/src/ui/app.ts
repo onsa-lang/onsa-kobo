@@ -37,6 +37,7 @@ import { codeShown, fileView, flowView } from './window-view.ts';
 const WAIT_KEY = 'onsa-kobo.wait';
 const VOLUME_KEY = 'onsa-kobo.volume';
 const VIM_KEY = 'onsa-kobo.vim';
+const KNOBS_KEY = 'onsa-kobo.number-knobs';
 
 /** What the page reads from the server beside the compiler. */
 export interface Shelf {
@@ -52,6 +53,8 @@ export class App {
   #shelf: Shelf;
   #completer = new Completer(() => this.#project?.tree() ?? {});
   #vim = kept(VIM_KEY) === 1;
+  /** What is laid over the code can be turned off (KT-29). */
+  #numberKnobs = kept(KNOBS_KEY) !== 0;
 
   #project: Project | undefined;
   /** The checks and the sound. */
@@ -109,7 +112,7 @@ export class App {
       h('header', {}, h('h1', {}, 'Onsa Kobo'),
         h('button', { onclick: () => void this.#pick() }, 'フォルダを開く'), this.#reopen,
         h('button', { onclick: () => void this.#openExample() }, '見本を開く'),
-        this.#title, this.#save, this.#silence, this.#gridView, volumeView(host), this.#vimView(), version),
+        this.#title, this.#save, this.#silence, this.#gridView, volumeView(host), this.#overCode(), this.#vimView(), version),
       this.#notice, h('div', { class: 'middle' }, this.#sidebar, this.#surface.element), this.#errors);
     this.#setFree(false);
     this.#drawAll();
@@ -515,6 +518,8 @@ export class App {
     const pane: CodePane = new CodePane(this.#std.get(path) ?? this.#project!, this.#makeEditor, {
       complete: (...asked) => this.#completer.at(...asked),
       look: async (of, at) => (isStd(of) ? undefined : lookAt(this.#compiler, this.#project!.tree(), of, at)),
+      number: (of, at) => this.#live.number(of, at),
+      knobs: () => this.#numberKnobs,
       define: (of, at) => void this.#define(pane, of, at),
       back: () => void this.#back(),
       save: () => void this.save(),
@@ -534,13 +539,17 @@ export class App {
     set(this.#gridView, { 'aria-pressed': free ? 'false' : 'true' });
   }
 
+  /** What is laid over the code, each with its switch. */
+  #overCode(): HTMLElement {
+    return h('span', { class: 'over', role: 'group', 'aria-label': 'コードに重ねる物' },
+      switchOf(KNOBS_KEY, '数のつまみ', 'コードの中の数にマウスを止めると、つまみが出る（⌘I / Ctrl+I でも）', this.#numberKnobs, (on) => { this.#numberKnobs = on; }));
+  }
+
   #vimView(): HTMLElement {
-    const box = h('input', { type: 'checkbox', checked: this.#vim, onchange: () => {
-      this.#vim = box.checked;
-      globalThis.localStorage?.setItem(VIM_KEY, box.checked ? '1' : '0');
+    return switchOf(VIM_KEY, 'vim', 'コードの面を vim のキーで使う', this.#vim, (on) => {
+      this.#vim = on;
       for (const pane of this.#panes()) this.#setVim(pane);
-    } });
-    return h('label', { class: 'vim', title: 'コードの面を vim のキーで使う' }, box, 'vim');
+    });
   }
 
   reveal(span: Diagnostic['span']): void {
@@ -773,6 +782,15 @@ function volumeView(host: Host): HTMLElement {
   } });
   set(slider.valueAsNumber);
   return h('label', { class: 'volume' }, '音量', slider);
+}
+
+/** A switch that this browser keeps. */
+function switchOf(key: string, label: string, title: string, on: boolean, turn: (on: boolean) => void): HTMLElement {
+  const box = h('input', { type: 'checkbox', checked: on, onchange: () => {
+    globalThis.localStorage?.setItem(key, box.checked ? '1' : '0');
+    turn(box.checked);
+  } });
+  return h('label', { class: `switch-of ${key.split('.')[1]}`, title }, box, label);
 }
 
 /** A number that this browser keeps. */

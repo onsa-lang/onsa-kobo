@@ -8,6 +8,7 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { lookHere } from './code-look.ts';
 import type { Asks } from './code-look.ts';
+import { turnHere } from './code-number.ts';
 import { letter, vimKeys } from './code-popup.ts';
 
 const saves = new WeakMap<EditorView, () => void>();
@@ -17,7 +18,7 @@ Vim.defineEx('write', 'w', (cm: { cm6: EditorView }) => saves.get(cm.cm6)?.());
 const commands: [string, string[], (view: EditorView, asks: Asks) => void][] = [
   ['define', ['gd', '<C-]>'], (view, asks) => asks.define(view.state.selection.main.head)],
   ['back', ['<C-t>'], (_, asks) => asks.back()],
-  ['look', ['K'], (view, asks) => void lookHere(view, asks)],
+  ['look', ['K'], (view, asks) => { if (!turnHere(view, asks.numbers)) void lookHere(view, asks); }],
 ];
 for (const [name, keys, run] of commands) {
   Vim.defineAction(name, (cm: { cm6: EditorView }) => run(cm.cm6, asked.get(cm.cm6)!));

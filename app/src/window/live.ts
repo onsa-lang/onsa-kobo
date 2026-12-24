@@ -8,9 +8,12 @@ import { flowAt } from '../compiler/protocol.ts';
 import type { Audio } from '../host/host.ts';
 import { isOwnFile } from '../host/paths.ts';
 import type { Knob } from '../audio/table.ts';
+import { fit } from '../audio/table.ts';
 import type { Project } from '../project/project.ts';
 import { KnobFile } from '../project/knob-file.ts';
-import { withDefault, withKnobs } from '../wiring/knobs.ts';
+import type { Held } from '../wiring/knobs.ts';
+import { inRange, withDefault, withKnobs } from '../wiring/knobs.ts';
+import { numberAt } from '../wiring/numbers.ts';
 import type { Source } from './flow-window.ts';
 import { FlowWindow, sameTree } from './flow-window.ts';
 
@@ -27,6 +30,22 @@ export interface Eye {
   recalled(): void;
 }
 
+/** A number of the code under a hand. The code itself stays as it is until `write`. */
+export interface Turning {
+  /** Where it is in the text that was checked. */
+  readonly from: number;
+  readonly to: number;
+  readonly knob: Knob;
+  readonly value: number;
+  /** The value as the code would write it. */
+  readonly text: string;
+  /** It is only heard when it is in the code. `undefined`: nothing that sounds has it, or it is not known yet. */
+  readonly late: boolean | undefined;
+  turn(value: number): void;
+  /** The hand is off. `put` writes the text into the file, at the place where the number is now. */
+  write(from: number, put: (text: string) => void): Promise<void>;
+}
+
 const NONE: CheckResult = { diagnostics: [], flows: [], shapes: [], failure: undefined, files: {}, took: 0 };
 
 export class Live {
@@ -40,6 +59,10 @@ export class Live {
   #knobs: KnobFile | undefined;
   /** By flow: the values of the knobs stay when a window is closed and opened again. */
   #models = new Map<string, FlowWindow>();
+  #held: Held | undefined;
+  #hands = 0;
+  /** The text is changed by `write` of a number. */
+  #writing = false;
   /** When the text was changed last. */
   #changed = 0;
   #swap: ReturnType<typeof setTimeout> | undefined;
@@ -62,6 +85,7 @@ export class Live {
     this.#round++;
     clearTimeout(this.#swap);
     this.#models.clear();
+    this.#held = undefined;
     this.#project = project;
     this.#knobs = new KnobFile(project, () => {
       if (this.#project !== project) return;
@@ -75,6 +99,8 @@ export class Live {
       // Nothing to the compiler: the places of the windows, the knobs, and which files are unsaved.
       if (e.type === 'text' ? isOwnFile(e.path) : had === (had = sources())) return;
       this.#round++;
+      // Its place may be another now. The next build is of the code as it is, and sounds the same.
+      if (!this.#writing) this.#held = undefined;
       this.#changed = performance.now();
       clearTimeout(this.#swap);
       this.#checker.changed();
@@ -135,7 +161,8 @@ export class Live {
   #heardOf(flow: string): Source | undefined {
     const { shapes, files, diagnostics, failure } = this.check;
     const shape = shapes.find((s) => s.path === flow);
-    return shape && diagnostics.length === 0 && failure === undefined ? withKnobs(shape, shapes, files) : undefined;
+    if (!shape || diagnostics.length > 0 || failure !== undefined) return undefined;
+    return withKnobs(shape, shapes, files, this.#held?.refused.has(flow) ? undefined : this.#held);
   }
 
   #shown(): FlowWindow[] {
@@ -176,6 +203,72 @@ export class Live {
       if (round !== this.#round) return;
       await model.rebuild();
     }
+  }
+
+  // ---- the numbers of the code ----
+
+  /**
+   * The number at a place of a file, to be turned while the flows sound (KT-29). At the first turn, each flow that
+   * sounds and has the number in it goes on as a build with an input in its place; the turns after it need no build.
+   */
+  async number(path: string, at: number): Promise<Turning | undefined> {
+    const whole = () => this.#project?.file(path)?.text === this.check.files[path];
+    if (!whole()) await this.#checker.now();
+    const found = whole() ? numberAt(this.check.shapes, this.check.files, path, at) : undefined;
+    if (!found) return undefined;
+    const { knob, kind, flow } = found;
+    let { value } = found;
+    let held: Held | undefined;
+    const known = this.#held;
+    // The hand is back at the one of before: it is an input already.
+    if (known && known.file === path && known.from === found.from && known.to === found.to) held = known;
+    const own = () => this.#shown().find((m) => m.flow === flow);
+    const live = this;
+    return {
+      from: found.from, to: found.to, knob,
+      get value() { return value; },
+      get text() { return inRange(knob, value); },
+      get late() {
+        const heard = live.#shown().filter((m) => m.sounding);
+        if (heard.length === 0 || kind === 'default' || kind === 'part' && own()?.sounding) return undefined;
+        if (kind === 'other') return true;
+        return held !== undefined && heard.some((m) => held!.refused.has(m.flow)) || undefined;
+      },
+      turn: (to) => {
+        // What is heard is what will be written.
+        value = Number(inRange(knob, fit(knob, to)));
+        const model = own();
+        if (kind === 'default') {
+          const input = model?.knobs.find((k) => k.id === knob.id || k.input === knob.input);
+          if (input) model!.turn(input, value);
+          return;
+        }
+        const part = kind === 'part' ? model?.part(knob.id) : undefined;
+        if (part) model!.turn(part, value);
+        if (kind === 'other') return;
+        if (!held) {
+          held = { id: `.in_hand${this.#hands++}`, file: path, from: found.from, to: found.to, knob, value, refused: new Set() };
+          this.#held = held;
+          void this.#rebuild(true);
+        }
+        held.value = value;
+        for (const m of this.#shown()) m.turnHeld(held);
+      },
+      write: async (from, put) => {
+        const text = inRange(knob, value);
+        if (held) Object.assign(held, { from, to: from + text.length });
+        this.#writing = held !== undefined && this.#held === held;
+        try {
+          put(text);
+        } finally {
+          this.#writing = false;
+        }
+        await this.hear();
+        if (kind !== 'default') return;
+        await own()?.rebuild();
+        if (own()) this.keepKnobs(own()!);
+      },
+    };
   }
 
   // ---- the knobs that are kept ----

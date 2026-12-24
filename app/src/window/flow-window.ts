@@ -3,7 +3,7 @@
 import type { Panic, Playing, Audio, Sound } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
 import type { Plan, Tree } from '../compiler/protocol.ts';
-import type { Heard, PartKnob } from '../wiring/knobs.ts';
+import type { Heard, Held, PartKnob } from '../wiring/knobs.ts';
 import { isPart } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
 import { fit, readKnobs, readTable, sameCode } from '../audio/table.ts';
@@ -41,6 +41,8 @@ export class FlowWindow {
   #source: () => Promise<Source>;
   /** By id: the knobs of the parts, whose values are in the code. */
   #parts = new Map<string, PartKnob>();
+  /** The number of the code that is an input in the newest build. */
+  #held: Held | undefined;
   #from: Tree | undefined;
   #values = new Map<string, number>();
   #signals = new Map<string, Signal>();
@@ -92,6 +94,7 @@ export class FlowWindow {
   }
 
   value(knob: Knob): number {
+    if (this.#held?.id === knob.id) return this.#held.value;
     const kept = this.#values.get(knob.id);
     if (this.#parts.has(knob.id)) return kept ?? knob.initial;
     return kept === undefined ? knob.initial : fit(knob, kept);
@@ -115,6 +118,11 @@ export class FlowWindow {
     const v = fit(knob, value);
     this.#values.set(knob.id, v);
     this.#playing?.voice.set(knob.id, v);
+  }
+
+  /** Another value of a number of the code. Nothing is heard of it while the build does not have it as an input. */
+  turnHeld(held: Held): void {
+    if (this.#held === held) this.#playing?.voice.set(held.id, held.value);
   }
 
   signal(input: string): Signal {
@@ -170,9 +178,11 @@ export class FlowWindow {
   async #build(): Promise<void> {
     while (this.#stale) {
       this.#stale = false;
-      const { files, parts } = await this.#source();
+      const source = await this.#source();
+      const { files, parts, held } = source;
       if (this.#stale) continue;
       this.adopt(parts);
+      this.#held = held?.of;
       if (this.#built && this.#from && sameTree(this.#from, files) && (!this.#wanted || this.#playing)) {
         this.#tell();
         continue;
@@ -180,10 +190,16 @@ export class FlowWindow {
       const answer = await this.#compiler.request({ cmd: 'audition', files, flow: this.flow });
       if (this.#stale) continue;
       const [wasm] = Object.values(answer.files ?? {});
+      if (!wasm && held) {
+        // The number stands where no input can. What sounds goes on, and the code is built as it is.
+        held.of.refused.add(this.flow);
+        this.#stale = true;
+        continue;
+      }
       try {
         this.#from = wasm && files;
         if (wasm) {
-          await this.#take(wasm, answer.plan, parts);
+          await this.#take(wasm, answer.plan, source);
         } else {
           this.problem = answer.diagnostics ? '誤りがあるので、鳴らせる形にできません' : answer.error ?? `終了コード ${answer.exit}`;
           // Nothing sounds and nothing will: the button goes back.
@@ -197,13 +213,15 @@ export class FlowWindow {
     }
   }
 
-  async #take(wasm: Uint8Array, plan: Plan | undefined, own: readonly PartKnob[]): Promise<void> {
-    const parts = own.map((p) => p.id).join();
+  async #take(wasm: Uint8Array, plan: Plan | undefined, { parts: own, held }: Source): Promise<void> {
+    /** By the ids in the build. */
+    const ids = new Map([...own.map((p) => [p.built, p.id] as const), ...(held ? [[held.built, held.of.id] as const] : [])]);
+    const parts = [...ids.values()].join();
     if (!this.#built || this.#built.parts !== parts || !same(this.#built.wasm, wasm)) {
       const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
       const table = readTable(module).flows[0];
       if (!table) throw new Error('この .wasm には flow がありません');
-      for (const { param } of table.params?.fields ?? []) if (param) param.id = own.find((p) => p.built === param.id)?.id ?? param.id;
+      for (const { param } of table.params?.fields ?? []) if (param) param.id = ids.get(param.id) ?? param.id;
       const playing = this.#playing;
       this.#built = { wasm, module, table, knobs: readKnobs(table), plan, parts };
       if (playing && sameCode(playing.built.wasm, wasm)) {

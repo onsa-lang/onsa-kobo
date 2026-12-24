@@ -1,5 +1,5 @@
-// The editor of the code: CodeMirror 6 with only the parts we use (KD-4). Nothing outside this file,
-// code-popup.ts and code-vim.ts knows of CodeMirror.
+// The editor of the code: CodeMirror 6 with only the parts we use (KD-4). Nothing outside this file and the
+// others that begin with `code-` knows of CodeMirror.
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from '@codemirror/commands';
 import type { Extension, Range } from '@codemirror/state';
 import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state';
@@ -11,8 +11,9 @@ import type { Around, Editor, Mark } from './editor.ts';
 import { completeBy, offer, popups, vimKeys } from './code-popup.ts';
 import { looks } from './code-look.ts';
 import type { Asks } from './code-look.ts';
+import { numberKnobs } from './code-number.ts';
 import { h } from './dom.ts';
-import { colours } from './highlight.ts';
+import { colours } from '../compiler/highlight.ts';
 
 /** On a change that came from the project: the project need not hear it again. */
 const fromProject = Annotation.define<boolean>();
@@ -99,7 +100,8 @@ export function codeEditor(project: Project, around: Around): Editor {
   const view = new EditorView({ parent: h('div', { class: 'code-editor' }) });
   const element = view.dom.parentElement!;
 
-  const asks: Asks = { look: (at) => around.look(path, at), define: (at) => around.define(path, at), back: around.back };
+  const numbers = { number: (at: number) => around.number(path, at), get wanted() { return !around.readonly && around.knobs(); } };
+  const asks: Asks = { numbers, look: (at) => around.look(path, at), define: (at) => around.define(path, at), back: around.back };
 
   // While a Japanese conversion goes on, a change of the marks beside it could cut it short.
   let waiting: readonly Mark[] | undefined;
@@ -118,7 +120,7 @@ export function codeEditor(project: Project, around: Around): Editor {
     doc: text(),
     extensions: [
       // First, so that vim sees a key before the keymaps do.
-      keysOf.of(keysNow), popups, looks(asks), around.readonly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [], completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
+      keysOf.of(keysNow), popups, numberKnobs(numbers), looks(asks), around.readonly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [], completeBy.of((all, at, asked) => around.complete(path, all, at, asked)),
       EditorState.languageData.of(() => [{ commentTokens: { line: '//' } }]),
       lineNumbers(), drawSelection(), highlightActiveLine(), marks, colouring,
       EditorState.tabSize.of(2),
