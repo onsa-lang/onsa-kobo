@@ -3,7 +3,8 @@
 // app has all of it.
 import { h, put } from '../ui/dom.ts';
 import type { FromEar, ToEar } from './ear.ts';
-import { click, decibels, findClick, spread } from './measure.ts';
+import { click, findClick } from '../audio/way.ts';
+import { decibels, spread } from './measure.ts';
 
 /** What Chrome has and the types of TypeScript do not say. */
 type Outlet = AudioContext & { setSinkId?(id: string): Promise<void>; sinkId?: string };

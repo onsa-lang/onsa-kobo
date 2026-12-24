@@ -26,6 +26,7 @@ main ──> 全部と host/browser
 | `src/audio/worklet.ts`、`voice.ts` | 鳴っている実体一つの、音のスレッドの側とページの側。次の版への差し替えも。二つの間の知らせは全て名前（つまみの ID、入力の名前）で書くので、どの版が鳴っていても通じる。行の値を読む `read` だけは場所で書くので、版ごとに頼み直す |
 | `src/audio/clock.ts` | 一つだけの時計。塊を、くり返しの端と小節の頭で切る。flow もブラウザも知らない（[`time.md`](time.md)） |
 | `src/audio/steady.ts` | 鍵を、弾いた時から同じだけ後に鳴らすための計算と、ページと音の二つの時計を合わせる所。ブラウザを知らない |
+| `src/audio/way.ts` | 出てから入るまでの長さを、短い音で測る。ブラウザを知らない |
 | `src/window/sound-desk.ts` | 音の機器。何を選んだか、抜けた時にどうするか。ページに一つ。画面を知らない |
 | `src/window/midi-desk.ts` | MIDI の機器と、鍵の送り先。どこで押したかを覚え、そこで離す。ページに一つ。画面を知らない |
 | `src/ui/devices-view.ts` | 上の帯の、入力の入り切りと「機器」の札 |
@@ -89,7 +90,7 @@ main ──> 全部と host/browser
 | `src/window/trail.ts` | 定義へ飛ぶ前にいた所の並び |
 | `src/ui/code-look.ts` | 編集画面の側。触れた時の表示と、飛ぶキー |
 | `src/compiler/export.ts` | flow 一つを書き出すための要求。`onsa.toml` から、書き出せる形を並べる |
-| `src/trial/` | 機器の見え方を見る、別のページ（`/devices`、[KT-47](../tasks/KT-47.md)）。アプリの物は `ui/dom.ts` だけを使う |
+| `src/trial/` | 機器の見え方を見る、別のページ（`/devices`、[KT-47](../tasks/KT-47.md)）。アプリの物は `ui/dom.ts` と `audio/way.ts` だけを使う |
 | `src/project/fixes.ts` | 修正候補を当てる。検査した時の字と違えば、何もしない |
 
 ## 画面を後で替えるための境目

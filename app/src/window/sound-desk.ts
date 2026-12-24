@@ -26,6 +26,9 @@ export class SoundDesk {
   known = false;
   /** What comes in, while it is open. */
   inlet: Inlet | undefined;
+  /** Seconds from a flow out and back into a flow, as measured with these devices. `lost`: the clicks did not come back. */
+  way: number | 'lost' | undefined;
+  measuring = false;
   /** It is on its way: the browser may be asking the user. */
   opening = false;
   /** Of the device that sounds. `undefined` before anything has sounded. */
@@ -107,6 +110,7 @@ export class SoundDesk {
   async #lead(id: string | undefined): Promise<void> {
     await this.#audio.setOutlet(id);
     this.#leads = id;
+    this.way = undefined;
     this.#audio.setSides(...this.sides);
     if (this.output) this.output = await this.#audio.start();
   }
@@ -154,6 +158,7 @@ export class SoundDesk {
   chooseInlet(device: Device | undefined): void {
     this.#news = {};
     this.close();
+    this.way = undefined;
     this.#keep({ inlet: device });
     this.#tell();
   }
@@ -191,6 +196,24 @@ export class SoundDesk {
     this.inlet = undefined;
     this.#audio.closeInlet();
     this.#tell();
+  }
+
+  /** Clicks a few times. Call it while something comes in. */
+  async measure(): Promise<void> {
+    if (!this.inlet || this.measuring) return;
+    this.measuring = true;
+    this.#tell();
+    const { inlet } = this;
+    try {
+      const way = await this.#audio.measure();
+      // Shut, or another device, while it was measured.
+      if (this.inlet === inlet) this.way = way ?? 'lost';
+    } catch (e) {
+      this.#news.in = words(e);
+    } finally {
+      this.measuring = false;
+      this.#tell();
+    }
   }
 
   #keep(change: Partial<Kept>): void {

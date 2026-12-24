@@ -58,6 +58,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .devices .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .devices .row > :first-child { flex: none; max-width: 45%; overflow-wrap: anywhere; }
 .devices .row select { min-width: 0; flex: 1; max-width: 260px; }
+.devices .way { display: flex; align-items: center; gap: 8px; }
 .devices li { padding: 2px 0; }
 .light { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--line); }
 .light.on { background: var(--accent); }
