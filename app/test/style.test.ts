@@ -63,4 +63,4 @@ test('a class with a rule of its own is of one part of the page, or is meant to 
   assert.deepEqual(shared, SHARED, 'say it under its parent, as in `.column .level`, or give it another name');
 });
 /** They look the same wherever they are. */
-const SHARED = ['about', 'bad', 'bar', 'corner', 'gui-face', 'knob', 'knobs', 'name', 'note', 'plain', 'play', 'playline', 'reading', 'trace'];
+const SHARED = ['about', 'bad', 'bar', 'corner', 'gui-face', 'knob', 'knobs', 'meter', 'name', 'note', 'plain', 'play', 'playline', 'reading', 'trace'];

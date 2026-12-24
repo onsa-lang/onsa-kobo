@@ -21,6 +21,8 @@ import { Project } from '../project/project.ts';
 import { SongFile } from '../project/song-file.ts';
 import { hearsTime } from '../audio/table.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
+import { MidiDesk } from '../window/midi-desk.ts';
+import { SoundDesk } from '../window/sound-desk.ts';
 import { Foresight } from '../window/foresight.ts';
 import { Live } from '../window/live.ts';
 import { STEPS, heirOf, windowAt } from '../window/steps.ts';
@@ -46,6 +48,8 @@ import type { Site } from './wiring-face.ts';
 import { WiringFace } from './wiring-face.ts';
 import type { MakeEditor } from './editor.ts';
 import { h, mark, put, set } from './dom.ts';
+import type { DevicesView } from './devices-view.ts';
+import { devicesView } from './devices-view.ts';
 import { Surface } from './surface.ts';
 import type { Around, WindowView } from './window-view.ts';
 import { transportView } from './transport-view.ts';
@@ -58,6 +62,8 @@ const KNOBS_KEY = 'onsa-kobo.number-knobs';
 const SCOPES_KEY = 'onsa-kobo.scopes';
 const SPEEDS_KEY = 'onsa-kobo.speed-colours';
 const LINKS_KEY = 'onsa-kobo.code-links';
+const SOUND_KEY = 'onsa-kobo.sound-devices';
+const MIDI_KEY = 'onsa-kobo.midi-devices';
 
 const LEGEND: [Speed, string, string][] = [
   ['sample', '音', 'サンプルごとに計算する行'], ['slow', '間引き', '決まった数のサンプルごとに一回計算する行（sample / N）'],
@@ -91,6 +97,10 @@ export class App {
   #live: Live;
   /** The one time of all that sounds. */
   readonly #time: Transport;
+  /** The devices, of which there is one set for the page (KT-47, KT-48). */
+  readonly #sound: SoundDesk;
+  readonly #midi: MidiDesk;
+  readonly #devices: DevicesView;
   #lineScopes = new LineScopes(() => this.#check, () => this.#shownModels(), () => this.#scopes);
   #codeLinks = new CodeLinks(() => this.#check, () => this.#seenInFaces(), () => this.#links, (link) => this.#goLink(link));
   /** By `keyOf`. */
@@ -149,6 +159,14 @@ export class App {
       recalled: () => this.#say(),
     }, () => this.#time.beat);
     this.#live.wait = storedWait();
+    this.#sound = new SoundDesk(host.audio, drawer(SOUND_KEY));
+    this.#midi = new MidiDesk(host.midi, host.audio, drawer(MIDI_KEY), () => this.#shownModels());
+    this.#devices = devicesView(this.#sound, this.#midi, () => this.#shownModels()
+      .flatMap((m) => m.keyInputs.map((input) => ({ flow: m.flow, name: flowAt(m.flow).name, input }))).sort((a, b) => (a.flow < b.flow ? -1 : 1)));
+    let news: string | undefined;
+    this.#sound.listen(() => { if (news !== (news = this.#sound.news)) this.#say(); });
+    void this.#sound.look();
+    void this.#midi.again();
 
     const version = h('span', { class: 'version' }, 'コンパイラを読み込んでいます');
     void compiler.request({ cmd: 'version' }).then((answer) => {
@@ -161,7 +179,7 @@ export class App {
         h('button', { onclick: () => void this.#openExample('first') }, '見本を開く'),
         h('button', { title: 'シーケンサー、音源、ミキサーを Onsa で書いた曲', onclick: () => void this.#openExample('song') }, '曲の見本'),
         this.#title, this.#save, this.#gridView, this.#overCode(), this.#vimView(), version,
-        h('div', { class: 'sounding' }, transportView(this.#time, () => void this.#toggle()), this.#silence, volumeView(host))),
+        h('div', { class: 'sounding' }, transportView(this.#time, () => void this.#toggle()), this.#silence, volumeView(host), this.#devices.element)),
       this.#notice, h('div', { class: 'middle' }, this.#sidebar, this.#surface.element), this.#errors);
     this.#setFree(false);
     this.#drawAll();
@@ -436,6 +454,7 @@ export class App {
       hue: (of: string) => this.#hues.get(of),
       composer: () => this.#live.composer(this.#live.model(flow!.path)),
       time: this.#time,
+      sound: this.#sound,
       tables: (code: CodePane) => this.#codeHands(this.#live.model(flow!.path), code),
       changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); this.#codeLinks.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
@@ -983,6 +1002,7 @@ export class App {
   }
 
   #drawSound(): void {
+    this.#devices.update();
     set(this.#silence, { disabled: !this.#time.playing && !this.#shownModels().some((m) => m.wanted) });
   }
 
@@ -1046,6 +1066,7 @@ export class App {
     put(this.#notice,
       mended && h('p', {}, `${mended.size} 個のファイルを直しました: ${[...mended.keys()].join('、')}`,
         h('button', { onclick: () => { for (const [path, { before }] of mended) project!.edit(path, before); this.#say(); } }, '全て元に戻す')),
+      this.#sound.news !== undefined && h('p', { class: 'bad' }, this.#sound.news, h('button', { onclick: () => this.#sound.dismiss() }, '閉じる')),
       trouble && h('p', { class: 'bad' }, trouble),
       news && h('p', {}, news, h('button', { onclick: () => this.#say() }, '閉じる')),
       this.#live.knobTrouble !== undefined && h('p', { class: 'bad' }, `${KNOBS} を読めないので、つまみの位置は保存しません（${this.#live.knobTrouble}）。このファイルを直すか消すと、また保存します。`),
@@ -1120,6 +1141,12 @@ function switchOf(key: string, label: string, title: string, on: boolean, turn: 
   } });
   return h('label', { class: `switch-of ${key.split('.')[1]}`, title }, box, label);
 }
+
+/** A text that this browser keeps, for what is no part of the screen. */
+const drawer = (key: string) => ({
+  read: () => globalThis.localStorage?.getItem(key),
+  write: (text: string) => globalThis.localStorage?.setItem(key, text),
+});
 
 /** A number that this browser keeps. */
 function kept(key: string): number | undefined {

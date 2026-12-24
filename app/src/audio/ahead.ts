@@ -46,7 +46,7 @@ export function* lookAhead(options: VoiceOptions, course: Pick<Course, 'tempo' |
   const clock = new Clock(rate);
   clock.tell({ ...course, playing: true, beat: 0, loop: null });
   const step = clock.tempo / (60 * rate);
-  const version = new Version(options, (input) => ({ source: new SignalSource(new Map(options.signals).get(input) ?? SILENCE, rate), buffer: new Float32Array(FRAMES) }), rate, FRAMES);
+  const version = new Version(options, (input) => ({ source: new SignalSource(new Map(options.signals).get(input) ?? SILENCE, rate), buffer: new Float32Array(FRAMES), second: new Float32Array(FRAMES) }), rate, FRAMES);
   const player = new NotePlayer();
   player.play(new Map(options.score));
   const hands = new Map<string, number>();

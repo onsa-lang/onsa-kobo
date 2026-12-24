@@ -7,7 +7,7 @@ import type { Coming } from './notes.ts';
 import { FlowRunner, HOST_REST } from './runner.ts';
 import type { SignalSource } from './signals.ts';
 import type { FlowTable, Knob } from './table.ts';
-import { TRANSPORT_EVENT, fit, readKnobs } from './table.ts';
+import { MIDI_MESSAGE, TRANSPORT_EVENT, fit, readKnobs } from './table.ts';
 import type { VoiceOptions } from './voice.ts';
 import type { Watching } from './watching.ts';
 
@@ -15,6 +15,8 @@ import type { Watching } from './watching.ts';
 export interface Heard {
   source: SignalSource;
   buffer: Float32Array;
+  /** The second channel, when it is not the same as the first. */
+  second: Float32Array;
 }
 
 /** The numbers of `std.transport.Event` (onsalang spec §11.11). */
@@ -29,13 +31,15 @@ export class Version {
   #knobs = new Map<string, Knob>();
   /** The names of the inputs of events. */
   events: readonly string[] = [];
+  /** Those that take keys. */
+  keyed: ReadonlySet<string> = new Set();
   /** The inputs that hear of the clock: those of `@host` with what they hold, and those of the state of the play. */
   #hosts: { ty: string; offset: number; kind: string; value: number }[];
   #transports: number[];
   /** What the flow has been told of the state of the play. */
   playing = false;
   /** For each channel of the inputs. */
-  #inputs: Heard[];
+  #inputs: { heard: Heard; channel: number }[];
   /** The knobs that go along a line. */
   #lines: LineRunner[] = [];
   /** The next of the events of this block. */
@@ -47,7 +51,7 @@ export class Version {
     this.rename(table);
     this.#transports = (table.events?.inputs ?? []).flatMap((e, i) => (e.ty === TRANSPORT_EVENT ? [i] : []));
     this.#hosts = (table.params?.fields ?? []).flatMap(({ ty, offset, host }) => (host === undefined ? [] : [{ ty, offset, kind: host, value: HOST_REST[host] ?? 0 }]));
-    this.#inputs = (table.input?.signals ?? []).flatMap((s) => Array.from({ length: s.channels ?? 1 }, () => heard(s.name)));
+    this.#inputs = (table.input?.signals ?? []).flatMap((s) => Array.from({ length: s.channels ?? 1 }, (_, channel) => ({ heard: heard(s.name), channel })));
     this.runner = new FlowRunner(module, table, sampleRate, frames);
     for (const [knob, value] of values) this.set(knob, value);
     this.follow(new Map(lines));
@@ -62,6 +66,7 @@ export class Version {
 
   rename(table: FlowTable): void {
     this.events = (table.events?.inputs ?? []).map((e) => e.name);
+    this.keyed = new Set((table.events?.inputs ?? []).filter((e) => e.ty === MIDI_MESSAGE).map((e) => e.name));
     this.#knobs = new Map(readKnobs(table).map((k) => [k.id, k]));
   }
 
@@ -90,7 +95,10 @@ export class Version {
   /** `done` hears of each piece that was computed, with the frame where it began. The events in the order of their frames. One channel goes to both sides. Of more than two, the first two are heard. False after a panic. */
   process(frames: number, clock: Clock, events: readonly Coming[], hands: ReadonlyMap<string, number>, done?: (from: number) => void): boolean {
     const { runner, left, right } = this;
-    for (let c = 0; c < this.#inputs.length; c++) runner.writeInput(c, this.#inputs[c]!.buffer, frames);
+    for (let c = 0; c < this.#inputs.length; c++) {
+      const { heard: { source, buffer, second }, channel } = this.#inputs[c]!;
+      runner.writeInput(c, channel === 1 && source.signal.kind === 'sides' ? second : buffer, frames);
+    }
     if (this.playing !== clock.playing) {
       this.playing = clock.playing;
       const value = !clock.playing ? STOP : clock.spans[0]!.beat === 0 ? START : CONTINUE;

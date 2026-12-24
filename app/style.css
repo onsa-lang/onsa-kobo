@@ -38,8 +38,8 @@ button:disabled { opacity: .45; cursor: default; }
 header, .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(--panel); }
 .project { font-weight: 600; margin-left: 8px; }
-/* A row of its own under the rest of the header: the time, and what goes for all that sounds. */
-.sounding { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+/* A row of its own under the rest of the header: the time, and what goes for all that sounds. The sheet of the devices hangs from it. */
+.sounding { position: relative; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--soft); }
 .transport button { font-size: 14px; color: var(--text); }
 .transport .go { min-width: 6.2em; }
@@ -51,6 +51,16 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .song-place { font: 600 15px var(--mono); color: var(--text); min-width: 5.5em; font-variant-numeric: tabular-nums; }
 .volume { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--soft); }
 .volume input { width: 90px; padding: 0; accent-color: var(--accent); }
+.devices { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.devices .bars { width: 56px; }
+.let-in.on { border-color: var(--bad); color: var(--bad); }
+.device-sheet { position: absolute; right: 0; top: calc(100% + 6px); z-index: 1200; width: min(420px, 100%); max-height: 70vh; font-size: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 24px #0003; }
+.devices .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.devices .row > :first-child { flex: none; max-width: 45%; overflow-wrap: anywhere; }
+.devices .row select { min-width: 0; flex: 1; max-width: 260px; }
+.devices li { padding: 2px 0; }
+.light { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--line); }
+.light.on { background: var(--accent); }
 .switch-of { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--soft); white-space: nowrap; }
 .switch-of input { accent-color: var(--accent); }
 .over { display: flex; gap: 10px; }

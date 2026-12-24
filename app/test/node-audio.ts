@@ -6,7 +6,7 @@ import type { Course, Moment } from '../src/audio/clock.ts';
 import type { Score } from '../src/audio/notes.ts';
 import type { FromVoice, VoicePort } from '../src/audio/voice.ts';
 import { openVoice } from '../src/audio/voice.ts';
-import type { Along, Audio, Output, Playing, Sound } from '../src/host/host.ts';
+import type { Along, Audio, Device, Devices, Inlet, Output, Playing, Sound } from '../src/host/host.ts';
 
 export class NodeAudio implements Audio {
   starts = 0;
@@ -48,7 +48,7 @@ export class NodeAudio implements Audio {
 
   async start(): Promise<Output> {
     this.starts++;
-    return { sampleRate: this.#rate, latency: 0 };
+    return { sampleRate: this.#rate, latency: 0, outlets: this.outlets };
   }
 
   setVolume(gain: number): void {
@@ -87,9 +87,72 @@ export class NodeAudio implements Audio {
     };
   }
 
-  /** Computes blocks of 128 for every voice that sounds: the left and the right by number of the voice. */
-  async render(blocks: number): Promise<Map<number, [Float32Array, Float32Array]>> {
-    this.#worker.postMessage({ render: blocks });
+  // ---- the devices: what a test plugs in ----
+
+  there: { inlets: Device[]; outlets: Device[]; usual: string } = { inlets: [], outlets: [], usual: 'speaker' };
+  outlets = 2;
+  /** Before it, the devices are not said. */
+  permitted = true;
+  outlet: string | undefined;
+  sides: [number, number] = [0, 1];
+  /** The device that is open, and whether what comes in is heard. */
+  inlet: { id: string | undefined; ended: () => void } | undefined;
+  opened: Inlet = { channels: 2, latency: 0.01, touched: [] };
+  #changed: (() => void)[] = [];
+
+  async devices(): Promise<Devices> {
+    return this.permitted ? { ...this.there } : { inlets: [], outlets: [], usual: '' };
+  }
+
+  async permit(): Promise<void> {
+    this.permitted = true;
+  }
+
+  changed(heard: () => void): void {
+    this.#changed.push(heard);
+  }
+
+  /** The devices are these from now on. One that is gone takes what came in with it. */
+  plug(there: Partial<NodeAudio['there']>): void {
+    this.there = { ...this.there, ...there };
+    const { inlet } = this;
+    if (inlet?.id !== undefined && !this.there.inlets.some((d) => d.id === inlet.id)) {
+      this.inlet = undefined;
+      inlet.ended();
+    }
+    for (const heard of this.#changed) heard();
+  }
+
+  async setOutlet(id: string | undefined): Promise<void> {
+    if (id !== undefined && !this.there.outlets.some((d) => d.id === id)) throw new Error('no such outlet');
+    this.outlet = id;
+  }
+
+  setSides(left: number, right: number): void {
+    this.sides = [left, right];
+  }
+
+  async openInlet(id: string | undefined, ended: () => void): Promise<Inlet> {
+    this.inlet = { id, ended };
+    return this.opened;
+  }
+
+  closeInlet(): void {
+    this.inlet = undefined;
+  }
+
+  incoming(): readonly number[] {
+    return this.inlet ? [0.5, 0] : [];
+  }
+
+  /** The clock of the page and that of the sound are the same here. */
+  frameAt(time: number): number {
+    return time / 1000 * this.#rate;
+  }
+
+  /** Computes blocks of 128 for every voice that sounds: the left and the right by number of the voice. `incoming`: the channels from the device. */
+  async render(blocks: number, incoming: readonly Float32Array[] = []): Promise<Map<number, [Float32Array, Float32Array]>> {
+    this.#worker.postMessage({ render: blocks, incoming });
     const [out] = await once(this.#worker, 'message') as [Map<number, [Float32Array, Float32Array]>];
     return out;
   }

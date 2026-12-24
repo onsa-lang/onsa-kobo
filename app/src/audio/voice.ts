@@ -1,8 +1,9 @@
 // The page's half of one sounding flow. The other half is `worklet.ts`; what carries the messages between
 // them is given, so that the tests can put the other half in a Worker of Node.
-import type { Along, Panic, Playing, Sound, Swapped } from '../host/host.ts';
+import type { Along, Panic, Playing, Sound, Stroke, Swapped } from '../host/host.ts';
 import type { Point } from './lines.ts';
 import type { Note } from './notes.ts';
+import { PAGE } from './notes.ts';
 import type { RawPanic } from './runner.ts';
 import { FlowRunner, unplayable } from './runner.ts';
 import type { Signal } from './signals.ts';
@@ -28,7 +29,7 @@ export interface VoiceOptions {
 /** All by name: the version that sounds may be another one by the time a message comes. */
 export type ToVoice =
   | { type: 'set'; id: string; value: number }
-  | { type: 'event'; input: string; value: number }
+  | { type: 'event'; input: string; value: number; by: number; at: number | undefined }
   | { type: 'score'; score: [string, readonly Note[]][]; lines: [string, readonly Point[]][] }
   | { type: 'hands'; hands: [string, number][] }
   | { type: 'signal'; input: string; signal: Signal }
@@ -82,7 +83,7 @@ export async function openVoice(
     get knobs() { return readKnobs(table); },
     ended,
     set: (id, value) => port.postMessage({ type: 'set', id, value }),
-    send: (input, value) => port.postMessage({ type: 'event', input, value }),
+    send: (input, value, { by, at }: Stroke = {}) => port.postMessage({ type: 'event', input, value, by: by ?? PAGE, at }),
     compose: (score, lines = new Map()) => port.postMessage({ type: 'score', score: listOf(score), lines: listOf(lines) }),
     hold: (hands) => port.postMessage({ type: 'hands', hands: [...hands] }),
     signal: (input, signal) => port.postMessage({ type: 'signal', input, signal }),

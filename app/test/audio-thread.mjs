@@ -19,12 +19,12 @@ const voices = new Map();
 const ports = new Map();
 let conductor;
 /** As a page does it: all that sounds computes a block, and then the time goes on. */
-function block(outputs) {
+function block(outputs, incoming = []) {
   conductor?.process([], [[new Float32Array(128)]]);
-  for (const [id, voice] of voices) if (!voice.process([], [outputs?.(id) ?? [new Float32Array(128), new Float32Array(128)]])) voices.delete(id);
+  for (const [id, voice] of voices) if (!voice.process([incoming], [outputs?.(id) ?? [new Float32Array(128), new Float32Array(128)]])) voices.delete(id);
   globalThis.currentFrame += 128;
 }
-parentPort.on('message', ({ voice, options, back, data, pass, render, course }) => {
+parentPort.on('message', ({ voice, options, back, data, pass, render, course, incoming }) => {
   if (options) {
     port = { postMessage: (m) => back.postMessage(m), onmessage: null };
     ports.set(voice, port);
@@ -41,7 +41,7 @@ parentPort.on('message', ({ voice, options, back, data, pass, render, course }) 
     for (let b = 0; b < pass; b++) block();
   } else {
     const out = new Map([...voices.keys()].map((id) => [id, [new Float32Array(128 * render), new Float32Array(128 * render)]]));
-    for (let b = 0; b < render; b++) block((id) => out.get(id).map((s) => s.subarray(128 * b, 128 * (b + 1))));
+    for (let b = 0; b < render; b++) block((id) => out.get(id).map((s) => s.subarray(128 * b, 128 * (b + 1))), incoming.map((s) => s.slice(128 * b, 128 * (b + 1))));
     parentPort.postMessage(out);
   }
 });

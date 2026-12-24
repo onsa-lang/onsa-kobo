@@ -1,7 +1,8 @@
 // The GUI face of a window: the knobs, the keyboard and the signals to try, made from the table of the flow.
 import type { FlowWindow } from '../window/flow-window.ts';
+import type { SoundDesk } from '../window/sound-desk.ts';
 import { MIDI_MESSAGE, TRANSPORT_EVENT } from '../audio/table.ts';
-import { SIGNALS } from '../audio/signals.ts';
+import { SIDES, SIGNALS, ofDevice } from '../audio/signals.ts';
 import type { SignalKind } from '../audio/signals.ts';
 import type { KeyboardView } from './keyboard.ts';
 import { keyboardView } from './keyboard.ts';
@@ -11,7 +12,7 @@ import { alongLines, flowKnob } from './flow-knob.ts';
 import { h, put, set } from './dom.ts';
 import { traceView } from './scope-view.ts';
 
-const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波' };
+const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波', left: '左', right: '右', sum: '左と右の和', sides: '左と右を別々に' };
 
 export interface GuiFace {
   element: HTMLElement;
@@ -24,7 +25,7 @@ export interface GuiFace {
   close(): void;
 }
 
-export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
+export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk): GuiFace {
   const element = h('div', { class: 'gui-face' });
   /** By section: what it was made from. One that stays the same keeps its elements, and what a hand holds in it. */
   const shown = new Map<string, string>();
@@ -46,18 +47,28 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     return h('div', { class: 'input' }, title, field, h('button', { onclick: () => window.send(name, field.valueAsNumber || 0) }, '送る'));
   };
 
-  const signalInput = ({ name }: { name: string }) => {
+  /** Beside each input that hears the device: that nothing comes in, and what lets it. */
+  let shut: HTMLElement[] = [];
+  const signalInput = ({ name, channels = 1 }: { name: string; channels?: number }) => {
     const now = window.signal(name);
     const choose = () => {
       const kind = choice.value as SignalKind;
       level.hidden = kind !== 'constant';
       window.choose(name, { kind, value: level.valueAsNumber || 0 });
+      drawShut();
     };
+    const group = (label: string, kinds: readonly SignalKind[]) => h('optgroup', { label }, ...kinds.map((kind) => h('option', { value: kind, selected: kind === now.kind }, SIGNAL_NAMES[kind])));
     const choice = h('select', { 'aria-label': `${name} に入れる音`, onchange: choose },
-      ...SIGNALS.map((kind) => h('option', { value: kind, selected: kind === now.kind }, SIGNAL_NAMES[kind])));
+      group('試験用の信号', SIGNALS), group('音の機器の入力', SIDES.filter((s) => s !== 'sides' || channels === 2)));
     const level = h('input', { type: 'number', step: 'any', value: now.value, 'aria-label': `${name} の値`, hidden: now.kind !== 'constant', oninput: choose });
-    return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice, level);
+    const open = h('span', { class: 'note', 'data-input': name }, '入力は切れています ', h('button', { onclick: () => void sound.open() }, '入れる'));
+    shut.push(open);
+    return h('div', { class: 'input' }, h('span', { class: 'name' }, name), choice, level, open);
   };
+  const drawShut = () => {
+    for (const note of shut) set(note, { hidden: sound.inlet !== undefined || !ofDevice(window.signal(note.dataset['input']!).kind) });
+  };
+  const deaf = sound.listen(drawShut);
 
   const along = alongLines(window, () => { for (const k of knobs) k.refresh(); });
   const sections = { knobs: h('section', { class: 'knobs' }), sounds: h('section'), events: h('section') };
@@ -81,7 +92,11 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
       // Where a knob is in the memory of a build is nothing to see.
       const again = fill('knobs', window.knobs.map((k) => ({ ...k, offset: 0 })), (all) => (knobs = all.map((k) => flowKnob(window, k, hands))).map((k) => k.element));
       if (!again) for (const k of knobs) k.refresh();
-      fill('sounds', table.input?.signals ?? [], (all) => [h('h3', {}, '入れる音'), ...all.map(signalInput)]);
+      fill('sounds', table.input?.signals ?? [], (all) => {
+        shut = [];
+        return [h('h3', {}, '入れる音'), ...all.map(signalInput)];
+      });
+      drawShut();
       fill('events', table.events?.inputs ?? [], (all) => {
         release();
         keyboards = [];
@@ -104,6 +119,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands): GuiFace {
     key: (e) => keyboards[0]?.key(e) ?? false,
     release,
     close: () => {
+      deaf();
       trace.run(false);
       along(false);
     },

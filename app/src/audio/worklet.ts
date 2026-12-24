@@ -5,12 +5,13 @@ import type { Along } from '../host/host.ts';
 import type { Course, Moment } from './clock.ts';
 import { Clock } from './clock.ts';
 import type { Coming, Score } from './notes.ts';
-import { NotePlayer, renamed } from './notes.ts';
+import { KeyHolds, NotePlayer, renamed } from './notes.ts';
 import type { RawPanic } from './runner.ts';
 import { RunnerPanic } from './runner.ts';
 import type { Signal } from './signals.ts';
 import { SignalSource } from './signals.ts';
 import { moveState } from './state.ts';
+import { Steady } from './steady.ts';
 import type { Reading } from './watching.ts';
 import type { Heard } from './version.ts';
 import { Version } from './version.ts';
@@ -50,6 +51,8 @@ function now(frames: number): Clock {
   }
   return clock;
 }
+/** The first frame of the next block. Between two blocks, a browser may still say where the one before began. */
+const coming = () => (last === currentFrame ? currentFrame + FRAMES : currentFrame);
 
 interface Told {
   left: Float32Array;
@@ -89,8 +92,10 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   /** The last block had what is no number: a state that is lost for good. */
   #lost = false;
   #heard = new Map<string, Heard>();
-  /** Not yet given to the flow. */
+  /** Not yet given to the flow: at frames of the whole sound, in their order. */
   #events: Coming[] = [];
+  #steady = new Steady(sampleRate);
+  #keys = new KeyHolds();
   #block: Coming[] = [];
   /** Plays what a hand has placed. Both versions hear it while one goes over into the other. */
   #player = new NotePlayer();
@@ -121,7 +126,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
       else if (data.type === 'rename') {
         const before = newest?.events;
         newest?.rename(data.table);
-        if (before && newest === this.#now) this.#player.rename(renamed(before, newest!.events));
+        if (before && newest === this.#now) this.#rename(renamed(before, newest!.events));
       } else if (data.type === 'score') {
         if (this.#next) this.#next.score = new Map(data.score);
         else this.#player.play(new Map(data.score));
@@ -131,7 +136,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
       else if (data.type === 'read') {
         this.#asked = data;
         this.#watch();
-      } else if (data.type === 'event') this.#events.push({ frame: 0, input: data.input, value: data.value });
+      } else if (data.type === 'event') this.#events.push({ frame: this.#steady.place(data.at, coming()), input: data.input, value: data.value, by: data.by });
       else if (data.type === 'signal') {
         const heard = this.#heard.get(data.input);
         if (heard) heard.source.signal = data.signal;
@@ -150,7 +155,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     const signals = new Map<string, Signal>(options.signals);
     return new Version(options, (input) => {
       let heard = this.#heard.get(input);
-      if (!heard) this.#heard.set(input, heard = { source: new SignalSource(signals.get(input)!, sampleRate), buffer: new Float32Array(FRAMES) });
+      if (!heard) this.#heard.set(input, heard = { source: new SignalSource(signals.get(input)!, sampleRate), buffer: new Float32Array(FRAMES), second: new Float32Array(FRAMES) });
       return heard;
     }, sampleRate, FRAMES);
   }
@@ -159,7 +164,7 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
   #swap(): void {
     const { version, along, score } = this.#next!;
     const old = this.#now!;
-    this.#player.rename(renamed(old.events, version.events));
+    this.#rename(renamed(old.events, version.events));
     this.#player.play(score, clock);
     const moved = !this.#lost && along !== undefined
       && moveState({ ...old.runner.place, id: along.from }, { ...version.runner.place, id: along.to }, along.map);
@@ -176,25 +181,34 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     this.port.postMessage({ type: 'swapped', moved });
   }
 
+  #rename(names: ReadonlyMap<string, string>): void {
+    this.#player.rename(names);
+    this.#keys.rename(names);
+    for (const event of this.#events) event.input = names.get(event.input) ?? event.input;
+  }
+
   #watch(): void {
     const { serial, readings } = this.#asked!;
     this.#timed = { blocks: 0, spent: 0 };
     if (this.#now) this.#now.watching = readings.length > 0 ? new Watching(serial, readings, FRAMES, TOLD / FRAMES, this.#rough) : undefined;
   }
 
-  process(_inputs: Float32Array[][], [output]: Float32Array[][]): boolean {
+  process([incoming = []]: Float32Array[][], [output]: Float32Array[][]): boolean {
     if (!this.#now || !output) return false;
     if (this.#next && !this.#old) this.#swap();
     const sounding = this.#now;
     const [left, right] = output as [Float32Array, Float32Array];
     const frames = left.length;
-    for (const { source, buffer } of this.#heard.values()) source.fill(buffer, frames);
+    for (const { source, buffer, second } of this.#heard.values()) source.fill(buffer, second, frames, incoming);
     const clock = now(frames);
     // The old version hears the same as the new one, for as long as it is heard.
     const events = this.#block;
     events.length = 0;
-    if (this.#events.length > 0) events.push(...this.#events.splice(0, ROOM));
+    this.#give(events, frames);
+    const played = events.length;
     this.#player.block(clock, events);
+    if (played > 0 && events.length > played) events.sort((a, b) => a.frame - b.frame);
+    this.#keys.sift(events, sounding.keyed);
     const begun = Date.now();
     if (!sounding.process(frames, clock, events, this.#hands)) {
       this.#now = undefined;
@@ -208,6 +222,17 @@ class Voice extends AudioWorkletProcessor<FromVoice, ToVoice> {
     if (this.#told) this.#tell(this.#told, left, right, frames, sounding.runner.outputs.length);
     this.#lost = !Number.isFinite(left[frames - 1]!) || !Number.isFinite(right[frames - 1]!);
     return this.#fade(output, frames);
+  }
+
+  /** What a hand plays in this block. */
+  #give(events: Coming[], frames: number): void {
+    let count = 0;
+    while (count < Math.min(ROOM, this.#events.length) && this.#events[count]!.frame < currentFrame + frames) count++;
+    if (count === 0) return;
+    for (const event of this.#events.splice(0, count)) {
+      event.frame = Math.max(0, event.frame - currentFrame);
+      events.push(event);
+    }
   }
 
   #look({ runner }: Version, watching: Watching, spent: number): void {
