@@ -1376,10 +1376,12 @@ ${more}  let osc = tone~(${hz} * 1.0)
       if (!note || x < note.left || x > note.right || y < note.top - 1 || y > note.bottom + 1) throw new Error('押した所に、ノートが出ません');
       find('.transport .go').click();
       const begins: number[] = [];
-      for (let [end, was] = [performance.now() + 4300, false]; performance.now() < end; await pause(2)) {
-        const is = loudness() > 0.02;
-        if (is && !was) begins.push(context!.currentTime);
-        was = is;
+      // The ear hears less than one turn of a low note, so one that fades goes over and under the line many times.
+      for (let [end, last] = [performance.now() + 4300, -1]; performance.now() < end; await pause(2)) {
+        if (loudness() <= 0.02) continue;
+        const now = context!.currentTime;
+        if (now - last > 0.2) begins.push(now);
+        last = now;
       }
       if (begins.length < 3) throw new Error(`4 回くり返す間に、${begins.length} 回しか鳴りません`);
       const turns = begins.slice(1).map((t, i) => t - begins[i]!);

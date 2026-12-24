@@ -1,6 +1,6 @@
 // The audio thread of the trial (KT-47). It tells what comes in on each channel, and puts nothing out but the short
 // sounds that a button asks for: what comes in never goes out, so it cannot howl.
-import { click } from './measure.ts';
+import { click } from '../audio/way.ts';
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {

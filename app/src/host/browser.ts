@@ -3,6 +3,7 @@ import type { Course, Moment } from '../audio/clock.ts';
 import type { FromVoice, VoicePort } from '../audio/voice.ts';
 import { openVoice } from '../audio/voice.ts';
 import { Meeting } from '../audio/steady.ts';
+import { Echo, middle } from '../audio/way.ts';
 import type { Audio, Devices, Files, Folder, Host, Inlet, LastFolder, Midi, MidiEars, Output, Playing, Sound, Stamp } from './host.ts';
 import { isProjectFile, skipsDirectory } from './paths.ts';
 import { recall, remember } from './remember.ts';
@@ -122,6 +123,8 @@ const TOUCHES = { echoCancellation: 'エコー除去', noiseSuppression: '雑音
 const RAW = Object.fromEntries(Object.keys(TOUCHES).map((name) => [name, false])) as MediaTrackConstraints;
 /** Seconds in which what comes in fades in or out: a step would click. */
 const FADE = 0.01;
+/** For a measure of the way out and back. */
+const CLICKS = 3;
 /** Under these ids Chrome lists the devices of the system a second time. */
 const USUAL = 'default';
 const AGAIN = [USUAL, 'communications'];
@@ -144,7 +147,7 @@ class PageAudio implements Audio {
   #ways: AudioNode[] = [];
   /** Every voice hears it. Nothing goes into it while no device is open. */
   #inlet: GainNode | undefined;
-  #open: { track: MediaStreamTrack; source: AudioNode; meters: AnalyserNode[] } | undefined;
+  #open: { track: MediaStreamTrack; nodes: AudioNode[]; meters: AnalyserNode[] } | undefined;
   /** Counts what was asked for: a device that answers late may not be wanted any more. */
   #asked = 0;
   #meeting = new Meeting();
@@ -279,9 +282,11 @@ class PageAudio implements Audio {
     const meters = Array.from({ length: channels }, () => new AnalyserNode(context, { fftSize: 2048 }));
     meters.forEach((meter, i) => split.connect(meter, i));
     source.connect(split);
-    source.connect(this.#inlet!);
+    // Chrome puts the one side of a device with only one on two, and both together would be twice as loud (seen with the microphone of a Mac).
+    if (channels === 1) split.connect(this.#inlet!, 0);
+    else source.connect(this.#inlet!);
     this.#fade(1);
-    this.#open = { track, source, meters };
+    this.#open = { track, nodes: [source, split], meters };
     track.addEventListener('ended', () => {
       if (this.#open?.track !== track) return;
       this.closeInlet();
@@ -297,9 +302,30 @@ class PageAudio implements Audio {
     if (!open) return;
     this.#fade(0);
     setTimeout(() => {
-      open.source.disconnect();
+      for (const node of open.nodes) node.disconnect();
       open.track.stop();
     }, 3000 * FADE);
+  }
+
+  async measure(): Promise<number | undefined> {
+    const context = await this.#ready();
+    const found: number[] = [];
+    for (let i = 0; i < CLICKS; i++) {
+      const node = new AudioWorkletNode(context, 'onsa-way', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      this.#inlet!.connect(node);
+      node.connect(this.#voices!);
+      const heard = await new Promise<Float32Array[]>((resolve) => {
+        node.port.onmessage = (e: MessageEvent<Float32Array[]>) => resolve(e.data);
+        // The clock of the sound may rest: the device is gone.
+        setTimeout(() => resolve([]), 3000);
+      });
+      this.#inlet!.disconnect(node);
+      node.disconnect();
+      const way = Echo.way(heard, context.sampleRate);
+      if (way !== undefined) found.push(way / context.sampleRate);
+    }
+    // One alone may be something else in the room.
+    return found.length > CLICKS / 2 ? middle(found) : undefined;
   }
 
   #fade(to: number): void {

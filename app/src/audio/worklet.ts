@@ -17,6 +17,7 @@ import type { Heard } from './version.ts';
 import { Version } from './version.ts';
 import type { FromVoice, ToVoice, VoiceOptions } from './voice.ts';
 import { Watching } from './watching.ts';
+import { Echo } from './way.ts';
 
 declare const sampleRate: number;
 declare const currentFrame: number;
@@ -303,5 +304,19 @@ function panicOf(e: unknown): RawPanic {
   return { message: Uint8Array.from(message, (c) => Math.min(c.charCodeAt(0), 127)), file: new Uint8Array(), line: 0 };
 }
 
+/** Lives for one click. */
+class Way extends AudioWorkletProcessor<Float32Array[], never> {
+  #echo: Echo | undefined = new Echo(sampleRate);
+
+  process([incoming = []]: Float32Array[][], [output = []]: Float32Array[][]): boolean {
+    if (!this.#echo) return false;
+    if (this.#echo.block(incoming, output, FRAMES)) return true;
+    this.port.postMessage(this.#echo.heard);
+    this.#echo = undefined;
+    return false;
+  }
+}
+
 registerProcessor('onsa-voice', Voice);
+registerProcessor('onsa-way', Way);
 registerProcessor('onsa-conductor', Conductor);

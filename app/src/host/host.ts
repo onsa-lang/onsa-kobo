@@ -70,6 +70,11 @@ export interface Audio {
    */
   openInlet(id: string | undefined, ended: () => void): Promise<Inlet>;
   closeInlet(): void;
+  /**
+   * Seconds from a flow out to the air or a cable, and back into a flow. It clicks a few times, and what comes in must
+   * be open. `undefined`: the clicks did not come back.
+   */
+  measure(): Promise<number | undefined>;
   /** The largest sample of late on each channel that comes in. */
   incoming(): readonly number[];
   /** The frame of the sound that was heard at this time of the page, in milliseconds. */

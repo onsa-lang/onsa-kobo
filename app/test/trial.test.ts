@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FromEar, ToEar } from '../src/trial/ear.ts';
-import { click, findClick, spread } from '../src/trial/measure.ts';
+import { click, findClick } from '../src/audio/way.ts';
+import { spread } from '../src/trial/measure.ts';
 
 const noise = (long: number, level: number) => {
   let s = 1;
