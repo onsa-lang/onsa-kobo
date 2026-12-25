@@ -29,10 +29,20 @@ export interface Answer {
   plan?: Plan;
   /** Of `audition` with `probes`: where each type of state has its signals. The first is that of the flow itself. */
   probes?: ProbeBody[];
+  /** Of `audition`: the large copies that are left in the flow. That there are none here does not mean that there are none. */
+  copies?: Copied[];
   /** `null`: nothing of the old state can go into the new one. */
   map?: StateMap | null;
   /** What `flows` of `check` asks for. `shapesOf` makes of it what the app works with. */
   flows?: FlowAnswer[];
+}
+
+/** The compiler may name one place twice, a file of std (`std/core/seq.onsa`), or a whole flow for what it put in by itself. */
+export interface Copied {
+  span: Span;
+  bytes: number;
+  /** As `stage` of a signal. Without it, it is done at each call of `_process`, and in no stage. */
+  stage?: string;
 }
 
 /** Where a build keeps its state. Only `id` may be read; the rest goes back to the compiler as it came. */
@@ -50,7 +60,8 @@ export interface ProbeSignal {
   /** As `clock` of a port, or `constant`. */
   stage: string;
   span: Span;
-  /** These are absent when it has no value to be seen. */
+  /** Why it has no value to be seen, and none of what follows: `large`, `zero size`, `function`, and others to come. */
+  reason?: string;
   offset?: number;
   /** A byte that says whether it was ever computed. */
   mark?: number;

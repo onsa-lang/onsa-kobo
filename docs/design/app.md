@@ -82,6 +82,8 @@ main ──> 全部と host/browser
 | `src/window/workshop.ts`・`src/window/pen.ts` | それを頼む所と、検査した字から作り、試し、一度に書く手順。画面を知らない |
 | `src/window/turns.ts` | 別々の所にある取り消しの列を、した順に戻す |
 | `src/ui/code-links.ts` | コードの行の後ろの印 |
+| `src/wiring/copies.ts` | 大きな値を写す行と、その言葉（KT-53）。画面を知らない |
+| `src/ui/copy-marks.ts` | それを行の後ろに描く。どのウィンドウの flow の分かは、字が同じ時だけ付け直す |
 | `src/ui/table-view.ts` | 表の升目 |
 | `src/wiring/mixer.ts` | ミキサーの列をコードから決める。S の時に、どのつまみを切るか。画面を知らない |
 | `src/ui/mixer-face.ts` | ウィンドウのミキサーの面。値とコードへの書き込みは、箱の中のつまみと同じ所を通る |

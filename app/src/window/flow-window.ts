@@ -2,7 +2,8 @@
 // going from one face to the other changes nothing here (KT-8). There may be many of these at a time.
 import type { Panic, Playing, Audio, Sound, Stroke } from '../host/host.ts';
 import type { CompilerClient } from '../compiler/client.ts';
-import type { FlowShape, Plan, Tree } from '../compiler/protocol.ts';
+import { STD } from '../compiler/look.ts';
+import type { Copied, FlowShape, Plan, Tree } from '../compiler/protocol.ts';
 import type { Heard, Held, PartKnob } from '../wiring/knobs.ts';
 import { isPart } from '../wiring/knobs.ts';
 import type { FlowTable, Knob } from '../audio/table.ts';
@@ -53,6 +54,8 @@ export interface Anew {
 export type Source = Heard & {
   /** Of the same sources. Without them nobody can look into the flow. */
   shapes?: readonly FlowShape[];
+  /** The text that a hand wrote, when what is built is a copy of it. */
+  written?: Tree;
 };
 
 export type WindowFace = 'code' | 'diagram' | 'gui' | 'mixer' | 'timeline';
@@ -81,6 +84,8 @@ export class FlowWindow {
   /** The number of the code that is an input in the newest build. */
   #held: Held | undefined;
   #from: Tree | undefined;
+  /** The large copies in the newest build, and the text that their lines are of (KT-53). */
+  copied: { files: Tree; copies: readonly Copied[] } | undefined;
   /** The newest build was asked for to be looked into. */
   #open = false;
   /** Sources that cannot be built so: the signals take room in the state. */
@@ -413,6 +418,8 @@ export class FlowWindow {
       this.adopt(parts);
       this.#held = held?.of;
       if (this.#built && this.#from && sameTree(this.#from, files) && open === this.#open && (!this.#wanted || this.#playing)) {
+        // A number that is an input in the build may be another in the text.
+        if (this.copied) this.copied = { ...this.copied, files: source.written ?? files };
         this.#tell();
         continue;
       }
@@ -434,6 +441,7 @@ export class FlowWindow {
         this.#from = wasm && files;
         this.#open = open;
         if (wasm) {
+          this.copied = { files: source.written ?? files, copies: placed(answer.copies ?? [], files) };
           await this.#take(wasm, answer.plan, source, answer.probes && insideOf(answer.probes, source.shapes ?? []));
           this.#lookIn();
         } else {
@@ -537,6 +545,10 @@ export class FlowWindow {
     for (const heard of [...this.#heard]) heard();
   }
 }
+
+/** A file that is not of these is one of std. */
+const placed = (copies: readonly Copied[], files: Tree): Copied[] =>
+  copies.map((c) => (c.span.file in files ? c : { ...c, span: { ...c.span, file: STD + c.span.file } }));
 
 const eventsOf = (table: FlowTable | undefined): string[] => (table?.events?.inputs ?? []).map((e) => e.name);
 

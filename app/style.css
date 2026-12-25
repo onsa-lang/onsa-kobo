@@ -273,6 +273,7 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 /* The values of a line. Their letters are smaller than the code, so that no line gets higher. */
 .values, .whose { display: inline-flex; align-items: center; gap: 12px; height: 18px; margin-left: 16px; vertical-align: top; font: 11px/18px system-ui, "Hiragino Sans", sans-serif; color: var(--soft); white-space: nowrap; }
 .whose select, .values button { pointer-events: auto; font: inherit; height: 18px; padding: 0 4px; color: inherit; }
+.values .untold { pointer-events: auto; }
 .line-value { display: inline-flex; align-items: center; gap: 6px; }
 .values .trace { width: 72px; margin-left: 0; }
 .line-value .label { font-family: var(--mono); }
@@ -402,6 +403,9 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 /* Behind the last letter of a line. */
 .seen-in { pointer-events: auto; margin-left: 14px; padding: 0 6px; height: 16px; border-radius: 8px; border-color: color-mix(in srgb, var(--event) 45%, var(--line)); background: none; color: var(--soft); font: 10px/14px system-ui, "Hiragino Sans", sans-serif; vertical-align: 1px; }
 .seen-in[data-face=mixer] { border-color: color-mix(in srgb, var(--sample) 45%, var(--line)); }
+/* What a line copies. Heavy: filled, as something to look into. Else only a word. */
+.copies { display: inline-block; pointer-events: auto; margin-left: 14px; padding: 0 6px; height: 16px; border: 1px dashed var(--soft); border-radius: 4px; background: none; color: var(--soft); font: 10px/14px system-ui, "Hiragino Sans", sans-serif; vertical-align: 1px; white-space: nowrap; }
+.copies.heavy { border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); font-weight: 600; }
 .seen-in:hover { color: var(--text); border-color: var(--accent); }
 @keyframes sought { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
 .sought { animation: sought 1.2s ease-out; }

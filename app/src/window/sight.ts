@@ -44,6 +44,8 @@ export interface Row {
   shown: Shown[];
   /** Numbers of the values of this line that are not shown. `more` shows the next ones. */
   rest: number;
+  /** The names of those that are too large to be kept for the eye. */
+  large: string[];
 }
 
 /** Whose sound is meant when nobody has chosen. */
@@ -108,24 +110,27 @@ export class Sight {
     }
     return [...lines].flatMap(([line, names]): Row[] => {
       const id = `${shape.path} ${names.join()}`;
-      const found = names.flatMap((name) => {
+      const all = names.flatMap((name) => {
         const signal = signalOf(model.inside!, instance, name);
         return signal ? [{ name, signal, size: sizeOf(signal) }] : [];
-      }).filter((s) => s.size > 0);
-      if (found.length === 0) return [];
-      const size = Math.max(...found.map((s) => s.size));
+      });
+      // The other reasons need no word: there is nothing that anyone would look for. New ones may come.
+      const large = all.filter((s) => s.signal.reason === 'large').map((s) => s.name);
+      const found = all.filter((s) => s.size > 0);
+      if (found.length + large.length === 0) return [];
+      const size = Math.max(0, ...found.map((s) => s.size));
       const from = size > LEAVES ? (this.#passed.get(id) ?? 0) % size : 0;
       const shown = found.flatMap(({ name, signal }) => leavesOf(signal, from, LEAVES).map((leaf): Shown => {
         const want = { path: instance.path, signal: name, leaf };
         const key = keyOf(want);
         return {
           want, model, speed: speedOf(signal.stage === 'constant' ? undefined : signal.stage),
-          label: [found.length > 1 && name, leaf].filter(Boolean).join('.'),
+          label: [found.length + large.length > 1 && name, leaf].filter(Boolean).join('.'),
           bool: readingOf(model.inside!, want)?.ty === 'Bool',
           get glimpse() { return model.glimpses.get(key); },
         };
       }));
-      return [{ id, line, shown, rest: Math.max(0, size - LEAVES) }];
+      return [{ id, line, shown, rest: Math.max(0, size - LEAVES), large }];
     });
   }
 }

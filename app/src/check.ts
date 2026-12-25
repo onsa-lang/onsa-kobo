@@ -1,4 +1,4 @@
-// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48, KT-50 to KT-52). The tests
+// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48, KT-50 to KT-53). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -201,6 +201,33 @@ export const GATE = {
 export const SINE = {
   'onsa.toml': MANIFEST_TEXT,
   'main.onsa': 'use std.math.{floor, sin}\n\n@export\npub flow sine() -> F32 at sample {\n  let x = prev~(^phase) + 1000.0 / sample_rate()\n  let phase = x - floor(x)\n  0.5 * sin(2.0 * F32.PI * phase)\n}\n',
+};
+
+/** Ten seconds in one value, which nothing has to copy, and a short line whose old value is read after the new one was written, which has to be copied. */
+export const TAPE = {
+  'onsa.toml': MANIFEST_TEXT,
+  'main.onsa': `use std.math.{floor, sin}
+
+rt fn record[const N: U32](old: [F32; N], at_: U32, x: F32) -> [F32; N] {
+  var next = old
+  next[at_ % N] = x
+  next
+}
+
+rt fn read[const N: U32](from: [F32; N], at_: U32) -> F32 { from[at_ % N] }
+
+@export
+pub flow long() -> F32 at sample {
+  let turn = prev~(^phase) + 440.0 / sample_rate()
+  let phase = turn - floor(turn)
+  let x = 0.4 * sin(2.0 * F32.PI * phase)
+  let w: U32 = prev~(^w) +% 1
+  let tape: [F32; 480000] = record(prev~(^tape), w, x)
+  let old: [F32; 4000] = prev~(^line)
+  let line = record(old, w, x)
+  read(tape, w) + 0.001 * read(line, w) * read(old, w)
+}
+`,
 };
 
 function steps(app: App, root: HTMLElement): [string, () => Promise<string>][] {
@@ -1705,6 +1732,37 @@ ${more}  let osc = tone~(${hz} * 1.0)
       } finally {
         find('.window.front .eyes button', chosen === 'heights' ? 'スペクトログラム' : '波形').click();
       }
+    }],
+    ['大きな値を写す行に印が付き、大きすぎる値の行はそう言い、音は途切れない', async () => {
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', TAPE));
+      await until('flow が開きません', () => front('.cm-instance') !== null);
+      find('.window.front [aria-label="広げる、戻す"]').click();
+      const box = find('.scopes input') as HTMLInputElement;
+      if (!box.checked) box.click();
+      const line = (words: string) => find('.window.front .cm-line', words);
+      const place = () => ['let phase', 'let old', 'let line'].map((words) => line(words).getBoundingClientRect()).map(({ top, height }) => `${top.toFixed(1)} ${height.toFixed(1)}`).join('、');
+      const plain = line('let phase').getBoundingClientRect().height;
+      const marked = await until('印が出ません', () => front('.copies') !== null);
+      const mark = line('let old').querySelector<HTMLElement>('.copies');
+      if (!mark || root.querySelectorAll('.window.front .copies').length !== 1) throw new Error('印の行が違います');
+      const { left, top, width, height } = mark.getBoundingClientRect();
+      if (document.elementsFromPoint(left + width / 2, top + height / 2).find((e) => !e.closest('dialog')) !== mark) throw new Error('印に手が届きません');
+      if (Math.abs(line('let old').getBoundingClientRect().height - plain) > 0.5) throw new Error('印で、行の高さが変わりました');
+      const before = place();
+      find('.window.front .play').click();
+      await until('音が出ません', () => loudness() > 0.2);
+      const told = await until('大きすぎる値の行に、何も出ません', () => line('let tape').querySelector('.untold')?.textContent === '大きいので、値は出しません');
+      await until('ほかの行の値が出ません', () => /\d/.test(line('let phase').querySelector('.line-value')?.textContent ?? ''));
+      if (place() !== before) throw new Error('値が出ると、行が動きます');
+      if (line('let old').querySelector('.copies') !== mark) throw new Error('値の入り切りで、印が作り直されます');
+      const lost = late();
+      const { silent } = await most(1500);
+      const after = late();
+      if (silent) throw new Error('音が途切れました');
+      find('.window.front .play').click();
+      await until('音が止まりません', () => loudness() === 0);
+      return `「${mark.textContent}」が ${ms(marked)} で出る。10 秒分の値を持つ flow の行の値を見ている 1.5 秒の間、音が間に合わなかったのは ${times(lost, after)}（値の案内まで ${ms(told)}）`;
     }],
   ];
 }

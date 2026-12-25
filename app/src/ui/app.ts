@@ -3,7 +3,7 @@ import type { CompilerClient } from '../compiler/client.ts';
 import type { CheckResult } from '../compiler/checker.ts';
 import { DEFAULT_WAIT } from '../compiler/checker.ts';
 import { Completer } from '../compiler/complete.ts';
-import type { Diagnostic, Fix, FlowName, Tree } from '../compiler/protocol.ts';
+import type { Diagnostic, Fix, FlowName, Span, Tree } from '../compiler/protocol.ts';
 import { namesOf } from '../compiler/names.ts';
 import { STD, declared, isStd, lookAt, rangeIn, stdText } from '../compiler/look.ts';
 import type { Form } from '../compiler/export.ts';
@@ -42,6 +42,7 @@ import type { TableSet } from '../wiring/tables.ts';
 import { nameOfTable, tablesOf } from '../wiring/tables.ts';
 import { Workshop } from '../window/workshop.ts';
 import { CodeLinks } from './code-links.ts';
+import { CopyMarks } from './copy-marks.ts';
 import { CodePane, format } from './code-pane.ts';
 import type { Grid } from './grid.ts';
 import { LineScopes } from './line-scopes.ts';
@@ -107,6 +108,7 @@ export class App {
   readonly #devices: DevicesView;
   #lineScopes = new LineScopes(() => this.#check, () => this.#shownModels(), () => this.#scopes);
   #codeLinks = new CodeLinks(() => this.#check, () => this.#seenInFaces(), () => this.#links, (link) => this.#goLink(link));
+  #copyMarks = new CopyMarks(() => this.#check, () => this.#shownModels(), (span) => void this.#goCopy(span));
   /** By `keyOf`. */
   #views = new Map<string, WindowView>();
   #layout: LayoutFile | undefined;
@@ -486,7 +488,7 @@ export class App {
       time: this.#time,
       sound: this.#sound,
       tables: (code: CodePane) => this.#codeHands(this.#live.model(flow!.path), code),
-      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); this.#codeLinks.update(); },
+      changed: () => { this.#drawSound(); this.#drawFamily(); this.#drawLegend(); this.#lineScopes.update(); this.#codeLinks.update(); this.#copyMarks.update(); },
       ...(target.flow !== undefined && { export: this.#exportChoice(() => target.flow) }),
     };
     if (flow) {
@@ -565,6 +567,8 @@ export class App {
     view.close();
     this.#surface.remove(key);
     this.#drawSound();
+    // Nobody builds the flow of the window any more.
+    this.#copyMarks.update();
   }
 
   /** What the diagram of a flow needs of the page. */
@@ -786,6 +790,7 @@ export class App {
     pane.colour(this.#check, this.#speedColours);
     this.#lineScopes.add(pane, whose);
     this.#codeLinks.add(pane);
+    this.#copyMarks.add(pane);
     if (this.#vim) this.#setVim(pane);
     return pane;
   }
@@ -846,17 +851,28 @@ export class App {
     const found = await declared(this.#compiler, files, path, at);
     if (this.#project !== project) return;
     if (!found) return this.#say(undefined, 'ここには、定義の分かる名前がありません');
-    if (isStd(found.path) && !this.#std.has(found.path)) {
-      const text = await stdText(this.#compiler, found.path);
-      if (text === undefined || this.#project !== project) return;
-      this.#std.set(found.path, await Project.open(new MemoryFolder(STD, { [found.path]: text })));
-    }
+    if (!await this.#stands(found.path) || this.#project !== project) return;
     const { from, to } = rangeIn((this.#std.get(found.path) ?? project).file(found.path)?.text ?? '', found.range);
     // It is the declaration itself.
     if (found.path === path && from <= at && at <= to) return;
     this.#say();
     this.#trail.leave({ path, at });
     (found.path === path ? pane : this.#showFile(found.path)?.code)?.go(from, to);
+  }
+
+  /** Whether the file can be shown. One of std is asked for the first time. */
+  async #stands(path: string): Promise<boolean> {
+    if (!isStd(path) || this.#std.has(path)) return true;
+    const project = this.#project;
+    const text = await stdText(this.#compiler, path);
+    if (text === undefined || this.#project !== project) return false;
+    this.#std.set(path, await Project.open(new MemoryFolder(STD, { [path]: text })));
+    return true;
+  }
+
+  /** To a line that copies. The columns are those of what was built for the ear. */
+  async #goCopy({ file, line }: Span): Promise<void> {
+    if (await this.#stands(file)) this.#showFile(file)?.code.reveal({ line, col: 1, end_line: line, end_col: 1 });
   }
 
   #back(): void {
@@ -1025,6 +1041,7 @@ export class App {
     this.#drawFamily();
     this.#lineScopes.update();
     this.#codeLinks.update();
+    this.#copyMarks.update();
   }
 
   #drawAll(): void {

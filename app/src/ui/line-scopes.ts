@@ -15,6 +15,7 @@ const SPAN = 1024;
 const SLOW_SPAN = 375;
 /** Frames of the screen from one number to the next: an eye cannot read more. */
 const READ = 8;
+const LARGE = 'この値を毎回残すと、写すだけで音の計算が間に合わなくなるので、コンパイラが残していません。音は変わりません。要素を一つ見るには、その要素を取り出す let を書いてください';
 
 interface RowView {
   element: HTMLElement;
@@ -156,18 +157,20 @@ function headView(choose: (id: string) => void): { element: HTMLElement; show(he
 
 function rowView(more: () => void): RowView {
   const rest = h('button', { class: 'plain', title: '同じ値の、次の数を見る', onclick: more });
+  const untold = h('span', { class: 'untold', title: LARGE });
   const element = h('span', { class: 'values' });
   let views: ReturnType<typeof valueView>[] = [];
   let had = '';
   const row: RowView = {
     element, line: 0, shown: [],
-    show({ line, shown, rest: others }) {
+    show({ line, shown, rest: others, large }) {
       Object.assign(row, { line, shown });
-      const kind = JSON.stringify([shown.map((s) => [s.label, s.speed, s.bool]), others]);
+      const kind = JSON.stringify([shown.map((s) => [s.label, s.speed, s.bool]), others, large]);
       if (kind !== had) {
         views = shown.map(valueView);
         put(rest, `ほか ${others}`);
-        put(element, ...views.map((v) => v.element), others > 0 && rest);
+        put(untold, `${shown.length > 0 ? `${large.join('、')} は` : ''}大きいので、値は出しません`);
+        put(element, ...views.map((v) => v.element), others > 0 && rest, large.length > 0 && untold);
       }
       had = kind;
     },
