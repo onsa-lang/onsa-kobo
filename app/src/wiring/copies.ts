@@ -2,6 +2,7 @@
 // is left over, and not all of it: that a line has no mark does not mean that nothing is copied there.
 import { isStd, STD } from '../compiler/look.ts';
 import type { Copied, FlowShape, Span } from '../compiler/protocol.ts';
+import { childrenIn, isIn } from './family.ts';
 
 /** What stands behind a line. */
 export interface CopyMark {
@@ -64,19 +65,9 @@ export function copyMarks(file: string, shapes: readonly FlowShape[], all: reado
 /** The lines of a flow that call the part with this place in it, also by way of others. Of a function nobody says who calls it: then it is the line with the name of the flow. */
 function callsOf(top: FlowShape, { file, line }: Span, shapes: readonly FlowShape[]): number[] {
   const inner = shapes.find((s) => s.file === file && s.span[0] <= line && line <= s.span[2]);
-  const values = ({ lets, output }: FlowShape) => [...lets.map((l) => l.value), ...(output ? [output] : [])];
-  const seen = new Set<string>();
-  const comes = (path: string | undefined): boolean => {
-    if (path === undefined || seen.has(path)) return false;
-    seen.add(path);
-    const shape = shapes.find((s) => s.path === path);
-    return shape !== undefined && (shape === inner || values(shape).some((v) => v.kind === 'flow' && comes(v.flow)));
-  };
-  const found = !inner ? [] : values(top).filter((v) => {
-    seen.clear();
-    return v.kind === 'flow' && comes(v.flow);
-  });
-  return found.length > 0 ? found.map((v) => v.span[2]) : [top.name_span[2]];
+  const children = childrenIn(shapes);
+  const found = !inner ? [] : top.calls.filter((c) => isIn(inner.path, c.flow, children));
+  return found.length > 0 ? found.map((c) => c.span[2]) : [top.name_span[2]];
 }
 
 interface Item { copy: Copied; words: string; much: number; own: boolean; where: string | undefined }

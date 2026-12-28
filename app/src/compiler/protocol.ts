@@ -51,7 +51,7 @@ export interface Plan { id: string }
 /** The signals and the parts of a flow in its state. All places are bytes from where that state begins. */
 export interface ProbeBody {
   signals: ProbeSignal[];
-  /** `body` is the number of its own table. `replicas` of a `par~`: how many, and the bytes from one to the next. */
+  /** `body` is the number of its own table. `replicas` of a `par`: how many, and the bytes from one to the next. */
   parts: { name: string; body: number; offset: number; replicas: [number, number] | null }[];
 }
 export interface ProbeSignal {
@@ -153,7 +153,10 @@ interface LetHead { names: string[]; span: At; name_span: At; ty?: string; clock
 export interface FlowShape extends FlowHead {
   lets: (LetHead & { value: ValueShape })[];
   output?: ValueShape;
+  /** Of other flows, in the order of the code: also those inside of an expression, as in a branch of `if`. */
+  calls: CallShape[];
 }
+export interface CallShape { flow: string; span: At; args: At[] }
 
 /** A type of another module has the path of the module in front, `parts.Wide`, whatever the file calls it. */
 export interface PortShape {

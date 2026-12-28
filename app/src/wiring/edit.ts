@@ -7,6 +7,7 @@ import { namesOf } from '../compiler/names.ts';
 import type { ArgShape, At, FlowShape, PortShape, ReadShape, Tree, ValueShape } from '../compiler/protocol.ts';
 import { DELAY_INLETS, diagramOf, idsOf, outletOf } from './diagram.ts';
 import type { Box } from './diagram.ts';
+import { callersOf } from './family.ts';
 import { attributeOf, headOf, numberOf, written } from './knobs.ts';
 
 export interface End {
@@ -69,7 +70,7 @@ export function edit(shape: FlowShape, files: Tree, step: Step, shapes: readonly
   const box = draft.take(step);
   const { args } = draft;
   const changes = new Map([[shape.file, draft.changes()]]);
-  const callers = args ? shapes.filter((s) => s.path !== shape.path && [...s.lets.map((l) => l.value), s.output].some((v) => v?.kind === 'flow' && v.flow === shape.path)) : [];
+  const callers = args ? callersOf(shape.path, shapes) : [];
   const open = args && 'add' in args && args.add === undefined ? callers.map((s) => s.name) : [];
   if (args && open.length === 0) {
     for (const caller of callers) {
@@ -232,19 +233,18 @@ class Draft {
 
   /** The calls of a flow that has another input now, or one less. */
   pass(called: string, change: NewArgs): void {
-    const values = [...this.#lines.map((l) => ({ value: this.#shape.lets[l.index!]!.value, slots: l.slots })), ...(this.#shape.output ? [{ value: this.#shape.output, slots: this.#out }] : [])];
-    for (const { value, slots } of values) {
-      if (value.kind !== 'flow' || value.flow !== called) continue;
-      const args = slots.slice(0, value.args.length);
+    for (const { flow, span, args: spans } of this.#shape.calls) {
+      if (flow !== called) continue;
+      const args = spans.map((at) => this.#range(at));
       if ('remove' in change) {
         const gone = args[change.remove];
         if (!gone) continue;
         const [before, after] = [args[change.remove - 1], args[change.remove + 1]];
         this.#edits.push({ from: before ? before.to : gone.from, to: before || !after ? gone.to : after.from, insert: '' });
-        gone.reads = [];
+        for (const slot of [...this.#lines.flatMap((l) => l.slots), ...this.#out]) slot.reads = slot.reads.filter((r) => slot.from + r.from < gone.from || slot.from + r.to > gone.to);
       } else {
         const last = args.at(-1);
-        const at = last ? last.to : this.#source.indexOf('(', this.#range(value.span).from) + 1;
+        const at = last ? last.to : this.#source.indexOf('(', this.#range(span).from) + 1;
         this.#edits.push({ from: at, to: at, insert: `${last ? ', ' : ''}${change.add}` });
       }
     }

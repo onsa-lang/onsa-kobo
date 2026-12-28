@@ -365,8 +365,7 @@ export function scatter(shape: FlowShape, files: Tree, box: string, shapes: read
   const changes: Edit[] = [{ from, to, insert: comments + before.join('') + body + behind.join('') }, ...own];
   const uses: Named[] = [];
   if (same) {
-    const others = shapes.some((s) => s !== shape && s !== called && [...s.lets.map((l) => l.value), s.output].some((v) => v?.kind === 'flow' && v.flow === called.path))
-      || shape.lets.some((l, i) => i !== index && l.value.kind === 'flow' && l.value.flow === called.path) || shape.output?.kind === 'flow' && shape.output.flow === called.path;
+    const others = shapes.flatMap((s) => s.calls).filter((c) => c.flow === called.path).length > 1;
     if (!others && !called.export) {
       const gone = inner.whole();
       changes.push({ from: gone.from, to: gone.to + (/^\n/.test(source.slice(gone.to)) ? 1 : 0), insert: '' });

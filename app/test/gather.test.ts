@@ -5,7 +5,7 @@ import { readTable } from '../src/audio/table.ts';
 import type { Tree } from '../src/compiler/protocol.ts';
 import { Trouble } from '../src/wiring/edit.ts';
 import { flowNameFor, gather, scatter } from '../src/wiring/gather.ts';
-import { audition, check, example } from './compiler.ts';
+import { audition, check, example, single } from './compiler.ts';
 import { NodeAudio, peak } from './node-audio.ts';
 
 const open: NodeAudio[] = [];
@@ -119,4 +119,27 @@ test('a part of another file comes in with what it uses, and names that are ther
   const again = scattered(twice.files, 'bass2');
   shapesOf(again.files);
   await same(again.files, 'two basses as boxes');
+});
+
+test('a box that chooses between parts goes into a flow and back, and what a branch calls stays in the file', () => {
+  const files = single(`flow tone(f: F32 at param) -> F32 at sample {
+  let p = prev~(^p) + f
+  p
+}
+
+@export
+pub flow m(@param(default: true) k: Bool at param) -> F32 at sample {
+  let one = tone~(1.0)
+  let either = if k { tone~(2.0) } else { -tone~(3.0) }
+  one + either
+}
+`);
+  const own = (tree: Tree) => shapesOf(tree).find((s) => s.path === 'main.m')!;
+  const inside = gather(own(files), files, ['either'], 'part');
+  const after = { ...files, 'main.onsa': inside.text };
+  assert.match(inside.text, /pub flow part\(k: Bool at param\) -> F32 at sample \{\n {2}let either = if k \{ tone~\(2\.0\) \} else \{ -tone~\(3\.0\) \}/);
+  assert.equal(scatter(own(after), after, inside.box, shapesOf(after)).text, files['main.onsa']);
+  const { text } = scatter(own(files), files, 'one', shapesOf(files));
+  assert.match(text, /^flow tone\(/);
+  assert.deepEqual(own({ ...files, 'main.onsa': text }).calls.map((c) => c.flow), ['main.tone', 'main.tone']);
 });

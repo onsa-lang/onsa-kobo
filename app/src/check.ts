@@ -1,4 +1,4 @@
-// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48, KT-50 to KT-53). The tests
+// The way through stages 1 to 6 in a real browser, in one press: `http://localhost:5170/?check` (KT-7, KT-10 to KT-15, KT-20 to KT-22, KT-28, KT-33, KT-41, KT-47, KT-48, KT-50 to KT-54). The tests
 // in Node cannot see the Worker, the AudioWorklet, the clock of the sound and the files of the browser.
 import { PageFolder, browserHost } from './host/browser.ts';
 import type { App } from './ui/app.ts';
@@ -173,7 +173,7 @@ export function offer(app: App, root: HTMLElement): void {
     },
   }, '確かめを始める');
   const dialog = h('dialog', { open: true, style: 'display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100dvh - 32px); position: fixed; inset: auto 16px 16px auto; margin: 0; max-width: 560px; z-index: 9; border: 1px solid; border-radius: 8px; background: var(--panel); color: inherit' },
-    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど、低い音が 3 秒ほど、高い「ピー」という音が 2 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
+    h('p', {}, '通しの確かめ。声のような音が 5 秒ほど、その後に 3 つの音が重なって 1 秒ほど、その後にもう一度 3 秒ほど、鍵盤の音が一つ、高い音が 5 秒ほど、もう一度鍵盤の音、声のような音が 9 秒ほど、短い曲が 15 秒ほど、同じ高さの短い音が 4 回、最後に小さな音が 3 秒ほどと、プツプツという音が 1 秒ほど、低い音が 3 秒ほど、高い「ピー」という音が 2 秒ほどと、最後にもう一度、だんだん大きくなる高い音が 1 秒ほど鳴ります。マイクと MIDI の機器は使いません。終わるまで、このタブを前に出しておいてください。'),
     h('div', { style: 'flex: none; display: flex; gap: 8px' }, start, copy, h('button', { onclick: () => dialog.remove() }, '閉じる')), list);
   document.body.append(dialog);
 }
@@ -226,6 +226,25 @@ pub flow long() -> F32 at sample {
   let old: [F32; 4000] = prev~(^line)
   let line = record(old, w, x)
   read(tape, w) + 0.001 * read(line, w) * read(old, w)
+}
+`,
+};
+
+/** The part gets louder, by 0.2 in a second of its own: only while the branch is chosen (onsalang S-1546). */
+export const BRANCH = {
+  'onsa.toml': MANIFEST_TEXT,
+  'main.onsa': `use std.math.{floor, sin}
+
+flow rising() -> F32 at sample {
+  let turn = prev~(^phase) + 880.0 / sample_rate()
+  let phase = turn - floor(turn)
+  let level = prev~(^level) + 0.2 / sample_rate()
+  level * sin(2.0 * F32.PI * phase)
+}
+
+@export
+pub flow branch(@param(default: true) on: Bool at param) -> F32 at sample {
+  if on { rising~() } else { 0.0 }
 }
 `,
 };
@@ -1763,6 +1782,29 @@ ${more}  let osc = tone~(${hz} * 1.0)
       find('.window.front .play').click();
       await until('音が止まりません', () => loudness() === 0);
       return `「${mark.textContent}」が ${ms(marked)} で出る。10 秒分の値を持つ flow の行の値を見ている 1.5 秒の間、音が間に合わなかったのは ${times(lost, after)}（値の案内まで ${ms(told)}）`;
+    }],
+    ['if の枝の部品は、選ばれている間だけ動き、選び直すと続きから鳴る', async () => {
+      await discard(app, root);
+      await app.open(new MemoryFolder('p', BRANCH));
+      await until('flow が開きません', () => root.querySelector('.window[aria-label="main.branch"]') !== null);
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      await until('スイッチが出ません。コンパイラが古い時は、app で npm run compiler を実行します', () => front('.knob[data-id=on] input') !== null);
+      const chosen = find('.window.front .knob[data-id=on] input');
+      find('.window.front .play').click();
+      await until('音が出ません', () => loudness() > 0.1);
+      const before = loudness();
+      chosen.click();
+      const stopped = await until('枝を離れても、音が止まりません', () => loudness() === 0);
+      await pause(1000);
+      chosen.click();
+      await until('選び直しても、鳴りません', () => loudness() > 0.05);
+      // All of the last samples are of the time after it.
+      await pause(20);
+      const again = loudness();
+      find('.window.front .play').click();
+      await until('音が止まりません', () => loudness() === 0);
+      if (Math.abs(again - before) > 0.07) throw new Error(`大きさ ${before.toFixed(2)} で止まった部品が、1 秒後に ${again.toFixed(2)} から鳴りました`);
+      return `大きさ ${before.toFixed(2)} で枝を離れ、${ms(stopped)} で消え、1 秒後に ${again.toFixed(2)} から続く`;
     }],
   ];
 }

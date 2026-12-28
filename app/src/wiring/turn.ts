@@ -6,6 +6,7 @@ import type { Note } from '../audio/notes.ts';
 import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import { idsOf } from './diagram.ts';
 import { Trouble } from './edit.ts';
+import { callersOf } from './family.ts';
 import { Page, apply, fresh, readsOf, tidied, withUses } from './gather.ts';
 import { headOf, wordsOf } from './knobs.ts';
 
@@ -56,7 +57,7 @@ export function aheadOf(shape: FlowShape, files: Tree, box: string): { files: Tr
 }
 
 function alone(shape: FlowShape, shapes: readonly FlowShape[]): void {
-  const callers = shapes.filter((s) => [...s.lets.map((l) => l.value), ...(s.output ? [s.output] : [])].some((v) => v.kind === 'flow' && v.flow === shape.path));
+  const callers = callersOf(shape.path, shapes);
   if (callers.length > 0) throw new Trouble(`${callers.map((s) => s.name).join('、')} がこの flow を呼んでいて、入力が変わると、そちらも直すことになります`);
 }
 

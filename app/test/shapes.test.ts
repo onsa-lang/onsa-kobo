@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { toRange } from '../src/compiler/places.ts';
 import type { At, FlowShape, ReadShape, Tree } from '../src/compiler/protocol.ts';
 import { edit } from '../src/wiring/edit.ts';
+import { callersOf, childrenIn } from '../src/wiring/family.ts';
 import { gather, readsOf } from '../src/wiring/gather.ts';
 import { check } from './compiler.ts';
 
@@ -119,6 +120,21 @@ test('a let of a struct has its fields, however it came to it', () => {
   assert.deepEqual([made!.ty, made!.fields], ['parts.Wide', [['l', 'F32'], ['r', 'F32']]]);
   // The type of a field is written as this file sees it too.
   for (const l of [two, same]) assert.deepEqual([l!.ty, l!.fields], ['parts.Pair', [['one', 'parts.Level'], ['two', 'F32']]]);
+});
+
+test('a flow is the parent of those that it calls in a branch or in a formula', () => {
+  const files = tree(`  let a = if k > 0.0 { gain~(noise~(), k) } else { x }
+  let b = match k > 1.0 { true => parts.both~(a).reset_if~(a > 2.0), false => both~(x) }
+  let c = par i in 0 ..< 2 { gain~(b.one, k) }
+  c[0] + c[1]
+`, 'use parts\nuse parts.{both, gain, noise}');
+  const { shapes, diagnostics } = check(files);
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(childrenIn(shapes).get('main.m'), ['parts.gain', 'parts.noise', 'parts.both']);
+  assert.deepEqual(callersOf('parts.noise', shapes).map((s) => s.path), ['main.m']);
+  assert.deepEqual(shapes.find((s) => s.path === 'main.m')!.calls.slice(0, 3).map((c) => [words(files, c.span), c.args.map((a) => words(files, a))]), [
+    ['gain~(noise~(), k)', ['noise~()', 'k']], ['noise~()', []], ['parts.both~(a).reset_if~(a > 2.0)', ['a']],
+  ]);
 });
 
 test('with an error in the flow the called one still says what it gives', () => {

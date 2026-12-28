@@ -22,7 +22,7 @@ flow both(x: F32 at (sample * 2)) -> F32 at sample {
   s
 }
 flow walk() -> F32 at sample {
-  let many = par~ i in 0 ..< 3 { count~(1.0 + 0.5) }
+  let many = par i in 0 ..< 3 { count~(1.0 + 0.5) }
   let (one, two) = (many[0], many[1])
   one + two
 }
@@ -135,6 +135,39 @@ test('each number is read when it is computed, also inside of the parts', async 
   assert.equal(before!.scope.last, 1024);
   window.stop();
   assert.equal(window.glimpses.size, 0);
+});
+
+test('a part in a branch keeps its values while another one is chosen, and has none before it was', async () => {
+  const { window, blocks } = await playing(single(`flow count(by: F32 at param) -> F32 at sample {
+  let n = prev~(^n) + by
+  n
+}
+@export
+pub flow m(@param(min: 0, max: 2, default: 0) which: U8 at param) -> F32 at sample {
+  match which {
+    0 => count~(1.0),
+    1 => 0.5 * count~(2.0),
+    _ => 0.0,
+  }
+}
+`), 'main.m');
+  window.watch(true);
+  await window.play();
+  const [one, two] = [want('_out.count_0', 'n'), want('_out.count_1', 'n')];
+  window.look([one, two]);
+  const seen = () => [one, two].map((w) => window.glimpses.get(keyOf(w))!).map((g) => (g.unknown ? undefined : g.scope.last));
+  await blocks(4);
+  assert.deepEqual(seen(), [512, undefined]);
+  const turn = (value: number) => window.turn(window.knobs[0]!, value);
+  turn(1);
+  await blocks(4);
+  assert.deepEqual(seen(), [512, 1024]);
+  turn(2);
+  await blocks(4);
+  assert.deepEqual(seen(), [512, 1024]);
+  turn(0);
+  await blocks(4);
+  assert.deepEqual(seen(), [1024, 1024]);
 });
 
 test('to look inside changes no sample, and neither does to begin and to end it', async () => {

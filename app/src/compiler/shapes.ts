@@ -12,6 +12,7 @@ export function shapesOf(flows: readonly FlowAnswer[]): FlowShape[] {
       const { ty, clock, fields } = (value.kind === 'flow' && value.out) || {};
       return { ...(l.ty === undefined && ty !== undefined && { ty, ...(fields && { fields }) }), ...(clock !== undefined && { clock }), ...l, value };
     }),
+    calls: [...lets.flatMap((l) => l.value), ...(output ?? [])].flatMap(({ flow, span, args = [] }) => (flow === undefined ? [] : [{ flow, span, args: args.map((a) => a.span) }])),
     ...(output && { output: fold(output) }),
   }));
 }

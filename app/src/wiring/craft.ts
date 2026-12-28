@@ -8,7 +8,7 @@ import { MIDI_MESSAGE } from '../audio/table.ts';
 import { diagramOf, idsOf } from './diagram.ts';
 import type { Step } from './edit.ts';
 import { Trouble, edit } from './edit.ts';
-import { childrenIn, isIn } from './family.ts';
+import { callersOf, childrenIn, isIn } from './family.ts';
 import { Page, fresh, readsOf, withUses } from './gather.ts';
 import { attributeOf } from './knobs.ts';
 import { columnsOf } from './mixer.ts';
@@ -76,8 +76,7 @@ class Bench {
    * step that made it is taken back. `once`: it is a part that each place has its own of.
    */
   async start(kind: Starter, once = false): Promise<FlowShape> {
-    const called = (flow: string) => this.shapes.some((s) => [...s.lets.map((l) => l.value), ...(s.output ? [s.output] : [])].some((v) => v.kind === 'flow' && v.flow === flow));
-    const free = (n: string) => this.files[`${n}.onsa`] === starterText(kind, n) && !(once && called(`${n}.${n}`));
+    const free = (n: string) => this.files[`${n}.onsa`] === starterText(kind, n) && !(once && callersOf(`${n}.${n}`, this.shapes).length > 0);
     const name = fresh(kind, (n) => this.files[`${n}.onsa`] !== undefined && !free(n));
     if (free(name)) return this.of(`${name}.${name}`);
     await this.put({ [`${name}.onsa`]: starterText(kind, name) });

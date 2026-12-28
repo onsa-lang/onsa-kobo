@@ -306,7 +306,8 @@ pub flow patch(x: F32 at sample) -> F32 at sample {
   let a = child~(x, 0.2)
   let b = child~(a, 0.3)
   let c = bare~()
-  b + c
+  let d = if x > 0.0 { child~(a, 0.4) } else { -child~(child~(b, 0.6), 0.5) }
+  b + c + d
 }
 `,
   };
@@ -320,11 +321,13 @@ pub flow patch(x: F32 at sample) -> F32 at sample {
   const more = step('child.child', { do: 'input', kind: 'knob' });
   assert.match(more.child, /child~\(0\.0, 0\.1, 0\.5\)/);
   assert.match(more.main, /child~\(x, 0\.2, 0\.5\)\n  let b = child~\(a, 0\.3, 0\.5\)/);
+  assert.match(more.main, /\{ child~\(a, 0\.4, 0\.5\) \} else \{ -child~\(child~\(b, 0\.6, 0\.5\), 0\.5, 0\.5\) \}/);
   assert.match(step('child.bare', { do: 'input', kind: 'sound' }).main, /bare~\(0\.0\)/);
   const less = step('child.child', { do: 'remove', box: 'k' });
   assert.match(less.main, /child~\(x\)\n  let b = child~\(a\)/);
+  assert.match(less.main, /\{ child~\(a\) \} else \{ -child~\(child~\(b\)\) \}/);
   // What nothing reads any more is kept (KD-15).
-  assert.match(step('child.child', { do: 'remove', box: 'x' }).main, /let a = child~\(0\.2\)\n  let _ = a\n  let b = child~\(0\.3\)/);
+  assert.match(step('child.child', { do: 'remove', box: 'x' }).main, /let a = child~\(0\.2\)\n  let _ = a\n  let b = child~\(0\.3\)\n.*\n  let d = if x > 0\.0 \{ child~\(0\.4\) \} else \{ -child~\(0\.5\) \}/);
   assert.deepEqual(step('child.child', { do: 'input', kind: 'keys' }).open, ['near', 'patch']);
 });
 

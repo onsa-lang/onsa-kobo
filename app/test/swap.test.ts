@@ -179,6 +179,30 @@ test('an edit that is heard does not click', async () => {
   }));
 });
 
+test('a part in a branch that is not chosen goes on where it was, also in the next version', async () => {
+  const text = single(`flow count() -> F32 at sample {
+  let n = prev~(^n) + 1.0
+  n
+}
+@export
+pub flow m(@param(default: true) k: Bool at param) -> F32 at sample {
+  if k { count~() } else { 0.0 - 1.0 }
+}
+`);
+  const s = await sounding(text, 'main.m');
+  const turn = (on: boolean) => s.window.turn(s.window.knobs[0]!, Number(on));
+  await s.go(4);
+  assert.equal(s.out.at(-1), 512);
+  turn(false);
+  await s.edit(changed(text, 'main.onsa', ['0.0 - 1.0', '0.0 - 2.0']));
+  await s.go(4);
+  assert.equal(s.out.at(-1), -2);
+  assert.equal(s.window.anew, undefined);
+  turn(true);
+  await s.go(1);
+  assert.equal(s.out.at(-1), 512 + 128);
+});
+
 test('knobs, events and stops that come on the way to the next version are not lost', async () => {
   const s = await sounding(first, 'keys.keys');
   await s.go(20);

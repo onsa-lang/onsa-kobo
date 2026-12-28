@@ -157,6 +157,14 @@ test('one mark for a line: the heaviest first, and the same copy of two windows 
   assert.equal(mark!.there, undefined);
 });
 
+test('a part in a branch is told where the branch calls it', () => {
+  const files = single('use tape.{tape}\n\npub flow m(k: Bool at param, x: F32 at sample) -> F32 at sample {\n  if k {\n    tape~(x)\n  } else {\n    x\n  }\n}\n');
+  const all: Tree = { ...files, 'tape.onsa': tape(48000) };
+  const { copies } = request({ cmd: 'audition', files: all, flow: 'main.m' });
+  const lines = copyMarks('main.onsa', check(all).shapes, [{ flow: 'main.m', copies: copies! }]);
+  assert.deepEqual(lines.map((m) => [m.line, m.label]), [[5, '部品の中で 1 サンプルごとに 188 KiB 写す']]);
+});
+
 test('what has the place of a whole flow is at its name', () => {
   const whole: Copied = { span: { file: 'main.onsa', line: 1, col: 1, end_line: 4, end_col: 2 }, bytes: 2048, stage: 'sample' };
   const [mark] = marked(whole);
