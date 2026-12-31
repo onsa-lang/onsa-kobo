@@ -56,6 +56,10 @@ main ──> 全部と host/browser
 | `src/wiring/arrange.ts`、`route.ts` | 箱の並べ方と、線の通り道。並べ方は、音の進む列に分け、線の交差が減る順にし、線が水平に近づく高さに置く。線は、ほかの箱の下を通りそうなら上か下をよける |
 | `src/wiring/edit.ts` | 図の操作一つを、ファイルの新しい字にする。要る所だけを変え、できない時は理由を返す |
 | `src/wiring/knobs.ts` | 部品のつまみ。鳴らすために作る写しで、部品に渡す数を `@param` の入力に置き換える。画面を知らない |
+| `src/wiring/kinds.ts` | 型の宣言（struct、配列、enum）と、コードに書かれたその値を、字のまま読み書きする。つまみ一つまでの道は `eq.0.freq` の形。画面を知らない |
+| `src/wiring/defaults.ts` | つまみの今の値を、コードの `default` にする（KD-6）。まとまったつまみは、入力の `@param` に全体を書く |
+| `src/window/board.ts` | まとまったつまみの並べ方。同じ組は一つの枠、同じ配列は一列。画面を知らない |
+| `src/ui/knob-board.ts` | その枠と列。GUI の面と、開いた箱が使う |
 | `src/ui/box-face.ts` | 開いた箱の GUI の面。値は `FlowWindow` にあり、手を放した時に数をコードへ渡す |
 | `src/ui/diagram-view.ts` | 箱と線を描き、手の動きを `Step` にして渡す。コードは変えない |
 | `src/ui/surface.ts`、`grid.ts` | ウィンドウの面。格子に並べるか、好きな場所に置く。どれが手前か、動かす手。ウィンドウの中身を知らない。`grid.ts` は格子の割合の計算だけ |

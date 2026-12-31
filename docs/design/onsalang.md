@@ -1,8 +1,8 @@
 # onsalang とのつなぎ目
 
-見た版: onsalang の `dev` の `456166c13`（2026-12-29、M11-10 が終わった所）。正本は onsalang の決定と `onsa_web` の doc コメントで、ここには Kobo の側がすることを書く。
+見た版: onsalang の `dev` の `96c191d50`（2026-12-31、M11-05 が終わり、M11-03 の途中）。正本は onsalang の決定と `onsa_web` の doc コメントで、ここには Kobo の側がすることを書く。
 
-使うコミットを進める時は、onsalang の `crates/onsa_web/samples/`（要求と答えの見本。onsalang M7-09 の U3）を、前のコミットと新しいコミットで比べる。口の変わった所はそこに出る。手順は [KT-49](../tasks/KT-49.md) と [KT-54](../tasks/KT-54.md) が例になる。
+使うコミットを進める時は、onsalang の `crates/onsa_web/samples/`（要求と答えの見本。onsalang M7-09 の U3）を、前のコミットと新しいコミットで比べる。口の変わった所はそこに出る。手順は [KT-54](../tasks/KT-54.md) と [KT-59](../tasks/KT-59.md) が例になる。
 
 ## 使う物
 
@@ -23,6 +23,7 @@
 | 鳴らしたままの差し替え | `onsa_state.js` の `moveState` | ある（KT-26） |
 | 行ごとの値と波形 | `audition` の `probes` | ある（KT-32。使い方は [`probes.md`](probes.md)） |
 | 大きな値を写している行 | `audition` の `copies` | ある（KT-53。読み方は下） |
+| 一つずつのつまみと、その名前、組、enum の値 | `.wasm` の表の `params.fields`（onsalang の仕様 §14.4） | ある（KT-59。読み方は下） |
 
 ### 差し替えの約束を、どこで守っているか
 
@@ -58,6 +59,20 @@
 - **`span` が flow の宣言の全体の時は、コンパイラが足した写し。** 行は分からない。
 - `probes` を頼んでも頼まなくても、同じ物が来る。`note` の字は使わない。
 
+### つまみの表の読み方
+
+struct、配列、enum の `param` の入力は、`.wasm` の表の `params.fields` に、つまみ一つにつき一行で来る（onsalang の仕様 §11.7、S-1515・S-1516）。読むのは `src/audio/table.ts` だけで、ほかには `Knob` を渡す。
+
+- **行の名前は、入力の名前から欄と添字をたどった道**（`eq.0.freq`）。`Knob` の `path`。`id` は、書いた人が `@param(id: …)` を付けていれば、それになる。
+- **`group` は、組の名前を `/` でつないだ字。** 名前の無い所は空。配列の添字は 1 から数えて、名前の後ろに付く（`帯 1`）。Kobo は、組が同じ物を一つの枠に、同じ配列の物を一列に並べる（`src/window/board.ts`）。
+- **`values` があれば enum。** 値は宣言の順の番号で、`values` に無い番号を渡すと `default` に替わる。つまみは一覧から選ぶ形になり、線は番号の上を階段で動く。
+- **`default` が無い時** は、範囲に収めた 0（enum なら初めの物）から始まる（`restOf`）。
+- 表に無いのは、型の宣言とコードの字。箱の引数の値、「default にする」、`@param` の補完は、宣言を字から読む（`src/wiring/kinds.ts`）。型の宣言を返す口があれば、要らなくなる。
+
+### 拍の渡し方
+
+std の `playhead~` は、`process` を分けて呼ぶ人に、後ろの部分の `beat` を `tempo` で進めた値にしないように言う（onsalang S-1604）。ホストのテンポが途中で下がると、次に来る拍がその値より手前になり、戻ったと読まれて、同じ段が二度鳴るため。Kobo の `Clock` は自分が拍の元で、テンポが替わるのは塊の頭だけ。分けた所に渡すのは推した値ではなく、本当の位置なので、今のままで合う。
+
 ## Kobo の側の仕事
 
 コンパイラは要求をまたいで何も覚えない（onsalang S-1504 の 7）。そのため次は Kobo が持つ。
@@ -89,9 +104,9 @@ Kobo の側が、決めたコミットの onsalang から `cargo web` で作る�
 | 伝えた物 | 行き先 |
 |---|---|
 | 音の flow のつまみを、まとめて画面の flow に渡す形（KD-23） | 言語には入れない（onsalang S-1515）。境目は、Kobo が作る時だけ足す flow が、これからも受け持つ。[試して分かった事](../notes/2026-12-24-knobs-for-screens.md) |
-| 配列のつまみ | 入る。onsalang M11-05（S-1515）。KT-39 の升目が例 |
-| `_params_default` が出ない時 | わざと。`param` の入力の全てに `@param` か `@host` がある時だけ出る。M11-05 で `onsa_web` の doc に一文足す |
-| 再生の位置を一サンプルごとの拍に直す部品（`playhead~`） | 入る。onsalang M11-04（S-1542）。千分の一サンプル先を見る形で、見本の物と同じ考え |
+| 配列のつまみ | 入った。onsalang M11-05（S-1515）。見本は `examples/knobs` の `steps` |
+| `_params_default` が出ない時 | わざと。`param` の入力の全てに `@param` か `@host` がある時だけ出る。`onsa_web` の doc に書かれた |
+| 再生の位置を一サンプルごとの拍に直す部品（`playhead~`） | 入った。`std.transport`（onsalang M11-04、S-1542）。見本の物は消し、std の物に替えた。音はビットまで同じ |
 | 拍を割る部品（`divide~` など） | std に入れない（onsalang S-1519）。Kobo の見本に置いたままにする |
 | 音が鳴らないのに誤りの出ない形（位相） | onsalang M11-03（S-1518 の注）と手引きの例 |
 | 一サンプルにイベントを二つ以上出す書き方 | onsalang の手引き（M9）の例 |
@@ -102,19 +117,15 @@ Kobo の側が、決めたコミットの onsalang から `cargo web` で作る�
 
 どれも、できるまでは Kobo の側で補う。中身は次のとおり。
 
-onsalang の側で決まり、まだ入っていない物。入ったら Kobo の側で合わせる。順は onsalang の `tasks/stages.md`（2026-12-28）のとおり。
+onsalang の側で決まり、まだ入っていない物。入ったら Kobo の側で合わせる。順は onsalang の `tasks/stages.md` のとおり（2026-12-31 に見た）。
 
 | 物 | いつ | Kobo ですること |
 |---|---|---|
-| `playhead~`、平滑（`smooth_now`・`line_now`）、遅延線（`DelayLine`）、`rise`・`hermite`・`wrap01`・`amp_to_db`・`key_to_hz`、内積の `dot` | onsalang M11-04（S-1519・S-1536・S-1542） | 見本の同じ物を、std の物に替える |
-| つまみを struct・配列・enum にまとめる形 | onsalang M11-05（S-1515・S-1516） | `.wasm` の表の `params.fields` が、つまみ一つに一行になり、組の名前（`group`）と、enum の名前と番号（`values`）が来る。`table.ts` の読み方、GUI の並べ方、enum を選ぶ形、`@param` の補完 |
-| イベントの値の初期値を `default` で書く | onsalang M11-03（S-1518） | 輪になったイベントの値（`held = next(prev~(^held), m)` の形）は、`default` が無いと誤りになる。見本、`starters.ts`、`?check` の flow にある。補完の語も足す |
+| イベントの値の初期値を `default` で書く | onsalang M11-03（S-1518）の残り。今の版では、`default` の字がまだ E0200 | 輪になったイベントの値（`held = next(prev~(^held), m)` の形）は、`default` が無いと誤りになる。見本、`starters.ts`、`?check` の flow にある。補完の語も足す |
 | `if`・`match`・`par` のブロックの中の `let` | onsalang M11-06（S-1513） | `flows` の答えでの来かた、行の値の名前（`a.b`）、補完の、見えている名前 |
 
 - 段 5（並べる）で気付いた物。どれも、今の Kobo は補っているか、まだ要らない。
   - **名前が移った箱の状態を引き継ぐ地図。** 箱をいくつかまとめて一つの flow にすると（KT-43）、`lead1` が `lead_part1.lead1` に移る。`map` は名前で対応を取るので別の物と見て、鳴っている音がそこで切れる。「この名前がここへ移った」を `map` の要求に渡せれば、続く。
-  - **再生の位置を一サンプルごとの拍に直す部品を std に。** `@host(beat)` は呼び出しの頭でしか新しくならない。間を `tempo` で埋めるだけだと、段の頭がちょうどサンプルの上に来る時（48 kHz の 120 BPM など、よくある値）に丸めで一サンプル遅れ、塊の大きさで音が変わる。Kobo は見本に `playhead~` を置いた（`examples/song/time.onsa`）。シーケンサーを書く人が皆踏む穴なので、std に要る（行き先は上の表）。
-  - **配列のつまみ**（onsalang S-1515）。並びの表の段が一つずつつまみになれば、KT-39 の格子が作り直しなしで直せる。
   - **`const` の表。** `flows` の答えに `const` が無いので、Kobo は字から表を読んでいる（`wiring/tables.ts`、KT-39）。名前、型、値の升ごとの位置、それを読む flow があれば、字を読む所が要らなくなる。急がない。
   - **一サンプルにイベントを二つ以上出す書き方。** flow の出力は一刻みに一つなので、和音や、離してすぐ押す所は、拍を `sample * N` に写す flow と `.up~(N)` を通して出している（`wiring/turn.ts`、KT-40）。動くが、シーケンサーを書く人が思い付く形ではない。std の部品か、手引きの例になるとよい。
   - **音が鳴らないのに誤りの出ない形**（onsalang S-1518 の仲間）。イベントから作った周波数を `prev~(^phase) + f0 / sample_rate()` に直接使うと、位相がイベントの来た時にしか進まない。
