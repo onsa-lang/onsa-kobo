@@ -4,7 +4,7 @@ import { KNOBS } from '../src/host/paths.ts';
 import { readKnobFile, writeKnobFile } from '../src/project/knob-file.ts';
 import { MemoryFolder } from '../src/project/memory.ts';
 import { readKnobs, readTable } from '../src/audio/table.ts';
-import { withDefault } from '../src/wiring/knobs.ts';
+import { withDefault } from '../src/wiring/defaults.ts';
 import { audition, check, example, request, single } from './compiler.ts';
 import type { Page } from './page.ts';
 import { openPage } from './page.ts';

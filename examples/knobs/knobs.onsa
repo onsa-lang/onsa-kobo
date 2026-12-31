@@ -1,0 +1,47 @@
+//! まとまったつまみの見本。「鳴らす」だけで音が出る。
+
+use bands.{Band, Shape, band}
+use std.dsp.{db_to_amp, smooth, wrap01}
+
+pub enum Source: Ordinal {
+  @param(label: "のこぎり波")
+  Saw,
+  @param(label: "雑音")
+  Noise,
+}
+
+/// enum は名前の一覧、配列は一列、struct は枠になる。
+@export
+pub flow knobs(
+  @param(default: Source.Saw, label: "音のもと")
+  source: Source at param,
+  @param(min: 1.0, max: 16.0, default: 6.0, unit: "段/秒", label: "速さ")
+  speed: F32 at param,
+  @param(min: -60.0, max: 0.0, default: -18.0, unit: "dB", label: "音量")
+  level: F32 at param,
+  @param(default: [true, false, false, true, false, false, true, false], label: "段")
+  steps: [Bool; 8] at param,
+  @param(
+    label: "帯",
+    default: [
+      Band { freq: 120.0, gain: 6.0, shape: Shape.Low },
+      Band { freq: 1000.0, gain: -6.0, shape: Shape.Bell },
+      Band { freq: 5000.0, gain: 0.0, shape: Shape.High },
+    ],
+  )
+  eq: [Band; 3] at param,
+) -> F32 at sample {
+  let place = wrap01(prev~(^place) + speed / (8.0 * sample_rate()))
+  let on = steps[U32.trunc_sat(place * 8.0) % 8]
+  let phase = wrap01(prev~(^phase) + 110.0 / sample_rate())
+  let r: U32 = prev~(^r, 22222) *% 196314165 +% 907633515
+  let src = match source {
+    Source.Saw => 2.0 * phase - 1.0,
+    Source.Noise => F32.from(r) / 2147483648.0 - 1.0,
+  }
+  let gated = src * smooth~(if on { 1.0 } else { 0.0 }, 0.004)
+  let low = band~(gated, eq[0])
+  let middle = band~(low, eq[1])
+  let high = band~(middle, eq[2])
+  high * db_to_amp(level)
+}

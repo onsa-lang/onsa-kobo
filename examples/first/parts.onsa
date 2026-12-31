@@ -1,11 +1,7 @@
 //! 部品。`@export` が無いので、ウィンドウを持たず、ほかの flow から呼ばれる。
 
-use std.math.{cos, exp, floor}
-
-/// 0 以上 1 未満に折り返す。
-pub rt fn wrap01(x: F32) -> F32 {
-  x - floor(x)
-}
+use std.dsp.wrap01
+use std.math.{cos, exp}
 
 /// 素朴なのこぎり波（エイリアシングあり）。
 pub flow saw(f0: F32 at sample) -> F32 at sample {

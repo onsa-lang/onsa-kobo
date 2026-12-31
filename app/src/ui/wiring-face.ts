@@ -1,5 +1,6 @@
 // The face of a window that shows its flow as a diagram (KD-21): the boxes and the wires, the tools over them, and
 // what a hand does there, written into the code of the same window.
+import type { Knob } from '../audio/table.ts';
 import { Trouble, edit } from '../wiring/edit.ts';
 import type { Delay, InputKind, KnobKey, Step } from '../wiring/edit.ts';
 import type { CheckResult } from '../compiler/checker.ts';
@@ -11,6 +12,7 @@ import type { FlowWindow } from '../window/flow-window.ts';
 import { arrange } from '../wiring/arrange.ts';
 import type { Box, Diagram, Face, Places } from '../wiring/diagram.ts';
 import { BOX, follow, idsOf, sizeOf } from '../wiring/diagram.ts';
+import { kindsOf, leavesOf, moduleOf } from '../wiring/kinds.ts';
 import { attributeOf, partId, withKnobs } from '../wiring/knobs.ts';
 import type { Port } from './box-face.ts';
 import { boxFace } from './box-face.ts';
@@ -84,7 +86,7 @@ export class WiringFace {
     const what = this.#choice.value;
     this.#choice.value = '';
     const flow = this.#site.check.shapes.find((s) => `${s.path}~` === what);
-    void this.#step({ do: 'add', what: flow ?? what as Delay | 'expr' });
+    void this.#step({ do: 'add', what: flow ?? what as Delay | 'expr' | 'playhead' });
   } });
   /** The inputs that the flow itself can get. */
   #input = h('select', { 'aria-label': '入力を足す', title: 'この flow の入力を足す', onchange: () => {
@@ -345,7 +347,7 @@ export class WiringFace {
     const id = () => this.view.idOf(inside);
     const gui = boxFace(this.#model, () => this.portsOf(id() ?? box.id), {
       ...this.#site.knobs,
-      write: (port, text) => void this.#step({ do: 'write', to: { box: id()!, port }, text }),
+      turned: (port, knob, value) => this.turned(id()!, port, knob, value),
       expose: (port) => void this.#step({ do: 'expose', to: { box: id()!, port }, called: this.#site.check.shapes.find((s) => s.path === box.flow)! }),
     });
     const inside: Inside = {
@@ -375,23 +377,27 @@ export class WiringFace {
     const value = id === '_out' ? shape?.output : shape?.lets[idsOf(shape).indexOf(id)]?.value;
     if (!shape || value?.kind !== 'flow') return [];
     const source = files[shape.file] ?? '';
-    return value.args.flatMap(({ port, span: [line, col, end_line, end_col], reads }, index) => {
+    return value.args.flatMap(({ port, span: [line, col, end_line, end_col] }, index) => {
       if (port?.clock !== 'param') return [];
       const { from, to } = toRange(source, { line, col, end_line, end_col });
-      const [read] = reads;
+      const text = source.slice(from, to);
+      // `eq[0]` is the way `eq.0`.
+      const input = /^([a-z]\w*)(?:\.\w+|\[\d+\])*$/.exec(text)?.[1];
       const part = partId(id, port.name);
+      const parts = this.#model.inner.map((k) => k.id).filter((own) => own === part || own.startsWith(`${part}.`));
+      const kind = kindsOf(files).of(port.ty ?? '', moduleOf(shape));
       return [{
-        index, name: port.name, text: source.slice(from, to), ...(this.#model.part(part) && { part }),
-        ...(read?.whole && !read.fields && shape.inputs.some((i) => i.name === read.name) && { input: read.name }),
+        index, name: port.name, text, parts, ...(parts.length > 0 && kind && leavesOf(kind, port.name).length > parts.length && { more: true }),
+        ...(shape.inputs.some((i) => i.name === input) && { input: text.replace(/\[(\d+)\]/g, '.$1') }),
       }];
     });
   }
 
   // ---- what a hand does ----
 
-  /** Another number for the input of a box. */
-  write(box: string, port: number, text: string): void {
-    void this.#step({ do: 'write', to: { box, port }, text });
+  /** The hand is off a knob that the code has a value for. */
+  turned(box: string, port: number, knob: Knob, value: number): void {
+    void this.#step({ do: 'turn', to: { box, port }, knob, value });
   }
 
   /** What a hand did at a folded group is meant for the boxes in it. The name of the group is no word of the code. */
@@ -404,7 +410,7 @@ export class WiringFace {
       const [from, to] = [end(step.from, 'outs'), end(step.to, 'ins')];
       return from && to && { ...step, from, to };
     }
-    if (step.do === 'write' || step.do === 'expose') {
+    if (step.do === 'write' || step.do === 'turn' || step.do === 'expose') {
       const to = end(step.to, 'ins');
       return to && { ...step, to };
     }
@@ -487,7 +493,7 @@ export class WiringFace {
     const shape = shapes.find((s) => s.path === this.#flow);
     const index = shape?.inputs.findIndex((i) => i.name === input) ?? -1;
     const { ty, clock } = shape?.inputs[index] ?? {};
-    if (!shape || clock !== 'param' || ty === undefined || ty === 'Bool') return undefined;
+    if (!shape || clock !== 'param' || !/^[FIU]\d+$/.test(ty ?? '')) return undefined;
     const { min = '', max = '', default: start = '', unit } = attributeOf(shape, index, files) ?? {};
     return { min, max, default: start, unit: unit === undefined ? '' : JSON.parse(unit) as string };
   }
@@ -656,7 +662,7 @@ export class WiringFace {
     this.#code.reveal({ line, col, end_line, end_col });
   }
 
-  /** What a new box can be. The flows of std are not among them yet. */
+  /** What a new box can be. Of the flows of std there is only the one that nothing else can stand for. */
   #drawChoice(): void {
     const { shapes, files } = this.#site.check;
     const { file } = flowAt(this.#flow);
@@ -666,7 +672,7 @@ export class WiringFace {
     const some = (exported: boolean) => flows.filter((s) => s.export === exported).map((s) => [`${s.path}~`, `${s.name}~`]);
     const groups: [string, string[][]][] = [
       ['flow', some(true)], ['部品', some(false)],
-      ['そのほか', [['expr', '式'], ['prev', 'prev~（1 サンプル前）'], ['delay', 'delay~（決まった長さ）'], ['vdelay', 'vdelay~（変わる長さ）']]],
+      ['そのほか', [['expr', '式'], ['playhead', 'playhead~（曲の位置）'], ['prev', 'prev~（1 サンプル前）'], ['delay', 'delay~（決まった長さ）'], ['vdelay', 'vdelay~（変わる長さ）']]],
     ];
     const now = JSON.stringify(groups);
     if (this.#choice.dataset.words === now) return;

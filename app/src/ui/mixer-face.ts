@@ -5,7 +5,6 @@ import type { Knob } from '../audio/table.ts';
 import { decibels, heightOf } from '../audio/scope.ts';
 import type { Scope } from '../audio/scope.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
-import { numberOf } from '../wiring/knobs.ts';
 import type { Column } from '../wiring/mixer.ts';
 import { MASTER } from '../wiring/mixer.ts';
 import type { Want } from '../wiring/probes.ts';
@@ -13,9 +12,11 @@ import { keyOf } from '../wiring/probes.ts';
 import type { Workshop } from '../window/workshop.ts';
 import type { Hint } from '../wiring/near.ts';
 import type { Port } from './box-face.ts';
+import { knobsAt } from './box-face.ts';
 import type { KnobHands } from './flow-knob.ts';
 import { alongLines, flowKnob, lineMark } from './flow-knob.ts';
 import { faderView, knobView } from './knob.ts';
+import { knobBoard } from './knob-board.ts';
 import { h, mark, put, seek, set } from './dom.ts';
 import { eachFrame } from './scope-view.ts';
 
@@ -31,7 +32,7 @@ export interface MixerFace {
 export interface MixerHands {
   columns(): Column[];
   ports(box: string): Port[];
-  write(box: string, port: number, text: string): void;
+  turned(box: string, port: number, knob: Knob, value: number): void;
   reveal(box: string): void;
   alone(box: string, on: boolean): void;
   hue(flow: string): number | undefined;
@@ -72,21 +73,23 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
   const along = alongLines(model, () => { for (const { view } of views.values()) view.move(); });
   const run = eachFrame(() => { for (const { view } of views.values()) view.draw(); });
 
-  const knobIn = (p: Port): Knob | undefined => (p.part === undefined ? undefined : model.part(p.part)) ?? model.knobs.find((k) => k.input === p.input);
-
-  const make = (column: Column, ports: (Port & { knob?: Knob })[], hint: Hint | undefined): ColumnView => {
+  const make = (column: Column, ports: (Port & { knobs: Knob[] })[], hint: Hint | undefined): ColumnView => {
     const { id, level, mute } = column;
     const refreshes: (() => void)[] = [];
-    const turnTo = ({ index }: Port, knob: Knob) => () => { if (!model.letGo(knob)) hands.write(id, index, numberOf(model.value(knob), knob.ty)); };
-    const control = (p: Port & { knob?: Knob }) => {
-      const { knob } = p;
-      if (!knob) return h('div', { class: 'knob' }, h('span', { class: 'name', title: p.name }, p.name), h('code', { title: p.text }, p.text));
-      const view = p.part === undefined ? flowKnob(model, knob, hands.knobs) : knobView(knob, () => model.value(knob), (v) => model.turn(knob, v), turnTo(p, knob));
-      refreshes.push(view.refresh, () => lineMark(model, knob, view.element));
-      return view.element;
+    const turnTo = ({ index }: Port, knob: Knob) => () => { if (!model.letGo(knob)) hands.turned(id, index, knob, model.value(knob)); };
+    const control = (p: Port & { knobs: Knob[] }): HTMLElement[] => {
+      if (p.knobs.length === 0) return [h('div', { class: 'knob' }, h('span', { class: 'name', title: p.name }, p.name), h('code', { title: p.text }, p.text))];
+      return knobBoard(p.knobs, (knob) => {
+        const view = p.parts.length === 0 ? flowKnob(model, knob, hands.knobs) : knobView(knob, () => model.value(knob), (v) => model.turn(knob, v), turnTo(p, knob));
+        refreshes.push(view.refresh, () => lineMark(model, knob, view.element));
+        return view;
+      }).elements;
     };
     const bars = h('span', { class: 'bars', role: 'meter', 'aria-label': `${column.title} の大きさ`, 'aria-valuemin': -60, 'aria-valuemax': 0 });
-    const own = (name: string | undefined) => ports.find((p) => p.name === name && p.knob && p.part !== undefined) as (Port & { knob: Knob }) | undefined;
+    const own = (name: string | undefined) => {
+      const port = ports.find((p) => p.name === name && p.parts.length > 0);
+      return port && { ...port, port, knob: port.knobs[0]! };
+    };
     const [loud, off] = [own(level), own(mute?.input)];
     const fader = loud && faderView(loud.knob, () => model.value(loud.knob), (v) => model.turn(loud.knob, v), turnTo(loud, loud.knob), bars);
     if (fader) refreshes.push(fader.refresh, () => lineMark(model, loud.knob, fader.element));
@@ -94,7 +97,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
     const quiet = off && h('button', { class: 'mute', onclick: () => {
       if (model.lined(off.knob)) return;
       model.turn(off.knob, Number(silent() !== mute!.silent));
-      hands.write(id, off.index, numberOf(model.value(off.knob), 'Bool'));
+      hands.turned(id, off.index, off.knob, model.value(off.knob));
       refresh(column);
     } }, 'M');
     const alone = h('button', { class: 'solo', onclick: () => {
@@ -115,7 +118,7 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
       element: h('section', { class: `column${id === MASTER ? ' master' : ''}`, 'data-id': id, 'aria-label': column.title },
         h('button', { class: 'plain title', title: 'コードのその行を見る', onclick: () => hands.reveal(id) }, column.flow !== undefined && mark(hands.hue(column.flow)), column.title),
         h('span', { class: 'note', title: column.from }, column.from ?? ''),
-        h('div', { class: 'knobs' }, ...ports.filter((p) => p !== loud && p !== off).map(control)),
+        h('div', { class: 'knobs' }, ...ports.filter((p) => p !== loud?.port && p !== off?.port).flatMap(control)),
         id !== MASTER && h('div', { class: 'switches' }, quiet, alone),
         hint && h('div', { class: 'hint' }, h('p', {}, hint.text), hint.fix && h('button', { onclick: () => void hands.workshop.make(hint.fix!.craft).then((made) => { if (hint.fix!.craft.do === 'column') wanted = made; update(); }) }, hint.fix.label)),
         fader?.element ?? h('div', { class: 'level' }, h('div', { class: 'slot' }, bars), h('span', { class: 'reading' }))),
@@ -146,13 +149,10 @@ export function mixerFace(model: FlowWindow, hands: MixerHands): MixerFace {
     const all = found.length > 0 ? [...found, master] : [];
     for (const id of [...views.keys()]) if (!all.some((c) => c.id === id)) views.delete(id);
     for (const column of all) {
-      const ports = hands.ports(column.id).map((p) => {
-        const knob = knobIn(p);
-        return knob ? { ...p, knob } : p;
-      });
+      const ports = hands.ports(column.id).map((p) => ({ ...p, knobs: knobsAt(model, p) }));
       // The numbers are not in it, and neither is where a knob is in the memory of a build.
       const hint = column.id === MASTER ? undefined : hands.workshop.hint(column);
-      const form = JSON.stringify([hint, { ...column, joined: undefined }, ports.map((p) => ('knob' in p ? { ...p, text: '', knob: { ...p.knob, offset: 0 } } : p)), column.flow !== undefined && hands.hue(column.flow)]);
+      const form = JSON.stringify([hint, { ...column, joined: undefined }, ports.map((p) => (p.knobs.length > 0 ? { ...p, text: '', knobs: p.knobs.map((k) => ({ ...k, offset: 0 })) } : p)), column.flow !== undefined && hands.hue(column.flow)]);
       if (views.get(column.id)?.form !== form) views.set(column.id, { form, view: make(column, ports, hint) });
       const { view } = views.get(column.id)!;
       view.refresh(column);

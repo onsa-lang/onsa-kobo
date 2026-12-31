@@ -1,10 +1,11 @@
 // The numbers in the code that a hand can turn (KT-29): which number is at a place, and between which ends it turns.
+import { wordsOf } from '../compiler/names.ts';
 import type { Knob } from '../audio/table.ts';
 import { colours } from '../compiler/highlight.ts';
 import { toRange } from '../compiler/places.ts';
-import type { At, FlowShape, Tree, ValueShape } from '../compiler/protocol.ts';
-import { idsOf } from './diagram.ts';
-import { attributeOf, defaultAt, knobOf, partId, wordsOf } from './knobs.ts';
+import type { At, FlowShape, Tree } from '../compiler/protocol.ts';
+import { defaultAt, firstOf, keysOf, kindOf, leavesOf, placesIn } from './kinds.ts';
+import { knobOf, partsIn } from './knobs.ts';
 
 export interface CodeNumber {
   file: string;
@@ -39,35 +40,31 @@ export function numberAt(shapes: readonly FlowShape[], files: Tree, file: string
   const range = ([line, col, end_line, end_col]: At) => toRange(text, { line, col, end_line, end_col });
   const has = (outer: { from: number; to: number }) => outer.from <= word.from && word.to <= outer.to;
   const made = (place: { from: number; to: number }, knob: Knob, kind: CodeNumber['kind'], flow?: FlowShape): CodeNumber =>
-    ({ file, ...place, value: Number(text.slice(place.from, place.to).replaceAll('_', '')), knob, kind, ...(flow && { flow: flow.path }) });
+    ({ file, from: place.from, to: place.to, value: Number(text.slice(place.from, place.to).replaceAll('_', '')), knob, kind, ...(flow && { flow: flow.path }) });
+  /** One without a range turns as any other number does. */
+  const boundless = (knob: Knob, { from, to }: { from: number; to: number }): Knob => ({ ...ends(Number(text.slice(from, to).replaceAll('_', '')), knob.ty), id: knob.id, label: knob.label, input: knob.input, path: knob.path });
   const own = shapes.filter((s) => s.file === file);
 
   for (const flow of own) {
     if (!has({ from: range(flow.name_span).to, to: flow.body_span ? range(flow.body_span).from : text.length })) continue;
     // The ends of a range are not heard, so only the `default` turns.
-    for (const [i, { name, ty = '' }] of flow.inputs.entries()) {
-      const place = defaultAt(flow, i, files);
-      const keys = place && has(place) ? attributeOf(flow, i, files) : undefined;
-      if (keys) return made(place!, knobOf(name, name, ty, keys), 'default', flow);
+    for (const [i, { name }] of flow.inputs.entries()) {
+      const all = defaultAt(flow, i, files);
+      const kind = all && has(all) ? kindOf(flow, i, files) : undefined;
+      const place = kind && placesIn(text.slice(all!.from, all!.to), kind, all!.from, [name]).find(has);
+      if (!place) continue;
+      const keys = keysOf(flow, i, files);
+      const path = place.way.join('.');
+      const knob = knobOf(path, leavesOf(kind, name, keys).find((leaf) => leaf.way.join('.') === path)!, firstOf(kind, keys, place.way.slice(1)));
+      return made(place, knob.ranged ? knob : boundless(knob, place), 'default', flow);
     }
     if (flow.body_span) return undefined;
   }
 
   const flow = own.find((s) => s.body_span && has(range(s.body_span)));
   if (flow) {
-    const ids = idsOf(flow);
-    const values: [string | undefined, ValueShape][] = [...flow.lets.map((l, i): [string | undefined, ValueShape] => [ids[i], l.value]), ...(flow.output ? [['_out', flow.output] as [string, ValueShape]] : [])];
-    for (const [id, value] of values) {
-      if (value.kind !== 'flow' || id === undefined) continue;
-      const index = value.args.findIndex((a) => has(range(a.span)));
-      const { port, span } = value.args[index] ?? {};
-      if (port?.clock !== 'param' || !span || !PLAIN.test(text.slice(range(span).from, range(span).to))) continue;
-      const called = shapes.find((s) => s.path === value.flow);
-      const knob = knobOf(partId(id, port.name), port.name, port.ty ?? 'F32', called && attributeOf(called, index, files));
-      const place = range(span);
-      const now = Number(text.slice(place.from, place.to).replaceAll('_', ''));
-      return made(place, knob.ranged ? knob : { ...ends(now, port.ty ?? 'F32'), id: knob.id, label: knob.label, input: knob.input }, 'part', flow);
-    }
+    const part = partsIn(flow, shapes, files).find(has);
+    if (part) return made(part, part.knob.ranged ? part.knob : boundless(part.knob, part), 'part', flow);
   }
   const literal = text.slice(word.from, word.to);
   // A whole number says how many or which one, far more often than how much.
@@ -82,7 +79,7 @@ function ends(value: number, ty: string): Knob {
   const end = Number((ten * [1, 2, 5, 10].find((n) => n * ten >= size * (1 - 1e-9))!).toPrecision(1));
   const kind = ty.startsWith('F') ? 'float' : 'integer';
   return {
-    id: '', label: '', unit: '', kind, ranged: true, min: value < 0 ? -end : 0, max: value < 0 ? 0 : end, initial: value,
+    id: '', label: '', group: '', path: '', unit: '', kind, ranged: true, min: value < 0 ? -end : 0, max: value < 0 ? 0 : end, initial: value,
     ...(kind === 'integer' && { step: 1 }), scale: 'linear', ty, offset: 0, input: '',
   };
 }

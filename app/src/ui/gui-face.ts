@@ -9,7 +9,9 @@ import type { KeyboardView } from './keyboard.ts';
 import { keyboardView } from './keyboard.ts';
 import type { KnobView } from './knob.ts';
 import type { KnobHands } from './flow-knob.ts';
-import { alongLines, flowKnob } from './flow-knob.ts';
+import { alongLines, flowKnob, rowDefault } from './flow-knob.ts';
+import { knobBoard } from './knob-board.ts';
+import { nameOf } from '../window/board.ts';
 import { h, put, set } from './dom.ts';
 import type { ScreenView } from './screen-view.ts';
 import { screenView } from './screen-view.ts';
@@ -18,6 +20,9 @@ import type { SpectrogramView } from './spectrogram-view.ts';
 import { spectrogramView } from './spectrogram-view.ts';
 
 const SIGNAL_NAMES: Record<SignalKind, string> = { silence: '無音', constant: '一定の値', impulse: 'インパルス', noise: 'ノイズ', saw: 'のこぎり波', left: '左', right: '右', sum: '左と右の和', sides: '左と右を別々に' };
+
+/** Names that a line of words has room for. */
+const MOST = 12;
 
 export interface GuiFace {
   element: HTMLElement;
@@ -107,11 +112,11 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
     set(automatic, { hidden: under && !unfolded });
     set(fold, { 'aria-expanded': unfolded ? 'true' : 'false' });
     const names = own.coming ? [] : [
-      ...window.knobs.filter((k) => !own.turns(k)).map((k) => k.label),
+      ...window.knobs.filter((k) => !own.turns(k)).map(nameOf),
       ...(window.table?.input?.signals ?? []).map((s) => `${s.name}（音）`),
       ...(window.table?.events?.inputs ?? []).map((e) => `${e.name}（イベント）`),
     ];
-    put(missing, names.length > 0 && `上の画面に無い物: ${names.join('、')}`);
+    put(missing, names.length > 0 && `上の画面に無い物: ${names.slice(0, MOST).join('、')}${names.length > MOST ? `、ほか ${names.length - MOST} 個` : ''}`);
   };
   const screen = screenView(own, window, () => { for (const k of knobs) k.refresh(); }, () => hands.kept(window), drawFold);
   put(element, screen.element, near, folding, automatic);
@@ -128,7 +133,11 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
     const { table } = window;
     if (table) {
       // Where a knob is in the memory of a build is nothing to see.
-      const again = fill('knobs', window.knobs.map((k) => ({ ...k, offset: 0 })), (all) => (knobs = all.map((k) => flowKnob(window, k, hands))).map((k) => k.element));
+      const again = fill('knobs', window.knobs.map((k) => ({ ...k, offset: 0 })), (all) => {
+        const board = knobBoard(all, (k) => flowKnob(window, k, hands), (some) => rowDefault(window, some, hands));
+        knobs = board.views;
+        return board.elements;
+      });
       if (!again) for (const k of knobs) k.refresh();
       fill('sounds', table.input?.signals ?? [], (all) => {
         shut = [];

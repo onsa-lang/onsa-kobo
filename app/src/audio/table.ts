@@ -24,6 +24,7 @@ export interface FlowTable {
   events_out?: { ty: string; per_frame: number; size: number; align: number; value?: number };
 }
 
+/** One value of `Params`: an input `at param`, or a leaf of one that is a struct or an array, `eq.0.freq`. */
 export interface ParamField {
   name: string;
   ty: string;
@@ -36,11 +37,16 @@ export interface ParamInfo {
   id: string;
   unit: string;
   label: string;
+  /** What it stands in, `EQ 1`, or `""`. */
+  group?: string;
   min?: number;
   max?: number;
-  default: number | boolean;
+  /** A field of a struct may have a range and no `default`, as long as the flow is not exported. */
+  default?: number | boolean;
   step?: number;
   scale: 'linear' | 'log';
+  /** Of an enum: its variants, by the number that says each of them. */
+  values?: { id: number; label: string }[];
 }
 
 export interface Signals {
@@ -54,16 +60,24 @@ export interface Signal {
   channels?: number;
 }
 
-/**
- * One knob. The knobs of a flow are a flat list and not one per input, because an input may come to hold
- * several (onsalang S-1514). A `Bool` is 0 or 1.
- */
+/** What an enum can stand at. */
+export interface Choice {
+  value: number;
+  label: string;
+}
+
+/** One knob. The knobs of a flow are a flat list and not one per input: a struct or an array has several (onsalang S-1514). */
 export interface Knob {
   id: string;
   label: string;
+  /** What it stands in, `EQ 1`. The steps of the way to it are joined with `/`. */
+  group: string;
   unit: string;
-  kind: 'float' | 'integer' | 'bool';
-  /** False for an input `at param` without `@param`: it has no range and no value to start with. */
+  /** A `bool` is 0 or 1, and a `choice` the number of a variant of an enum. */
+  kind: 'float' | 'integer' | 'bool' | 'choice';
+  /** Of a `choice`, in the order of the code. */
+  choices?: Choice[];
+  /** False for one that has no `@param`: it has no range and no value to start with. */
   ranged: boolean;
   min: number;
   max: number;
@@ -74,7 +88,12 @@ export interface Knob {
   offset: number;
   /** The name of the input in the code. */
   input: string;
+  /** The way to it in the code, from the input on: `eq.0.freq`. Of a plain input it is its name. */
+  path: string;
 }
+
+/** There is nothing between two values of it: it does not go, it jumps. */
+export const jumps = ({ kind }: Knob): boolean => kind === 'bool' || kind === 'choice';
 
 export const MIDI_MESSAGE = 'std.midi.Message';
 export const TRANSPORT_EVENT = 'std.transport.Event';
@@ -109,35 +128,62 @@ function codeOf(wasm: Uint8Array): Uint8Array[] {
   return sections;
 }
 
+/** What a value of `Params` stands at before a hand turns it. */
+export function restOf({ param }: ParamField): number {
+  if (!param) return 0;
+  const { default: given, min = 0, max = 0 } = param;
+  return given === undefined ? Math.min(Math.max(0, min), max) : Number(given);
+}
+
+/** What the compiler would call it (onsalang spec §11.7): its table says nothing of one without `@param`. */
+export function namesAlong(path: string): { label: string; group: string } {
+  const steps: string[] = [];
+  for (const step of path.split('.')) {
+    if (/^\d+$/.test(step)) steps[steps.length - 1] += ` ${Number(step) + 1}`;
+    else steps.push(step);
+  }
+  return { label: steps.pop()!, group: steps.join('/') };
+}
+
+const kindOf = (ty: string): 'float' | 'integer' | 'bool' => (ty === 'Bool' ? 'bool' : ty.startsWith('F') ? 'float' : 'integer');
+
 export function readKnobs(flow: FlowTable): Knob[] {
   const knobs: Knob[] = [];
-  for (const { name, ty, offset, param, host } of flow.params?.fields ?? []) {
+  for (const field of flow.params?.fields ?? []) {
+    const { name: path, ty, offset, param, host } = field;
     // What the host gives (`@host`) comes from the clock (worklet.ts).
     if (host !== undefined) continue;
+    const names = namesAlong(path);
+    const own = { ty, offset, path, input: path.split('.')[0]!, initial: restOf(field) };
     if (!param) {
-      const kind = ty === 'Bool' ? 'bool' : ty.startsWith('F') ? 'float' : 'integer';
-      knobs.push({ id: name, label: name, unit: '', kind, ranged: false, min: 0, max: 1, initial: 0, scale: 'linear', ty, offset, input: name });
+      knobs.push({ id: path, ...names, unit: '', kind: kindOf(ty), ranged: false, min: 0, max: 1, scale: 'linear', ...own });
       continue;
     }
-    const { id, unit, scale } = param;
-    const label = param.label || name;
-    const initial = Number(param.default);
-    if (ty === 'Bool') {
-      knobs.push({ id, label, unit, kind: 'bool', ranged: true, min: 0, max: 1, initial, step: 1, scale: 'linear', ty, offset, input: name });
+    const { id, unit, scale, values } = param;
+    const said = { id, label: param.label || names.label, group: param.group ?? '', unit, ...own };
+    if (values) {
+      const choices = values.map((v) => ({ value: v.id, label: v.label }));
+      knobs.push({ ...said, kind: 'choice', choices, ranged: true, min: 0, max: choices.length - 1, step: 1, scale: 'linear' });
       continue;
     }
-    const kind = ty.startsWith('F') ? 'float' : 'integer';
+    const kind = kindOf(ty);
+    if (kind === 'bool') {
+      knobs.push({ ...said, kind, ranged: true, min: 0, max: 1, step: 1, scale: 'linear' });
+      continue;
+    }
     const step = param.step ?? (kind === 'integer' ? 1 : undefined);
     const { min = 0, max = 1 } = param;
-    knobs.push({ id, label, unit, kind, ranged: true, min, max, initial, ...(step === undefined ? {} : { step }), scale, ty, offset, input: name });
+    knobs.push({ ...said, kind, ranged: true, min, max, ...(step === undefined ? {} : { step }), scale });
   }
   return knobs;
 }
 
 /** Into the range of the knob and onto its steps (onsalang spec §14.3): a flow does not clamp by itself. */
 export function fit(knob: Knob, value: number): number {
-  const { min, max, step } = knob;
+  const { min, max, step, choices } = knob;
   if (!Number.isFinite(value)) return knob.initial;
+  // One that is kept from before may be of a variant that is gone. The next one to it means nothing.
+  if (choices) return choices.some((c) => c.value === Math.round(value)) ? Math.round(value) : knob.initial;
   if (!knob.ranged) return knob.kind === 'integer' ? Math.round(value) : value;
   const inside = Math.min(max, Math.max(min, value));
   if (step === undefined) return inside;

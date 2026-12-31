@@ -1,6 +1,5 @@
 use parts.{resonator, saw}
-use std.dsp.smooth
-use std.math.exp2
+use std.dsp.{key_to_hz, smooth}
 use std.midi
 
 struct Held: Default {
@@ -21,7 +20,7 @@ pub flow keys(
 ) -> F32 at sample {
   let held = next(prev~(^held), m)
   let shift: F32 = if octave_down { 12.0 } else { 0.0 }
-  let f0 = 440.0 * exp2(((held.key as F32) - 69.0 - shift) / 12.0)
+  let f0 = key_to_hz((held.key as F32) - shift)
   let level = held.level at sample
   let amp = smooth~(level, release)
   let src = saw~(f0)

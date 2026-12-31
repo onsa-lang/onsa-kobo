@@ -92,7 +92,7 @@ test('the notes of a hand sound the same as code, to the bit, also when they are
   assert.equal(made.file, 'lead_notes_clip.onsa');
   const next: Tree = { ...files, 'song.onsa': made.text, [made.file]: made.clip };
   shapeOf(next);
-  assert.match(made.text, /let now = playhead~\(t, beat, tempo\)\n {2}let lead_notes = lead_notes_clip~\(now\.beat, now\.playing\)\n/);
+  assert.match(made.text, /let now = transport\.playhead~\(t, beat, tempo\)\n {2}let lead_notes = lead_notes_clip~\(now\.beat, now\.playing\)\n/);
   assert.ok(!made.text.includes('midi'));
   assert.equal(request({ cmd: 'fmt', files: next, path: made.file }).text, made.clip, 'it is laid out as onsa fmt does');
   assert.equal(request({ cmd: 'fmt', files: next, path: 'song.onsa' }).text, made.text);
@@ -110,10 +110,9 @@ test('chords come back from the code as they were', () => {
 use std.midi
 use std.transport
 use synth.lead
-use time.playhead
 
 pub flow d(t: transport.Event at event, @host(beat) beat: F64 at param, @host(tempo) tempo: F64 at param) -> F32 at sample {
-  let now = playhead~(t, beat, tempo)
+  let now = transport.playhead~(t, beat, tempo)
   let line = c~(now.beat, now.playing)
   lead~(line, 900.0)
 }

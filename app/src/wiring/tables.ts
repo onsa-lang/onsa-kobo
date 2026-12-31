@@ -4,7 +4,7 @@
 import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import { namesOf } from '../compiler/names.ts';
 import { childrenIn } from './family.ts';
-import { wordsOf } from './knobs.ts';
+import { wordsOf } from '../compiler/names.ts';
 
 export interface Cell {
   from: number;

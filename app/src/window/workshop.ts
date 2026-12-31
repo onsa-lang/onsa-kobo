@@ -17,8 +17,6 @@ import { rewrite } from './pen.ts';
 
 export interface Tools extends Desk {
   compiler: Pick<CompilerClient, 'request'>;
-  /** The files of the example of a song, which a project can take over. */
-  ready(): Tree;
   hear(): Promise<void>;
   /** The tables that a hand has put out of sight, as `seq.ROOTS`. */
   unseen: { all(): readonly string[]; set(all: readonly string[]): void };
@@ -67,14 +65,14 @@ export class Workshop {
 
   async #write(what: Craft): Promise<string | undefined> {
     let made: string | undefined;
-    const { compiler, ready, hear } = this.#tools;
+    const { compiler, hear } = this.#tools;
     const look = async (files: Tree) => {
       const { flows, error, exit } = await compiler.request({ cmd: 'check', files, flows: true });
       if (!flows) throw new Trouble(error ?? `終了コード ${exit}`);
       return shapesOf(flows);
     };
     const done = await rewrite(this.#tools, this.#flow(), WHAT[what.do], async (_, files, shapes) => {
-      const { made: name, files: written } = await craft(this.#flow(), what, files, shapes, look, ready());
+      const { made: name, files: written } = await craft(this.#flow(), what, files, shapes, look);
       made = name;
       return { files: written };
     });

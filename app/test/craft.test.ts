@@ -22,13 +22,32 @@ async function made(files: Tree, flow: string, ...steps: Craft[]): Promise<{ fil
   let name = '';
   for (const step of steps) {
     const { shapes } = shapeIn(files, flow);
-    const done = await craft(flow, step, files, shapes, async (f) => check(f).shapes, song);
+    const done = await craft(flow, step, files, shapes, async (f) => check(f).shapes);
     [files, name] = [{ ...files, ...done.files }, done.made];
     shapeIn(files, flow);
     for (const path of Object.keys(done.files)) assert.equal(request({ cmd: 'fmt', files, path }).text, files[path], path);
   }
   return { files, made: name };
 }
+/** A part of a project that says where the song is, as people had before std got one (onsalang M11-04). */
+const TIME = `use std.transport
+
+pub struct Head {
+  beat: F64,
+  playing: Bool,
+}
+
+pub flow playhead(
+  t: transport.Event at event,
+  @host(beat)
+  beat: F64 at param,
+  @host(tempo)
+  tempo: F64 at param,
+) -> Head at sample {
+  let now = transport.playhead~(t, beat, tempo)
+  Head { beat: now.beat, playing: now.playing }
+}
+`;
 const empty = single('@export\npub flow main() -> F32 at sample {\n  0.0\n}\n');
 
 test('the parts that Kobo writes are programs, and laid out as the compiler does it', () => {
@@ -66,8 +85,9 @@ test('notes: a part of the project plays them, and goes into each side of what g
 
 test('a grid: the clock comes along when there is none, and it is seen as a table', async () => {
   const one = await made(empty, 'main.main', { do: 'grid', kind: 'steps' });
-  assert.deepEqual(Object.keys(one.files).sort(), ['main.onsa', 'onsa.toml', 'steps.onsa', 'time.onsa']);
-  assert.match(one.files['main.onsa']!, /let now = playhead~\(t, beat, tempo\)\n {2}let steps1 = steps~\(now\.beat, now\.playing\)\n/);
+  assert.deepEqual(Object.keys(one.files).sort(), ['main.onsa', 'onsa.toml', 'steps.onsa']);
+  assert.match(one.files['main.onsa']!, /^use std\.transport\nuse steps\.steps\n/);
+  assert.match(one.files['main.onsa']!, /let now = transport\.playhead~\(t, beat, tempo\)\n {2}let steps1 = steps~\(now\.beat, now\.playing\)\n/);
   const { shape, shapes } = shapeIn(one.files, 'main.main');
   assert.deepEqual(looseIn(shape), ['steps1']);
   assert.deepEqual(tablesOf('main.main', shapes, one.files).map((s) => [s.name, s.tables.map((t) => t.name)]), [['steps', ['STEPS']]]);
@@ -76,6 +96,9 @@ test('a grid: the clock comes along when there is none, and it is seen as a tabl
   assert.match(two.files['steps2.onsa']!, /pub flow steps2\(/);
   assert.equal(two.files['main.onsa']!.match(/playhead~/g)!.length, 1);
   assert.deepEqual(looseIn(shapeIn(two.files, 'main.main').shape), ['steps2_1', 'melody1']);
+  // A project that has a part for it keeps to that one.
+  const kept = await made({ ...empty, 'time.onsa': TIME }, 'main.main', { do: 'grid', kind: 'steps' });
+  assert.match(kept.files['main.onsa']!, /let now = playhead~\(t, beat, tempo\)\n/);
   // The song has its own clock, and its own drums.
   const own = await made(song, 'song.song', { do: 'grid', kind: 'steps' });
   assert.match(own.files['song.onsa']!, /let steps1 = steps~\(now\.beat, now\.playing\)\n/);
@@ -134,7 +157,7 @@ test('what cannot be written says why, and writes nothing', async () => {
     return undefined;
   };
   assert.match((await reason(first, 'parts.saw', { do: 'notes' }))!, /がこの flow を呼んでいて/);
-  assert.match((await reason(song, 'time.playhead', { do: 'column', box: 'one' }))!, /音（F32/);
+  assert.match((await reason({ ...song, 'time.onsa': TIME }, 'time.playhead', { do: 'column', box: 'one' }))!, /音（F32/);
   const files: Tree = { ...song, 'main.onsa': 'use mix.{Stereo, strip}\nuse synth.lead\nuse std.midi\n\nrt fn wide(x: F32) -> Stereo { Stereo { l: x, r: x } }\n\npub flow main(m: midi.Message at event) -> Stereo at sample {\n  let a = lead~(m, 900.0)\n  wide(a)\n}\n' };
   assert.match((await reason(files, 'main.main', { do: 'column', box: 'a' }))!, /書き足せる形ではありません/);
 });

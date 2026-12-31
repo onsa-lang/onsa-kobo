@@ -130,10 +130,10 @@ test('a part of the example goes into another project', async () => {
   await page.app.open(folder);
   const choice = () => page.find('.sidebar select') as HTMLSelectElement;
   await page.until(() => choice() !== null);
-  assert.ok([...choice().options].some((o) => o.textContent === 'time.onsa: 再生の位置'));
-  choice().value = 'time.onsa';
+  assert.ok([...choice().options].some((o) => o.textContent === 'clock.onsa: 拍を割る、掛ける、ずらす、揺らす部品'));
+  choice().value = 'clock.onsa';
   choice().dispatchEvent(new Event('change'));
-  await page.until(() => page.root.querySelector('.window[aria-label="time.onsa"]') !== null);
-  assert.equal(folder.files.get('time.onsa'), example('song')['time.onsa']);
-  assert.ok(![...choice().options].some((o) => o.value === 'time.onsa' || o.value === 'song.onsa'));
+  await page.until(() => page.root.querySelector('.window[aria-label="clock.onsa"]') !== null);
+  assert.equal(folder.files.get('clock.onsa'), example('song')['clock.onsa']);
+  assert.ok(![...choice().options].some((o) => o.value === 'clock.onsa' || o.value === 'song.onsa'));
 });

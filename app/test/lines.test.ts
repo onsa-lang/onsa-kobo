@@ -15,7 +15,7 @@ import { NodeAudio } from './node-audio.ts';
 
 const open: NodeAudio[] = [];
 after(() => Promise.all(open.map((a) => a.close())));
-const knob = (more: Partial<Knob> = {}): Knob => ({ id: 'k', label: 'k', unit: '', kind: 'float', ranged: true, min: 0, max: 10, initial: 0, scale: 'linear', ty: 'F32', offset: 0, input: 'k', ...more });
+const knob = (more: Partial<Knob> = {}): Knob => ({ id: 'k', label: 'k', group: '', path: 'k', unit: '', kind: 'float', ranged: true, min: 0, max: 10, initial: 0, scale: 'linear', ty: 'F32', offset: 0, input: 'k', ...more });
 
 test('a line is straight on the way of the knob, and jumps where two points are at one place', () => {
   const points: Point[] = [[1, 2], [3, 6], [3, 1], [5, 1]];

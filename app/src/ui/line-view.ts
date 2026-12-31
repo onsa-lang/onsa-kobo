@@ -2,7 +2,7 @@
 // them is one step of `Composer`.
 import type { Point } from '../audio/lines.ts';
 import type { Knob } from '../audio/table.ts';
-import { fit } from '../audio/table.ts';
+import { fit, jumps } from '../audio/table.ts';
 import { onLine } from '../project/note-edit.ts';
 import { joined } from '../project/line-edit.ts';
 import type { Moved } from '../project/line-edit.ts';
@@ -39,8 +39,8 @@ export function cornersOf(points: readonly Point[], knob: Knob, beats: number): 
   return all.flatMap(([at, value], i): [number, number][] => {
     const y = 1 - wayOf(knob, value);
     const before = all[i - 1];
-    // A switch stays where it is until the next point.
-    return knob.kind === 'bool' && before ? [[at, 1 - wayOf(knob, before[1])], [at, y]] : [[at, y]];
+    // A switch, or one of some names, stays where it is until the next point.
+    return jumps(knob) && before ? [[at, 1 - wayOf(knob, before[1])], [at, y]] : [[at, y]];
   });
 }
 
@@ -59,18 +59,22 @@ export function lineView(model: FlowWindow, composer: Composer, time: Transport,
   const band = h('div', { class: 'choice', hidden: true });
   const head = h('i', { class: 'playline' });
   const field = h('div', { class: 'curve', tabindex: '0', role: 'application' }, plane, band, head);
-  const value: HTMLInputElement = h('input', { type: 'number', step: 'any', 'aria-label': '点の値', onchange: () => {
+  const say = (to: number) => {
     const [index] = chosen;
-    if (index === undefined || !knob || !Number.isFinite(value.valueAsNumber)) return draw(knob);
-    composer.setLine(knob.id, now().map((p, i) => (i === index ? [p[0], fit(knob!, value.valueAsNumber)] : p)));
-  } });
+    if (index === undefined || !knob || !Number.isFinite(to)) return draw(knob);
+    composer.setLine(knob.id, now().map((p, i) => (i === index ? [p[0], fit(knob!, to)] : p)));
+  };
+  const value: HTMLInputElement = h('input', { type: 'number', step: 'any', 'aria-label': '点の値', onchange: () => say(value.valueAsNumber) });
+  /** In its place for a knob that stands at one of some names. */
+  const names: HTMLSelectElement = h('select', { 'aria-label': '点の値', onchange: () => say(Number(names.value)) });
   const unit = h('span', {});
-  const typed = h('label', { hidden: true }, '点の値', value, unit);
+  const typed = h('label', { hidden: true }, '点の値', value, names, unit);
 
   const now = (): readonly Point[] => draft ?? (knob ? composer.line(knob.id) : []);
   const words = (v: number) => (knob!.kind === 'bool' ? (v ? '入' : '切') : `${show(knob!, v)} ${knob!.unit}`.trim());
   const draw = (next: Knob | undefined) => {
     if (next?.id !== knob?.id) [chosen, draft] = [new Set(), undefined];
+    if (next?.choices !== knob?.choices) put(names, ...(next?.choices ?? []).map((c) => h('option', { value: c.value }, c.label)));
     knob = next;
     set(typed, { hidden: !knob || chosen.size !== 1 });
     if (!knob) return;
@@ -89,7 +93,9 @@ export function lineView(model: FlowWindow, composer: Composer, time: Transport,
     set(field, { 'aria-label': `${knob.label} の線。点は ${points.length} 個` });
     const [one] = chosen;
     set(typed, { hidden: chosen.size !== 1 });
-    if (chosen.size === 1 && points[one!] && document.activeElement !== value) value.value = String(points[one!]![1]);
+    set(value, { hidden: knob.choices !== undefined });
+    set(names, { hidden: knob.choices === undefined });
+    for (const box of [value, names]) if (chosen.size === 1 && points[one!] && document.activeElement !== box) box.value = String(points[one!]![1]);
     put(unit, knob.unit);
   };
 

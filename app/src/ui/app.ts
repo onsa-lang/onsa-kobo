@@ -185,6 +185,7 @@ export class App {
         h('button', { onclick: () => void this.#pick() }, 'フォルダを開く'), this.#reopen,
         h('button', { onclick: () => void this.#openExample('first') }, '見本を開く'),
         h('button', { title: 'シーケンサー、音源、ミキサーを Onsa で書いた曲', onclick: () => void this.#openExample('song') }, '曲の見本'),
+        h('button', { title: 'まとまったつまみ（組、配列、enum）を回す見本', onclick: () => void this.#openExample('knobs') }, 'つまみの見本'),
         h('button', { title: '画面も Onsa で書いた、つまみ一つの見本（試し）', onclick: () => void this.#openExample('face') }, '画面の見本'),
         this.#title, this.#save, this.#gridView, this.#overCode(), this.#vimView(), version,
         h('div', { class: 'sounding' }, transportView(this.#time, () => void this.#toggle()), this.#silence, volumeView(host), this.#devices.element)),
@@ -670,7 +671,6 @@ export class App {
       foresight: new Foresight(flow, this.#live.composer(flow), paper),
       workshop: new Workshop(() => flow.flow, {
         ...paper,
-        ready: () => this.#ready,
         hear: () => this.#live.hear(),
         unseen: { all: () => this.#layout?.unseen ?? [], set: (all) => { this.#layout?.setUnseen(all); this.#codeLinks.update(); this.#drawSaved(); } },
       }),

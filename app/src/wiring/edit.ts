@@ -8,7 +8,10 @@ import type { ArgShape, At, FlowShape, PortShape, ReadShape, Tree, ValueShape } 
 import { DELAY_INLETS, diagramOf, idsOf, outletOf } from './diagram.ts';
 import type { Box } from './diagram.ts';
 import { callersOf } from './family.ts';
-import { attributeOf, headOf, numberOf, written } from './knobs.ts';
+import type { Knob } from '../audio/table.ts';
+import type { Enum } from './kinds.ts';
+import { firstOf, insideOf, keysOf, kindOf, kindsOf, literal, withWord } from './kinds.ts';
+import { attributeOf, headOf, numberOf, wordOf, written } from './knobs.ts';
 
 export interface End {
   box: string;
@@ -21,9 +24,11 @@ export type Step =
   | { do: 'cut'; from: End; to: End }
   /** Other words for what goes into an inlet. */
   | { do: 'write'; to: End; text: string }
+  /** Another value of one of the knobs that the code gives to an inlet. */
+  | { do: 'turn'; to: End; knob: Knob; value: number }
   /** The number of a part becomes a knob of the flow itself. `called` is the flow of the part. */
   | { do: 'expose'; to: End; called: FlowShape }
-  | { do: 'add'; what: FlowShape | Delay | 'expr'; as?: As }
+  | { do: 'add'; what: FlowShape | Delay | 'expr' | 'playhead'; as?: As }
   /** A new input of the flow itself. */
   | { do: 'input'; kind: InputKind }
   /** What the `@param` of an input says, by its keys. */
@@ -55,8 +60,8 @@ export interface Done {
   open?: string[];
 }
 
-/** One more at the end, `undefined` when it cannot be known what it is, or one less. */
-type NewArgs = { add: string | undefined } | { remove: number };
+/** One more at the end, `undefined` when it cannot be known what it is, or one less. `of`: it is a variant of this one, which each file names in its own way. */
+type NewArgs = { add: string | undefined; of?: Enum } | { remove: number };
 
 /** Why a step cannot be written into the code, for the user to read. */
 export class Trouble extends Error {}
@@ -132,6 +137,8 @@ const DELAYS: Record<Delay, string> = { prev: 'prev~(0.0 at sample)', delay: 'de
 /** What the language takes as the name of a flow or of a value. */
 export const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
+/** The module of std for the place of the song. */
+const TRANSPORT = 'std.transport';
 /** Written as the file names it. */
 const MIDI = 'midi.Message';
 /** The names are no words of C, for an exported flow gets a field with each of them. */
@@ -245,7 +252,8 @@ class Draft {
       } else {
         const last = args.at(-1);
         const at = last ? last.to : this.#source.indexOf('(', this.#range(span).from) + 1;
-        this.#edits.push({ from: at, to: at, insert: `${last ? ', ' : ''}${change.add}` });
+        const word = change.of ? `${this.#named(change.of.module, change.of.name)}.${change.add}` : change.add;
+        this.#edits.push({ from: at, to: at, insert: `${last ? ', ' : ''}${word}` });
       }
     }
     this.#keep();
@@ -256,6 +264,7 @@ class Draft {
       case 'connect': return this.#connect(step.from, step.to);
       case 'cut': return this.#cut(step.from, step.to);
       case 'write': return this.#write(step.to, step.text);
+      case 'turn': return this.#turn(step.to, step.knob, step.value);
       case 'expose': return this.#expose(step.to, step.called);
       case 'add': return this.#add(step.what, step.as);
       case 'input': return this.#newInput(step.kind);
@@ -351,17 +360,29 @@ class Draft {
     }
   }
 
+  #turn(to: End, knob: Knob, value: number): undefined {
+    const slot = this.#slot(to);
+    const kind = kindsOf(this.#files).of(slot.port?.ty ?? '', moduleOf(this.#shape));
+    const text = kind && withWord(slot.text, kind, knob.path.split('.').slice(1), (old, kind) => wordOf(knob, value, old, kind));
+    if (text === undefined) throw new Trouble(`${knob.path} の値は、そのまま書かれていないので、コードで直してください`);
+    // What it reads beside the value stays.
+    this.#edits.push({ from: slot.from, to: slot.to, insert: text });
+  }
+
   #expose(to: End, called: FlowShape): undefined {
     const slot = this.#slot(to);
     const ty = slot.port?.ty ?? '';
-    if (slot.port?.clock !== 'param' || slot.reads.length > 0 || !/^(?:-?\d[\d_]*(?:\.[\d_]+)?|true|false)$/.test(slot.text) || !(ty in ZERO)) throw new Trouble('数だけが書いてあるつまみを、外に出せます');
+    const kind = kindsOf(this.#files).of(ty, moduleOf(this.#shape));
+    const choice = kind?.is === 'enum' && kind.knob ? kind : undefined;
+    if (slot.port?.clock !== 'param' || slot.reads.length > 0 || !(choice ? /^(?:\w+\.)+\w+$/ : /^(?:-?\d[\d_]*(?:\.[\d_]+)?|true|false)$/).test(slot.text) || !choice && !(ty in ZERO)) throw new Trouble('値がそのまま書いてあるつまみを、外に出せます');
     // The id stays with what was recorded for it, so another knob does not get it (E0809).
     const taken = this.#source.slice(this.#range(this.#shape.name_span).to, this.#range(this.#shape.body_span!).from);
     let id = `${to.box}.${slot.label}`;
     for (let n = 2; taken.includes(`"${id}"`); n++) id = `${to.box}.${slot.label}${n}`;
     const name = this.#fresh(`${to.box}_${slot.label}`.replace(/^_+/, '').replace(/_+/g, '_').replace(/_$/, ''));
-    const keys = { ...attributeOf(called, to.port, this.#files), default: slot.text, id: `"${id}"` } as Record<string, string>;
-    if (ty !== 'Bool') {
+    const { label } = keysOf(called, to.port, this.#files) ?? {};
+    const keys = { ...(choice ? label?.startsWith('"') && { label } : attributeOf(called, to.port, this.#files)), default: slot.text, id: `"${id}"` } as Record<string, string>;
+    if (!choice && ty !== 'Bool') {
       // The number that is there has to be in the range (E0809).
       const value = Number(slot.text.replaceAll('_', ''));
       const number = (key: string) => (keys[key] === undefined ? undefined : Number(keys[key].replaceAll('_', '')));
@@ -371,8 +392,8 @@ class Draft {
       if (keys.scale === '"log"' && Number(keys.min) <= 0) delete keys.scale;
     }
     const order = ['min', 'max', 'default', 'step', 'unit', 'scale', 'label', 'id'];
-    this.#input(written(Object.fromEntries(order.flatMap((k) => (keys[k] === undefined ? [] : [[k, keys[k]]])))), `${name}: ${ty} at param`);
-    this.args = { add: slot.text };
+    this.#input(written(Object.fromEntries(order.flatMap((k) => (keys[k] === undefined ? [] : [[k, keys[k]]])))), `${name}: ${choice ? cut(slot.text)[0] : ty} at param`);
+    this.args = choice ? { add: cut(slot.text)[1], of: choice } : { add: slot.text };
     this.#put(slot, name, []);
   }
 
@@ -380,7 +401,7 @@ class Draft {
   /** Out of the head of the flow, with its attributes. What it gave to a knob or a sound is then a number: that of its `default`. */
   #removeInput(name: string): undefined {
     const index = this.#shape.inputs.findIndex((i) => i.name === name);
-    const zero = this.#default(this.#shape, index);
+    const zero = (read: Reading) => this.#start(this.#shape, index, read.shape?.fields);
     const { from, to, first, comma } = this.#segment(name);
     for (const line of [...this.#lines]) {
       const gone = (slot: Slot) => slot.reads.filter((r) => r.name === name);
@@ -501,13 +522,19 @@ class Draft {
     }
   }
 
-  #add(what: FlowShape | Delay | 'expr', { name: wanted, given = {}, above }: As = {}): string {
+  #add(what: FlowShape | Delay | 'expr' | 'playhead', { name: wanted, given = {}, above }: As = {}): string {
     let name: string;
     let text: string;
     const reads: string[] = [];
     if (what === 'expr') {
       name = this.#fresh('value', 1);
       text = `let ${name}: F32 = 0.0`;
+    } else if (what === 'playhead') {
+      // The part of std that says where the song is at each sample, from what the host gives (onsalang spec §11.11).
+      name = this.#fresh(wanted ?? 'now');
+      const event = { path: TRANSPORT + '.Event', module: TRANSPORT, name: 'Event', by: 'transport' };
+      const args = [this.#eventOf(event, 't'), this.#hostInput('beat', 'beat'), this.#hostInput('tempo', 'tempo')];
+      text = `let ${name} = ${this.#named(...cut(TRANSPORT))}.playhead~(${args.join(', ')})`;
     } else if (typeof what === 'string') {
       name = this.#fresh(what === 'prev' ? 'back' : 'echo', 1);
       text = `let ${name}: F32 = ${DELAYS[what]}`;
@@ -522,8 +549,8 @@ class Draft {
         // There is no empty event: it comes from the outside, as it does for the flow that is called (KD-22).
         if (input.clock === 'event') return this.#eventInput(what, i);
         const host = hostOf(what, i, this.#files);
-        if (host !== undefined) return this.#hostInput(host, input);
-        const value = this.#default(what, i) ?? ZERO[input.ty ?? ''];
+        if (host !== undefined) return this.#hostInput(host, input.name, input.ty);
+        const value = this.#start(what, i) ?? ZERO[input.ty ?? ''];
         if (value === undefined) throw new Trouble(`${what.name} の ${input.name}（${input.ty ?? '型が不明'}）は、空のままでは書けません。コードで足してください`);
         return value;
       });
@@ -722,9 +749,8 @@ class Draft {
     this.#edits.push({ from: slot.from, to: slot.to, insert: text });
   }
 
-  /** Takes reads out of an argument. What was added is gone; elsewhere zero stands for it. */
-  /** `instead`: the number that stands where the name stood. */
-  #unread(slot: Slot, gone: Reading[], line: Line | undefined, instead?: string): void {
+  /** Takes reads out of an argument. What was added is gone; elsewhere zero stands for it, or `instead`. */
+  #unread(slot: Slot, gone: Reading[], line: Line | undefined, instead?: (read: Reading) => string | undefined): void {
     if (gone.length === 0) return;
     let { text } = slot;
     let zeros = false;
@@ -746,7 +772,7 @@ class Draft {
         if (!whole && (!/^[\w.\s+\-*/^(),]*$/.test(slot.text) || /\b(?:if|match|par)\b/.test(slot.text))) {
           throw new Trouble(`${line?.names.join(', ') || (line ? '名前の無い箱' : '出力')} の式の中で使っているので、コードで直してください`);
         }
-        const zero = instead ?? ZERO[(whole ? slot.port?.ty : undefined) ?? this.#typeOfRead(read) ?? 'F32'];
+        const zero = instead?.(read) ?? ZERO[(whole ? slot.port?.ty : undefined) ?? this.#typeOfRead(read) ?? 'F32'];
         if (zero === undefined) throw new Trouble('外した後に渡す値が決まらないので、コードで直してください');
         if (whole && slot.port?.clock === 'event') throw new Trouble(`${slot.label} はイベントの入力で、空にはできません。ほかの線をつなぐか、箱を消してください`);
         text = before + zero + after;
@@ -876,6 +902,13 @@ class Draft {
     const words = typeWords(flow, index, this.#files[flow.file] ?? '');
     const wanted = words === undefined ? undefined : fullType(words, flow, this.#files);
     if (words === undefined || !wanted) throw trouble;
+    const own = this.#eventOf(wanted, input.name, words);
+    if (own === undefined) throw trouble;
+    return own;
+  }
+
+  /** The input with the events of this type. `words`: how the file of the type says one that has no module. `undefined`: this file cannot name it. */
+  #eventOf(wanted: FullType, base: string, words = wanted.name): string | undefined {
     const own = this.#shape.inputs.find((mine, i) => {
       const its = mine.clock === 'event' ? typeWords(this.#shape, i, this.#source) : undefined;
       return its !== undefined && fullType(its, this.#shape, this.#files)?.path === wanted.path;
@@ -883,10 +916,10 @@ class Draft {
     if (own) return own.name;
     const made = this.#made.get(wanted.path);
     if (made !== undefined) return made;
-    if (wanted.hidden) throw trouble;
+    if (wanted.hidden) return undefined;
     const { module, name, by } = wanted;
     const ty = module === undefined ? words : by === undefined ? this.#named(module, name) : `${this.#named(...cut(module))}.${name}`;
-    const fresh = this.#fresh(input.name);
+    const fresh = this.#fresh(base);
     this.#made.set(wanted.path, fresh);
     this.#input('', `${fresh}: ${ty} at event`);
     this.args = { add: undefined };
@@ -894,7 +927,7 @@ class Draft {
   }
 
   /** The input of this flow that the host gives the same to: the place of the song, its tempo. It is made when there is none. */
-  #hostInput(host: string, { name, ty = 'F64' }: PortShape): string {
+  #hostInput(host: string, name: string, ty = 'F64'): string {
     const own = this.#shape.inputs.find((_, i) => hostOf(this.#shape, i, this.#files) === host);
     if (own) return own.name;
     const fresh = this.#fresh(name);
@@ -952,9 +985,13 @@ class Draft {
     }
   }
 
-  /** The `default` of a knob, when it is written as a number. */
-  #default(flow: FlowShape, index: number): string | undefined {
-    return attributeOf(flow, index, this.#files)?.default;
+  /** What an input of a flow, or a field of it, begins with, as this file says it. */
+  #start(flow: FlowShape, index: number, fields: readonly string[] = []): string | undefined {
+    const whole = kindOf(flow, index, this.#files);
+    const kind = whole && insideOf(whole, fields);
+    if (!whole || !kind) return undefined;
+    const keys = keysOf(flow, index, this.#files);
+    return literal(kind, (module, name) => this.#named(module, name), (way) => firstOf(whole, keys, [...fields, ...way]));
   }
 
   // ---- the text ----

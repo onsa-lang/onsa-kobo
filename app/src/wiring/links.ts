@@ -42,7 +42,11 @@ export function linksIn(file: string, shapes: readonly FlowShape[], files: Tree,
     const curved = (line: number, id: string) => links.push({ key: `${flow} curve ${id}`, line, flow, spot: { face: 'timeline', what: 'curve', id }, title: '「並び」に、つまみの線があります。押すと、そこを見ます' });
     for (const { name, ty, clock, span } of shape.inputs) {
       if (clock === 'event' && ty === MIDI_MESSAGE) links.push({ key: `${flow} input ${name}`, line: span[2], flow, spot: { face: 'timeline', what: 'input', id: name }, title: '「並び」に、手で置くノートの行があります。押すと、そこを見ます' });
-      else if (curves.includes(name)) curved(span[2], name);
+      else {
+        // Of a struct or an array, the first of those in it that have one.
+        const curve = curves.find((id) => id === name || id.startsWith(`${name}.`));
+        if (curve !== undefined) curved(span[2], curve);
+      }
     }
     for (const box of ruleBoxes(shape)) links.push({ key: `${flow} rule ${box}`, line: lineOf(box)!, flow, spot: { face: 'timeline', what: 'rule', id: box }, title: '「並び」に、この行が出すノートが見えます。押すと、そこを見ます' });
     for (const { id, level } of columnsOf(shape, shapes, files)) {

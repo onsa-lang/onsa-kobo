@@ -9,7 +9,7 @@ import type { FlowTable, Knob } from '../audio/table.ts';
 import { readTable } from '../audio/table.ts';
 import { panicOf } from '../audio/voice.ts';
 import type { NearScreen } from '../wiring/screen.ts';
-import { edgeOf, nearScreens, screenOf } from '../wiring/screen.ts';
+import { edgeOf, nearScreens, outOf, pathOf, screenOf } from '../wiring/screen.ts';
 import type { FlowWindow } from './flow-window.ts';
 import { sameTree } from './flow-window.ts';
 
@@ -36,9 +36,35 @@ interface Built {
   plan: Plan | undefined;
   runner: FlowRunner;
   table: FlowTable;
-  fields: string[];
+  /** By the number that a picture says a knob with. */
+  rows: Row[];
   /** Where each output begins. */
-  outs: Map<string, { at: number; count: number; ty: string }>;
+  outs: Outs;
+}
+
+type Outs = Map<string, { at: number; count: number }>;
+
+/** One value of `Params`: an input of the sound, or what is in one. */
+interface Row {
+  /** `eq.0.freq` */
+  path: string;
+  ty: string;
+  offset: number;
+  /** The channel of the output that turns it. */
+  out?: number;
+}
+
+function rowsOf(table: FlowTable, fields: readonly string[], outs: Outs): Row[] {
+  const seen = new Map<string, number>();
+  return (table.params?.fields ?? []).map(({ name, ty, offset }) => {
+    const path = pathOf(name, fields);
+    const out = outOf(path);
+    // Those of an array come one after another, as in the field.
+    const place = seen.get(out) ?? 0;
+    seen.set(out, place + 1);
+    const own = outs.get(out);
+    return { path, ty, offset, ...(own && place < own.count && { out: own.at + place }) };
+  });
 }
 
 export class Screen {
@@ -57,7 +83,7 @@ export class Screen {
   #last = NaN;
   #cell = new Float32Array(1);
   #picture = new Float32Array(0);
-  /** What the build was told last, by the number of the field. */
+  /** What the build was told last, by the number of the row. */
   #told: number[] = [];
   problem: string | undefined;
   /** What is no screen, or turns nothing, and why. */
@@ -75,15 +101,15 @@ export class Screen {
   /** Whether there is anything to show. */
   get there(): boolean { return this.#built !== undefined; }
 
-  /** The knob at this place among the inputs `at param` of the sound, as its code has them. */
+  /** The knob at this place among the inputs `at param` of the sound, as its code has them. A struct and an array count as all that is in them. */
   knob(at: number): Knob | undefined {
-    const field = this.#built?.fields[at];
-    return this.#model.knobs.find((k) => k.input === field);
+    const path = this.#built?.rows[at]?.path;
+    return this.#model.knobs.find((k) => k.path === path);
   }
 
   /** Whether a hand on it can turn this knob. */
   turns(knob: Knob): boolean {
-    return this.#built?.outs.has(knob.input) ?? false;
+    return this.#built?.rows.some((row) => row.path === knob.path && row.out !== undefined) ?? false;
   }
 
   /** It is built only while someone looks. */
@@ -110,7 +136,7 @@ export class Screen {
         const now = this.#source();
         if (!now || this.#from && sameTree(this.#from, now.files)) return;
         this.#from = now.files;
-        this.near = nearScreens(this.#model.flow, now.shapes);
+        this.near = nearScreens(this.#model.flow, now.shapes, now.files);
         this.coming = !this.there && screenOf(this.#model.flow, now.shapes) !== undefined;
         if (this.coming) this.#eye.changed();
         await this.#build(now);
@@ -133,7 +159,7 @@ export class Screen {
     if (!wasm) return void (this.problem = `画面の flow を使えません: ${answer.diagnostics?.[0]?.message ?? answer.error ?? `終了コード ${answer.exit}`}`);
     const old = this.#built;
     if (old && old.wasm.length === wasm.length && old.wasm.every((v, i) => v === wasm[i])) {
-      Object.assign(old, { plan: answer.plan, fields: edge.fields });
+      Object.assign(old, { plan: answer.plan, rows: rowsOf(old.table, edge.fields, old.outs) });
       return;
     }
     try {
@@ -144,8 +170,8 @@ export class Screen {
       const map = old?.plan && answer.plan && (await this.#compiler.request({ cmd: 'map', old: old.plan, new: answer.plan })).map;
       if (map) moveState({ ...old.runner.place, id: old.plan!.id }, { ...runner.place, id: answer.plan!.id }, map);
       let at = 0;
-      const outs = new Map((table.output?.signals ?? []).map(({ name, ty, channels: count = 1 }) => [name, { at: (at += count) - count, count, ty }]));
-      this.#built = { wasm, plan: answer.plan, runner, table, fields: edge.fields, outs };
+      const outs: Outs = new Map((table.output?.signals ?? []).map(({ name, channels: count = 1 }) => [name, { at: (at += count) - count, count }]));
+      this.#built = { wasm, plan: answer.plan, runner, table, rows: rowsOf(table, edge.fields, outs), outs };
       this.#told = [];
     } catch (e) {
       this.#fall(e instanceof RunnerPanic ? e : undefined, e);
@@ -183,15 +209,15 @@ export class Screen {
   #tick(touches: number[]): boolean {
     const built = this.#built;
     if (!built) return false;
-    const { runner, table, fields, outs } = built;
+    const { runner, rows } = built;
     const own = this.#model.table?.params?.fields;
-    const given = fields.map((field, i) => {
-      const knob = this.knob(i);
-      const host = own?.find((f) => f.name === field)?.host;
-      const { ty, offset } = table.params!.fields[i]!;
+    const knobs = new Map(this.#model.knobs.map((k) => [k.path, k]));
+    const given = rows.map(({ path, ty, offset, out }, i) => {
+      const knob = knobs.get(path);
+      const host = knob ? undefined : own?.find((f) => f.name === path)?.host;
       const value = knob ? this.#model.value(knob) : host === 'beat' ? this.#model.place() : HOST_REST[host ?? ''] ?? 0;
       if (this.#told[i] !== value) runner.set(ty, offset, this.#told[i] = value);
-      return { field, knob, value: Math.fround(value) };
+      return { out, knob, value: Math.fround(value) };
     });
     const wave = runner.inputs.length;
     if (wave > 0) {
@@ -210,9 +236,8 @@ export class Screen {
       return false;
     }
     let turned = false;
-    for (const { field, knob, value } of given) {
-      const out = outs.get(field);
-      const next = out && this.#read(out.at);
+    for (const { out, knob, value } of given) {
+      const next = out === undefined ? undefined : this.#read(out);
       if (!knob || next === undefined || !Number.isFinite(next) || next === value) continue;
       this.#model.turn(knob, next);
       this.#turned.add(knob);

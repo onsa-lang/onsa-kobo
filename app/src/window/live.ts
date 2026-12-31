@@ -13,7 +13,8 @@ import type { Project } from '../project/project.ts';
 import { KnobFile } from '../project/knob-file.ts';
 import type { SongFile } from '../project/song-file.ts';
 import type { Held } from '../wiring/knobs.ts';
-import { inRange, withDefault, withKnobs } from '../wiring/knobs.ts';
+import { withDefault } from '../wiring/defaults.ts';
+import { inRange, withKnobs } from '../wiring/knobs.ts';
 import type { Column } from '../wiring/mixer.ts';
 import { columnsOf, hushedBy } from '../wiring/mixer.ts';
 import { numberAt } from '../wiring/numbers.ts';
@@ -300,7 +301,7 @@ export class Live {
         value = Number(inRange(knob, fit(knob, to)));
         const model = own();
         if (kind === 'default') {
-          const input = model?.knobs.find((k) => k.id === knob.id || k.input === knob.input);
+          const input = model?.knobs.find((k) => k.path === knob.path);
           if (input && !model!.lined(input)) model!.turn(input, value);
           return;
         }
@@ -353,7 +354,7 @@ export class Live {
     const shape = this.check.shapes.find((s) => s.path === model.flow);
     if (!shape || !whole()) return undefined;
     const made = withDefault(shape, knob, this.check.files, model.value(knob));
-    if (!made) return `${knob.input} の default は数で書かれていないので、コードで直してください`;
+    if (!made) return `${knob.path} の default は、値がそのまま書かれていないので、コードで直してください`;
     model.turn(knob, made.value);
     write(made.text);
     await this.hear();

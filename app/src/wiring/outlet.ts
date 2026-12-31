@@ -4,7 +4,7 @@ import type { FlowShape, ReadShape, Tree, ValueShape } from '../compiler/protoco
 import { idsOf } from './diagram.ts';
 import { Trouble, sum } from './edit.ts';
 import { Page, apply } from './gather.ts';
-import { wordsOf } from './knobs.ts';
+import { fieldsIn } from './kinds.ts';
 
 interface Place { from: number; to: number; field?: string }
 
@@ -20,30 +20,6 @@ export interface Outlets {
   reads: readonly ReadShape[];
   /** The number of the `let` that they are in. */
   index?: number;
-}
-
-/** The parts between the commas of `Name { … }`, when the text is that. */
-function fieldsIn(text: string): { from: number; to: number; name: string; short: boolean }[] | undefined {
-  const words = wordsOf(text);
-  const head = /^\s*[A-Za-z_][\w.]*\s*\{/.exec(words);
-  if (!head || !words.trimEnd().endsWith('}')) return undefined;
-  const end = words.lastIndexOf('}');
-  const found: { from: number; to: number; name: string; short: boolean }[] = [];
-  let [depth, begin] = [0, head[0].length];
-  for (let at = begin; at <= end; at++) {
-    const c = words[at]!;
-    if (at === end || c === ',' && depth === 0) {
-      const part = words.slice(begin, at);
-      const named = /^\s*(\w+)\s*(:\s*)?/.exec(part);
-      if (named) {
-        const from = begin + (named[2] === undefined ? part.length - part.trimStart().length : named[0].length);
-        found.push({ from, to: begin + part.trimEnd().length, name: named[1]!, short: named[2] === undefined });
-      } else if (part.trim() !== '') return undefined;
-      begin = at + 1;
-    } else if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) depth--;
-  }
-  return found;
 }
 
 const letOf = (shape: FlowShape, value: ValueShape, text: string): number => {

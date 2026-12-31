@@ -99,7 +99,7 @@ export function flowView(name: Omit<FlowName, 'exported'>, model: FlowWindow, co
   const gui = guiFace(model, around.knobs, around.sound, around.screen(), around.open);
   const face = (which: WindowFace, label: string) => h('button', { role: 'tab', onclick: () => model.setFace(which) }, label);
   const hands = around.tables(code);
-  const mixer = mixerFace(model, { ...around, workshop: hands.workshop, group: (box) => grouping.of(box)?.hue, ports: (box) => wiring.portsOf(box), write: (box, port, text) => wiring.write(box, port, text), reveal: (box) => wiring.reveal(box) });
+  const mixer = mixerFace(model, { ...around, workshop: hands.workshop, group: (box) => grouping.of(box)?.hue, ports: (box) => wiring.portsOf(box), turned: (box, port, knob, value) => wiring.turned(box, port, knob, value), reveal: (box) => wiring.reveal(box) });
   const timeline = timelineFace(model, around.composer(), around.time, (input) => grouping.of(input), { ...hands, revealBox: (id) => wiring.reveal(id) });
   const tabs = { code: face('code', 'コード'), diagram: face('diagram', '図'), mixer: face('mixer', 'ミキサー'), timeline: face('timeline', '並び'), gui: face('gui', 'GUI') };
   const play = h('button', { class: 'play', title: '⌘Enter / Ctrl+Enter', onclick: () => { void (model.wanted ? model.stop() : model.play()); } });

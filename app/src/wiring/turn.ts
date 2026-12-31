@@ -3,12 +3,13 @@
 // it is. Whether the result is a program is for the compiler to say.
 import { MIDI_MESSAGE } from '../audio/table.ts';
 import type { Note } from '../audio/notes.ts';
+import { wordsOf } from '../compiler/names.ts';
 import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import { idsOf } from './diagram.ts';
 import { Trouble } from './edit.ts';
 import { callersOf } from './family.ts';
 import { Page, apply, fresh, readsOf, tidied, withUses } from './gather.ts';
-import { headOf, wordsOf } from './knobs.ts';
+import { headOf } from './knobs.ts';
 
 /** The boxes that put out messages: their notes can be known before they are played. */
 export function ruleBoxes(shape: FlowShape): string[] {
@@ -89,7 +90,7 @@ export function toCode(shape: FlowShape, files: Tree, input: string, notes: read
   const ids = idsOf(shape);
   const has = (fields: readonly [string, string][] | undefined, name: string, ty: string) => fields?.some(([n, t]) => n === name && t === ty) === true;
   const head = shape.lets.findIndex((l, i) => ids[i] !== undefined && l.value.kind === 'flow' && has(l.value.out?.fields ?? l.fields, 'beat', 'F64') && has(l.value.out?.fields ?? l.fields, 'playing', 'Bool'));
-  if (head < 0) throw new Trouble('曲の拍を読む箱がこの flow にありません。「曲の見本」の time.onsa の playhead~ のように、beat と playing を出す箱を足してください');
+  if (head < 0) throw new Trouble('曲の拍を読む箱がこの flow にありません。図の「＋ 箱」から playhead~（曲の位置）を足してから、もう一度してください');
   if (shape.lets.some((l, i) => i <= head && readsOf(l.value).some((r) => r.name === input))) throw new Trouble(`${ids[head]} が ${input} より下にあるので、置き換えられません`);
   const own = `${input}_clip`;
   const clip = clipText(own, input, notes);

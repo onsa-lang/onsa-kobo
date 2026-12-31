@@ -13,6 +13,8 @@ export interface Name {
   visible: 'pub' | 'package' | 'priv';
   /** Fields and variants, and what the `impl`s of this file give to the type. */
   members: Name[];
+  /** Of a field and a variant: what stands in the brackets of its `@param`. */
+  param?: string;
 }
 
 export interface Use {
@@ -132,23 +134,45 @@ function parts(text: string, open: number, form: RegExp, kind: string): Name[] {
   const found: Name[] = [];
   for (const part of split(inside.replace(/(?<!\/)\/\/(?!\/).*/g, ''))) {
     const doc = [...part.matchAll(/^\s*\/\/\/ ?(.*)/gm)].map((d) => d[1]).join(' ');
-    const m = form.exec(part.replace(/\/\/\/.*/g, '').trim());
-    if (m) found.push({ kind, name: m[2]!, head: tidy(m[3]!), doc, visible: seen(m[1]), members: [] });
+    const said = part.replace(/\/\/\/.*/g, '');
+    const param = inBrackets(said, /^\s*@param\s*\(/);
+    const m = form.exec((param ? said.slice(param.to + 1) : said).trim());
+    if (m) found.push({ kind, name: m[2]!, head: tidy(m[3]!), doc, visible: seen(m[1]), members: [], ...(param && { param: said.slice(param.from, param.to) }) });
   }
   return found;
 }
 
-/** At the commas outside of all brackets. */
+/** What is between the bracket at the end of `head` and the one that closes it. */
+export function inBrackets(text: string, head: RegExp): { from: number; to: number } | undefined {
+  const words = wordsOf(text);
+  const found = head.exec(words);
+  if (!found) return undefined;
+  const from = found.index + found[0].length;
+  for (let [at, depth] = [from, 1]; at < words.length; at++) {
+    if ('([{'.includes(words[at]!)) depth++;
+    else if (')]}'.includes(words[at]!) && --depth === 0) return { from, to: at };
+  }
+  return undefined;
+}
+
+/** The text without the letters of its comments and strings, which keep their length. */
+export const wordsOf = (text: string): string => text.replace(/"(?:[^"\\\n]|\\.)*"|\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
+
+/** At the commas outside of all brackets and strings. */
 export function split(text: string): string[] {
-  const found = [''];
-  let depth = 0;
-  for (const c of text) {
+  const words = wordsOf(text);
+  const found: string[] = [];
+  let [depth, from] = [0, 0];
+  for (let at = 0; at < text.length; at++) {
+    const c = words[at]!;
     if ('([{'.includes(c)) depth++;
     if (')]}'.includes(c)) depth--;
-    if (c === ',' && depth === 0) found.push('');
-    else found[found.length - 1] += c;
+    if (c === ',' && depth === 0) {
+      found.push(text.slice(from, at));
+      from = at + 1;
+    }
   }
-  return found;
+  return [...found, text.slice(from)];
 }
 
 /** On one line, without the attributes. */

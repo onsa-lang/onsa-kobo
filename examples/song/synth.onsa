@@ -1,7 +1,7 @@
 //! 音源。
 
-use std.dsp.{smooth, trig}
-use std.math.{exp, exp2, floor, sin, tan}
+use std.dsp.{key_to_hz, smooth, trig}
+use std.math.{exp, floor, sin, tan}
 use std.midi
 
 /// 今の鍵と強さ。離した後も、消えるまで鍵は残る。
@@ -19,8 +19,6 @@ rt fn next(was: Held, m: midi.Message) -> Held {
     was
   }
 }
-
-rt fn key_to_hz(key: U8) -> F32 { 440.0 * exp2(((key as F32) - 69.0) / 12.0) }
 
 flow saw(f0: F32 at sample) -> F32 at sample {
   let p = prev~(^phase) + f0 / sample_rate()
@@ -55,7 +53,7 @@ pub flow bass(
   cutoff: F32 at param,
 ) -> F32 at sample {
   let held = next(prev~(^held), m)
-  let hz = smooth~(key_to_hz(held.key), 0.008)
+  let hz = smooth~(key_to_hz(held.key as F32), 0.008)
   let level = held.level at sample
   let shape = decay~(trig~(midi.is_note_on(m)), 0.12)
   let src = 0.6 * saw~(hz) + 0.5 * saw~(0.5 * hz)
@@ -69,7 +67,7 @@ pub flow lead(
   cutoff: F32 at param,
 ) -> F32 at sample {
   let held = next(prev~(^held), m)
-  let hz = smooth~(key_to_hz(held.key), 0.004)
+  let hz = smooth~(key_to_hz(held.key as F32), 0.004)
   let level = held.level at sample
   let shape = decay~(trig~(midi.is_note_on(m)), 0.35)
   let src = 0.5 * saw~(hz * 1.004) + 0.5 * saw~(hz * 0.996)

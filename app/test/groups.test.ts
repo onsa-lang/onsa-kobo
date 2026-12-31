@@ -29,7 +29,7 @@ test('the first groups come from the wires, and what several of them use is in n
 });
 
 test('a box that is put into the wire goes with those that it stands between', () => {
-  const more = drawn({ ...song, 'song.onsa': song['song.onsa']!.replace('use time.playhead', 'use time.playhead\nuse fx.drive').replace("  let drums_ch = strip~(drums1,", "  let hot = drive~(drums1, 0.4)\n  let drums_ch = strip~(hot,") });
+  const more = drawn({ ...song, 'song.onsa': song['song.onsa']!.replace('use mix.', 'use fx.drive\nuse mix.').replace("  let drums_ch = strip~(drums1,", "  let hot = drive~(drums1, 0.4)\n  let drums_ch = strip~(hot,") });
   const kept = [{ name: 'beat', hue: 10, boxes: ['hits', 'drums1', 'drums_ch', 'drums_clock'] }, { name: 'rest', hue: 20, boxes: ['line', 'gone'] }, { boxes: ['bass1'] }];
   const groups = groupsOf(more.diagram, more.columns, kept);
   assert.equal(words(groups).beat, 'drums_clock hits drums1 hot drums_ch');

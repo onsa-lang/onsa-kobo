@@ -16,7 +16,11 @@ const LETTERS: Record<string, { way: number; far: boolean }> = { k: { way: 1, fa
 
 /** The value one step on: a hundredth of the way around, or a tenth when it goes `far`. A stepped knob goes by its steps, and by two at least when it goes far. */
 export function stepped(k: Knob, value: number, way: number, far: boolean, fine: boolean): number {
-  if (k.step !== undefined) return value + way * k.step * (far ? Math.max(2, Math.round((k.max - k.min) / k.step / 10)) : 1);
+  if (k.step !== undefined) {
+    const next = value + way * k.step * (far ? Math.max(2, Math.round((k.max - k.min) / k.step / 10)) : 1);
+    // `fit` takes no number over the end for the one at the end: it is no variant.
+    return k.choices ? Math.min(k.max, Math.max(k.min, next)) : next;
+  }
   return fromPlace(k, (toPlace(k, value) || 0) + way * (far ? 0.1 : 0.01) * (fine ? 0.1 : 1));
 }
 
@@ -30,8 +34,9 @@ export function fromPlace(k: Knob, place: number): number {
   return k.scale === 'log' ? k.min * (k.max / k.min) ** p : k.min + p * (k.max - k.min);
 }
 
-/** Three figures are enough to read; a stepped value is shown as it is. */
+/** Three figures are enough to read; a stepped value is shown as it is, and a variant by its name. */
 export function show(k: Knob, value: number): string {
+  if (k.choices) return k.choices.find((c) => c.value === value)?.label ?? String(value);
   if (k.kind === 'integer' || k.step !== undefined) return String(value);
   const digits = value === 0 ? 2 : Math.min(4, Math.max(0, 2 - Math.floor(Math.log10(Math.abs(value)))));
   return value.toFixed(digits);
@@ -46,6 +51,7 @@ export interface KnobView {
 /** `letters`: `h`, `j`, `k` and `l` turn it too. Not where the letters of the computer play notes. */
 export function knobView(k: Knob, get: () => number, turn: (value: number) => void, done?: Done, letters = false): KnobView {
   if (k.kind === 'bool') return switchView(k, get, turn, done);
+  if (k.kind === 'choice') return choiceView(k, get, turn, done);
   return k.ranged ? dialView(k, get, turn, done, letters) : numberView(k, get, turn, done);
 }
 
@@ -64,6 +70,15 @@ function switchView(k: Knob, get: () => number, turn: (value: number) => void, d
   const refresh = () => { box.checked = get() !== 0; };
   refresh();
   return { element: h('label', { class: 'knob switch', 'data-id': k.id }, h('span', { class: 'name', title: k.id }, k.label), box), refresh };
+}
+
+/** One of the names. A list that opens takes the same room for two of them and for twenty. */
+function choiceView(k: Knob, get: () => number, turn: (value: number) => void, done: Done): KnobView {
+  const list = h('select', { 'aria-label': k.label, onchange: () => { turn(Number(list.value)); done?.(); } },
+    ...k.choices!.map(({ value, label }) => h('option', { value }, label)));
+  const refresh = () => { list.value = String(get()); };
+  refresh();
+  return { element: h('label', { class: 'knob one-of', 'data-id': k.id }, h('span', { class: 'name', title: k.id }, k.label), list), refresh };
 }
 
 /** The number under a knob, which can be typed. */

@@ -209,7 +209,7 @@ test('the GUI face shows the line or the spectrogram, and the next window begins
 
 test('how far a key goes, by the ends, the scale and the steps', async () => {
   const { stepped } = await import('../src/ui/knob.ts');
-  const knob = (more: Partial<Knob>): Knob => ({ id: '', label: '', unit: '', kind: 'float', ranged: true, min: 0, max: 200, initial: 0, scale: 'linear', ty: 'F32', offset: 0, input: '', ...more });
+  const knob = (more: Partial<Knob>): Knob => ({ id: '', label: '', group: '', path: '', unit: '', kind: 'float', ranged: true, min: 0, max: 200, initial: 0, scale: 'linear', ty: 'F32', offset: 0, input: '', ...more });
   const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b)), `${a} ${b}`);
   near(stepped(knob({}), 80, 1, false, false), 82);
   near(stepped(knob({}), 80, -1, true, false), 60);

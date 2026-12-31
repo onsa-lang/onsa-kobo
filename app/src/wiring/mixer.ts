@@ -1,10 +1,11 @@
 // The mixer of a flow (KD-28): the boxes whose sound goes straight into what the flow puts out, one beside the other.
 // All of it is read from the code each time. Nothing here is kept but which columns are heard alone, and that is kept
 // nowhere but in the window.
+import { wordsOf } from '../compiler/names.ts';
 import type { FlowShape, Tree } from '../compiler/protocol.ts';
 import type { Box, Diagram } from './diagram.ts';
 import { diagramOf } from './diagram.ts';
-import { attributeOf, partId, wordsOf } from './knobs.ts';
+import { attributeOf, partId } from './knobs.ts';
 
 export interface Column {
   /** Its box. */

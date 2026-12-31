@@ -396,7 +396,7 @@ test('a new box, its name and a number', async () => {
   const folder = await open();
   await page.click('.window.front button', '図');
   const choice = page.find('.tools select') as HTMLSelectElement;
-  assert.deepEqual([...choice.options].map((o) => o.value), ['', 'parts.osc~', 'parts.filter~', 'parts.split~', 'expr', 'prev', 'delay', 'vdelay']);
+  assert.deepEqual([...choice.options].map((o) => o.value), ['', 'parts.osc~', 'parts.filter~', 'parts.split~', 'expr', 'playhead', 'prev', 'delay', 'vdelay']);
   choice.value = 'parts.filter~';
   choice.dispatchEvent(new Event('change'));
   await settled(() => ids().includes('filter3'), 'the box');

@@ -158,9 +158,10 @@ pub flow kobo_edge(touch: U32 at event, p0: F32 at param, p1: F32 at param, p2: 
 test('what is nearly a screen, or nearly a knob of it, is said', () => {
   const files = example('face');
   const near = (change: (text: string) => string) => {
-    const { shapes, diagnostics } = check({ ...files, 'tone_face.onsa': change(files['tone_face.onsa']!.replace(/\ntest [^]*/, '\n')) });
+    const now = { ...files, 'tone_face.onsa': change(files['tone_face.onsa']!.replace(/\ntest [^]*/, '\n')) };
+    const { shapes, diagnostics } = check(now);
     assert.deepEqual(diagnostics, []);
-    return { screen: screenOf('tone.tone', shapes)?.name, near: nearScreens('tone.tone', shapes).map((n) => n.text) };
+    return { screen: screenOf('tone.tone', shapes)?.name, near: nearScreens('tone.tone', shapes, now).map((n) => n.text) };
   };
   assert.deepEqual(near((t) => t), { screen: 'tone_face', near: [] });
   assert.deepEqual(near((t) => t.replace('picture: Picture,', 'pictur: Picture,').replace('picture: picture(', 'pictur: picture(')), { screen: undefined, near: ['tone_face は、出力に picture という名前の絵の欄が無いので、tone の画面になりません（あるのは pictur）'] });
@@ -169,7 +170,74 @@ test('what is nearly a screen, or nearly a knob of it, is said', () => {
   assert.deepEqual(near((t) => `${t}\npub flow other(now: tone.Params at param) -> View at sample { View { cutoff: now.cutoff, picture: [0.0; 512] } }\n`), { screen: 'tone_face', near: ['other も tone の画面になれますが、出ているのは tone_face です'] });
   // A part of the screen, and a flow that has nothing to do with it.
   assert.deepEqual(near((t) => `${t}\npub flow other(now: tone.Params at param) -> F32 at sample { now.cutoff }\n`).near, []);
-  assert.deepEqual(nearScreens('voice.voice', check(example('first')).shapes), []);
+  assert.deepEqual(nearScreens('voice.voice', check(example('first')).shapes, example('first')), []);
+});
+
+test('a screen gets and turns the knobs in a struct, in an array and of an enum', async () => {
+  const files: Tree = {
+    'onsa.toml': '[package]\nname = "p"\nedition = "2026"\n',
+    'kinds.onsa': `pub enum Mode: Ordinal {
+  Low,
+  Band,
+  High,
+}
+pub struct Env {
+  @param(min: 0.0, max: 5.0, default: 0.5)
+  attack: F32,
+  @param(default: Mode.High)
+  mode: Mode,
+}
+`,
+    'tone.onsa': `use kinds.{Env, Mode}
+
+pub struct Band {
+  @param(min: 20.0, max: 20000.0, default: 1000.0)
+  freq: F32,
+  @param(default: true)
+  on: Bool,
+}
+pub flow tone(@host(tempo) bpm: F64 at param, env: Env at param, @param(default: Mode.Band) mode: Mode at param, eq: [Band; 3] at param) -> F32 at sample {
+  if eq[1].on { eq[1].freq * env.attack } else { F32.from(bpm) }
+}
+`,
+    'face.onsa': `use tone.tone
+
+pub struct View {
+  env_attack: F32,
+  env_mode: U32,
+  mode: U32,
+  eq_freq: [F32; 3],
+  eq_on: [Bool; 3],
+  picture: [F32; 16],
+}
+pub flow face(touch: U32 at event, now: tone.Params at param) -> View at sample {
+  let n = (touch at sample) & 3
+  let _ = now.eq[0].on
+  View {
+    env_attack: if n > 0 { 2.0 } else { now.env.attack },
+    env_mode: if n > 0 { 0 } else { now.env.mode.ordinal() },
+    mode: if n > 0 { 2 } else { now.mode.ordinal() },
+    eq_freq: if n > 0 { [now.eq[0].freq, 440.0, now.eq[2].freq] } else { [now.eq[0].freq, now.eq[1].freq, now.eq[2].freq] },
+    eq_on: if n > 0 { [true, true, false] } else { [now.eq[0].on, now.eq[1].on, now.eq[2].on] },
+    picture: [0.0; 16],
+  }
+}
+`,
+  };
+  const { shapes, diagnostics } = check(files);
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(nearScreens('tone.tone', shapes, files), []);
+  const s = await screen(files);
+  assert.equal(s.face.problem, undefined);
+  s.frame();
+  assert.deepEqual(s.told, ['changed'], 'it says what it was told');
+  // The numbers of the knobs count each of them, and what the host gives.
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 9].map((i) => s.face.knob(i)?.path), [undefined, 'env.attack', 'env.mode', 'mode', 'eq.0.freq', 'eq.0.on', 'eq.2.on']);
+  assert.ok(s.model.knobs.every((k) => s.face.turns(k)));
+  s.face.touch('up', 0, 0.75);
+  s.frame();
+  assert.deepEqual(s.model.turned, { 'env.attack': 2, 'env.mode': 0, mode: 2, 'eq.1.freq': 440, 'eq.2.on': 0 });
+  assert.deepEqual(s.told, ['changed', 'turned', 'kept']);
 });
 
 test('a picture that the page cannot read, or that is too long, is not drawn in silence', async () => {

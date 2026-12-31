@@ -115,7 +115,7 @@ test('the list opens while typing, and Enter or Tab takes the word', async () =>
   const editor = await openText(FLOW);
   editor.go('x * 0.5');
   editor.type(' + smo');
-  assert.deepEqual(editor.choices, ['smooth']);
+  assert.deepEqual(editor.choices, ['smooth', 'smooth_now']);
   assert.equal(editor.press('Tab').defaultPrevented, true);
   assert.match(editor.text, /x \* 0\.5 \+ smooth~$/m);
   assert.deepEqual(editor.choices, []);
@@ -137,7 +137,7 @@ test('the list goes away: Escape, a move, a paste, a word that is whole', async 
   editor.press('Escape');
   assert.deepEqual(editor.choices, []);
   editor.type('m');
-  assert.deepEqual(editor.choices, ['smooth']);
+  assert.deepEqual(editor.choices, ['smooth', 'smooth_now']);
   editor.go('let y');
   assert.deepEqual(editor.choices, []);
   editor.replace('0.5 + sm', '0.5 + smo');
@@ -287,7 +287,7 @@ test('vim: the list of words, the fixes, the undo and the keys of the page', asy
   editor.type('a');
   await settled();
   editor.type(' + smo');
-  assert.deepEqual(editor.choices, ['smooth']);
+  assert.deepEqual(editor.choices, ['smooth', 'smooth_now']);
   editor.press('n', { ctrlKey: true });
   editor.press('Enter');
   editor.type('(x, 0.1) + sm');
@@ -295,7 +295,7 @@ test('vim: the list of words, the fixes, the undo and the keys of the page', asy
   await settled();
   assert.deepEqual(editor.choices, []);
   assert.equal(page.find('.cm-vim-panel').textContent!.includes('NORMAL'), true, 'Escape ends the list and the typing');
-  assert.match(editor.text, /x \* 0\.5 \+ smooth~\(x, 0\.1\) \+ sm$/m);
+  assert.match(editor.text, /x \* 0\.5 \+ smooth_now~\(x, 0\.1\) \+ sm$/m);
   editor.type('x');
   assert.deepEqual(editor.choices, [], 'no list for a command');
   editor.type('u');

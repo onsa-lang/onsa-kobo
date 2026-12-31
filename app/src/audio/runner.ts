@@ -2,6 +2,7 @@
 // nothing of the page or of the AudioWorklet, so that the tests run it in Node. All the memory it needs is
 // taken when it is made: `process` allocates nothing.
 import type { FlowTable, Signals } from './table.ts';
+import { restOf } from './table.ts';
 
 export interface FlowEvent {
   input: number;
@@ -138,10 +139,9 @@ export class FlowRunner {
       if (call('params_default')) {
         call('params_default')(this.#params);
       } else {
-        // A flow with an input `at param` that has no `@param` comes without the function.
-        for (const { ty, offset, param, host } of table.params.fields) {
-          const value = param ? Number(param.default) : HOST_REST[host ?? ''] ?? 0;
-          write(this.#view, ty, this.#params + offset, value);
+        // A flow with a knob that has no `default` comes without the function.
+        for (const field of table.params.fields) {
+          write(this.#view, field.ty, this.#params + field.offset, HOST_REST[field.host ?? ''] ?? restOf(field));
         }
       }
       this.#changed = true;

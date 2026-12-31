@@ -2,6 +2,7 @@
 // copy of the program in which it can be called from here. For the trial of docs/design/screen.md.
 import type { FlowShape, PortShape, Tree } from '../compiler/protocol.ts';
 import { childrenIn } from './family.ts';
+import { kindsOf, leavesOf } from './kinds.ts';
 
 export interface Edge {
   files: Tree;
@@ -10,6 +11,12 @@ export interface Edge {
   /** The fields of `Params` that the inputs `p0`, `p1` and so on of that flow are. */
   fields: string[];
 }
+
+/** The way to a knob, when it is one of the inputs of an edge: `p3.0.freq` is `eq.0.freq`. */
+export const pathOf = (name: string, fields: readonly string[]): string => name.replace(/^p(\d+)/, (_, i: string) => fields[Number(i)] ?? '');
+
+/** The field of the output that turns a knob: `eq.0.freq` is of `eq_freq`, a field that is an array when there are many of them. */
+export const outOf = (path: string): string => path.split('.').filter((step) => !/^\d+$/.test(step)).join('_');
 
 const NUMBERS = /^\[F32; \w+\]$/;
 const moduleOf = (path: string) => path.slice(0, path.lastIndexOf('.'));
@@ -36,15 +43,18 @@ function whole(some: FlowShape[], shapes: readonly FlowShape[]): FlowShape[] {
 export interface NearScreen { text: string; file: string; line: number }
 
 /** What is seen nowhere, or does nothing, though it looks as if it was meant to (KT-46): nothing of it is an error. */
-export function nearScreens(flow: string, shapes: readonly FlowShape[]): NearScreen[] {
+export function nearScreens(flow: string, shapes: readonly FlowShape[], files: Tree): NearScreen[] {
   const own = lastOf(flow);
   const at = ({ file, name_span: [line] }: FlowShape, text: string): NearScreen => ({ file, line, text });
   const [screen, ...others] = screensOf(flow, shapes);
   if (screen) {
-    const knobs = screen.inputs.find((i) => ownKnobs(i, flow))?.fields ?? [];
+    const knobs = new Set((screen.inputs.find((i) => ownKnobs(i, flow))?.fields ?? []).flatMap(([name, ty]) => {
+      const kind = kindsOf(files).of(ty, moduleOf(screen.path));
+      return kind ? leavesOf(kind, name).map((leaf) => outOf(leaf.way.join('.'))) : [name];
+    }));
     return [
       ...others.map((s) => at(s, `${s.name} も ${own} の画面になれますが、出ているのは ${screen.name} です`)),
-      ...(screen.out.fields ?? []).filter(([name, ty]) => !ty.startsWith('[') && !knobs.some(([knob]) => knob === name))
+      ...(screen.out.fields ?? []).filter(([name, ty]) => !ty.startsWith('[') && !knobs.has(name))
         .map(([name]) => at(screen, `${screen.name} の出力の ${name} は、${own} のつまみの名前ではないので、何も回しません`)),
     ];
   }
@@ -66,11 +76,25 @@ export function edgeOf(face: FlowShape, flow: string, files: Tree): Edge | strin
   const fields = face.inputs.find((i) => ownKnobs(i, flow))?.fields ?? [];
   const inputs: string[] = [];
   const args: string[] = [];
+  /** By module: what of it the text names. */
+  const uses = new Map<string, Set<string>>();
+  const twice = new Set<string>();
+  const use = (path: string) => {
+    const [module, name] = [moduleOf(path), lastOf(path)];
+    if ([...uses].some(([other, names]) => other !== module && names.has(name))) twice.add(name);
+    uses.set(module, (uses.get(module) ?? new Set()).add(name));
+  };
+  /** A type as the compiler says it of the screen: one of its own module has none in front. */
+  const typed = (ty: string) => ty.replace(/[A-Za-z_][\w.]*/g, (word) => {
+    if (/^(?:F32|F64|Bool|[IU]\d+)$/.test(word)) return word;
+    use(word.includes('.') ? word : `${moduleOf(face.path)}.${word}`);
+    return lastOf(word);
+  });
   for (const input of face.inputs) {
     const { name, ty = '', clock } = input;
     if (ownKnobs(input, flow)) {
       if (args.some((a) => a.includes('{'))) return `${name}: つまみを受ける入力は一つだけです`;
-      inputs.push(...fields.map(([, ty], i) => `p${i}: ${ty} at param`));
+      inputs.push(...fields.map(([, ty], i) => `p${i}: ${typed(ty)} at param`));
       args.push(`${lastOf(flow)}.Params { ${fields.map(([field], i) => `${field}: p${i}`).join(', ')} }`);
     } else if (clock === 'event' && ty === 'U32' || clock === 'sample' && NUMBERS.test(ty)) {
       const own = clock === 'event' ? 'touch' : 'wave';
@@ -82,10 +106,8 @@ export function edgeOf(face: FlowShape, flow: string, files: Tree): Edge | strin
     }
   }
   const out = face.out.ty!;
-  const uses = new Map<string, Set<string>>();
-  for (const path of [flow, face.path, out.includes('.') ? out : `${moduleOf(face.path)}.${out}`]) {
-    uses.set(moduleOf(path), (uses.get(moduleOf(path)) ?? new Set()).add(lastOf(path)));
-  }
+  for (const path of [flow, face.path, out.includes('.') ? out : `${moduleOf(face.path)}.${out}`]) use(path);
+  if (twice.size > 0) return `${[...twice].join('、')} という名前の型が、二つのファイルにあります。片方の名前を変えてください`;
   let name = 'kobo_edge';
   while (Object.keys(files).some((path) => path.startsWith(name))) name += '_x';
   const text = `${[...uses].map(([module, names]) => `use ${module}.{${[...names].join(', ')}}\n`).join('')}

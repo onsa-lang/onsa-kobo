@@ -259,7 +259,8 @@ pub flow patch(m: midi.Message at event) -> F32 at sample {
 }
 `);
   // The place of the song and its tempo come from the host, the same for all.
-  let timed: Tree = { ...example('song'), 'patch.onsa': emptyFlow('patch') };
+  const time = `use std.transport\n\npub flow playhead(t: transport.Event at event, @host(beat) beat: F64 at param, @host(tempo) tempo: F64 at param) -> F32 at sample {\n  let now = transport.playhead~(t, beat, tempo)\n  F32.from(now.beat)\n}\n`;
+  let timed: Tree = { ...example('song'), 'time.onsa': time, 'patch.onsa': emptyFlow('patch') };
   for (const path of ['time.playhead', 'song.song']) timed = add(timed, path, 'patch.onsa');
   assert.match(timed['patch.onsa']!, /^pub flow patch\(t: transport\.Event at event, @host\(beat\) beat: F64 at param, @host\(tempo\) tempo: F64 at param, lead_notes: midi\.Message at event\) -> /m);
   assert.match(timed['patch.onsa']!, /let playhead1 = playhead~\(t, beat, tempo\)\n[^]*let song1 = song~\(t, beat, tempo, lead_notes, 1800\.0\)/);

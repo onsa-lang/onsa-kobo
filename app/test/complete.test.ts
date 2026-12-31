@@ -31,8 +31,8 @@ test('the names of the sources are those that the compiler sees', () => {
     const read = namesOf(files[`${path}.onsa`]!).items.filter((i) => i.kind !== 'type').map((i) => `${i.kind} ${i.name}`);
     assert.deepEqual(read.sort(), items.map((i) => `${i.kind} ${i.name}`).sort(), path);
   }
-  const wrap = namesOf(files['parts.onsa']!).items.find((i) => i.name === 'wrap01')!;
-  assert.deepEqual([wrap.head, wrap.doc, wrap.visible], ['(x: F32) -> F32', '0 以上 1 未満に折り返す。', 'pub']);
+  const saw = namesOf(files['parts.onsa']!).items.find((i) => i.name === 'saw')!;
+  assert.deepEqual([saw.head, saw.doc, saw.visible], ['(f0: F32 at sample) -> F32 at sample', '素朴なのこぎり波（エイリアシングあり）。', 'pub']);
   const keys = namesOf(files['keys.onsa']!).items.find((i) => i.name === 'keys')!;
   assert.equal(keys.head, '(m: midi.Message at event, tone: F32 at param, release: F32 at param, octave_down: Bool at param) -> F32 at sample');
 });
@@ -62,9 +62,9 @@ test('in the body: what is near comes first, and later lets only after ^', () =>
 });
 
 test('a name from elsewhere brings its use', () => {
-  assert.match(take(flow('let y = wra|')), /^use parts\.\{resonator, saw, wrap01\}\n/);
+  assert.match(take(flow('let y = sa|').replace('{resonator, saw}', '{resonator}').replace('saw~(f0)', 'f0'), 'saw'), /^use parts\.\{resonator, saw\}\n/);
   assert.match(take(flow('let y = db_|')), /^use parts\.\{resonator, saw\}\nuse std\.midi\nuse std\.dsp\.db_to_amp\n\npub[^]*let y = db_to_amp\n/);
-  assert.deepEqual(at(flow('let y = amp|')).labels, ['db_to_amp'], 'by a later part of the name');
+  assert.deepEqual(at(flow('let y = amp|')).labels, ['amp_to_db', 'db_to_amp'], 'also by a later part of the name');
   assert.equal(take('fn f(x: F32) -> F32 {\n  sin|\n}\n'), 'use std.math.sin\n\nfn f(x: F32) -> F32 {\n  sin\n}\n');
   assert.equal(take('//! 説明\n\nfn f(x: F32) -> F32 {\n  sin|(x)\n}\n'), '//! 説明\n\nuse std.math.sin\n\nfn f(x: F32) -> F32 {\n  sin(x)\n}\n');
   const done = take('pub fn f(x: F32) -> F32 {\n  sin|(x)\n}\n');
@@ -90,8 +90,8 @@ test('after a dot', () => {
 test('a use, an attribute, a clock, a type', () => {
   assert.deepEqual(at('use |').labels, ['echo', 'keys', 'parts', 'std']);
   assert.ok(['dsp', 'math', 'midi'].every((m) => at('use std.|').labels.includes(m)));
-  assert.deepEqual(at('use parts.|').labels, ['wrap01', 'saw', 'resonator']);
-  assert.deepEqual(at('use parts.{saw, |').labels, ['wrap01', 'resonator']);
+  assert.deepEqual(at('use parts.|').labels, ['saw', 'resonator']);
+  assert.deepEqual(at('use parts.{saw, |').labels, ['resonator']);
   assert.equal(take('use parts.re|'), 'use parts.resonator');
   assert.ok(at('use std.dsp.|').labels.includes('test'));
   assert.deepEqual(at('@|').labels, ['export', 'param', 'host', 'latency', 'mem', 'fp', 'repr']);
@@ -102,6 +102,22 @@ test('a use, an attribute, a clock, a type', () => {
   assert.equal(at('pub flow a(x: F|').labels[0], 'F32');
   assert.equal(at('pub flow a(x: Mes|').found!.choices[0]!.detail, 'use std.midi.Message');
   assert.equal(at('pub fl|').labels[0], 'flow');
+});
+
+test('the keys of a @param go by what it stands before, and a default is one of the names', () => {
+  const inside = (what: string) => at(what).labels;
+  const all = ['min', 'max', 'default', 'unit', 'scale', 'step', 'label', 'id'];
+  assert.deepEqual(inside('pub flow a(\n  @param(|)\n  x: F32 at param,\n) {}\n'), all);
+  assert.deepEqual(inside('pub flow a(\n  @param(|)\n  x: [[F32; 2]; 2] at param,\n) {}\n'), all);
+  assert.deepEqual(inside('pub flow a(@param(|) on: Bool at param) {}\n'), ['default', 'unit', 'label', 'id']);
+  assert.deepEqual(inside('pub struct P {\n  @param(default: Mode.A, |) // x\n  mode: Mode,\n}\n'), ['label', 'id']);
+  assert.deepEqual(inside('pub enum Mode: Ordinal {\n  @param(|)\n  Low,\n  High,\n}\n'), ['label']);
+  const mode = 'pub enum Mode: Ordinal {\n  @param(label: "x")\n  Low,\n  High,\n}\n';
+  assert.deepEqual(inside(`${mode}pub struct P {\n  @param(default: |)\n  mode: Mode,\n}\n`), ['Mode.Low', 'Mode.High']);
+  assert.deepEqual(inside(`${mode}pub struct P {\n  @param(label: "a", default: Mode.|)\n  mode: Mode,\n}\n`), ['Low', 'High']);
+  assert.match(take(`${mode}pub flow a(@param(default: M|) mode: Mode at param) {}\n`, 'Mode.High'), /@param\(default: Mode\.High\) mode/);
+  assert.deepEqual(inside('pub flow a(@param(default: |) on: Bool at param) {}\n'), ['true', 'false']);
+  assert.deepEqual(inside('pub flow a(@param(default: |) x: F32 at param) {}\n'), []);
 });
 
 test('no list where no name can be', () => {

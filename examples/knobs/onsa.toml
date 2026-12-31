@@ -1,0 +1,3 @@
+[package]
+name = "knobs"
+edition = "2026"

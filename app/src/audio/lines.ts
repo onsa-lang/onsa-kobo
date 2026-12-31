@@ -2,7 +2,7 @@
 // nothing of the flows and nothing of the browser.
 import type { Clock, Span } from './clock.ts';
 import type { Knob } from './table.ts';
-import { fit } from './table.ts';
+import { fit, jumps } from './table.ts';
 
 /** A place in quarter notes, and the value there. Of two at one place, the later one is what it jumps to. */
 export type Point = readonly [at: number, value: number];
@@ -16,7 +16,7 @@ export const TICK = 128;
 /** Between two points it goes as the knob does: straight on the way that the hand turns it. */
 function between(knob: Knob, [from, a]: Point, [to, b]: Point, beat: number): number {
   const part = Math.min(1, Math.max(0, (beat - from) / (to - from)));
-  if (a === b || knob.kind === 'bool') return a;
+  if (a === b || jumps(knob)) return a;
   return knob.scale === 'log' && a > 0 && b > 0 ? a * (b / a) ** part : a + (b - a) * part;
 }
 
@@ -64,7 +64,7 @@ export class LineRunner {
     }
     const next = points[last + 1];
     this.until = next ? clock.frameIn(span, next[0]) : Infinity;
-    if (last < 0 || !next || knob.kind === 'bool' || points[last]![1] === next[1]) return valueAfter(points, knob, last, 0);
+    if (last < 0 || !next || jumps(knob) || points[last]![1] === next[1]) return valueAfter(points, knob, last, 0);
     // Where a block is cut between two steps, the value is still that of the first of them.
     const step = frame - (span.run + frame) % TICK;
     this.until = Math.min(this.until, step + TICK);

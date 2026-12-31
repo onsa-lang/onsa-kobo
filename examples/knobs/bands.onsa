@@ -1,0 +1,65 @@
+//! 音色を変える帯。つまみの型もここにある。
+
+use std.dsp.db_to_amp
+use std.math.{sqrt, tan}
+
+/// 帯の形。`Ordinal` を付けた enum は、つまみにできる。
+pub enum Shape: Ordinal {
+  @param(label: "山")
+  Bell,
+  @param(label: "低い側")
+  Low,
+  @param(label: "高い側")
+  High,
+}
+
+/// 帯一つのつまみ。
+pub struct Band {
+  @param(min: 30.0, max: 12000.0, default: 1000.0, unit: "Hz", scale: "log", label: "高さ")
+  freq: F32,
+  @param(min: -18.0, max: 18.0, default: 0.0, unit: "dB", label: "増減")
+  gain: F32,
+  @param(default: Shape.Bell, label: "形")
+  shape: Shape,
+}
+
+const Q: F32 = 0.7 // 山の鋭さ
+
+struct Sums {
+  a1: F32,
+  a2: F32,
+  a3: F32,
+  dry: F32,
+  mid: F32,
+  low: F32,
+}
+
+/// つまみから決まる数。つまみが動いた時だけ計算される。
+rt fn sums(b: Band, rate: F32) -> Sums {
+  let a = db_to_amp(0.5 * b.gain)
+  let g0 = tan(F32.PI * b.freq / rate)
+  let (g, k) = match b.shape {
+    Shape.Bell => (g0, 1.0 / (Q * a)),
+    Shape.Low => (g0 / sqrt(a), 1.0 / Q),
+    Shape.High => (g0 * sqrt(a), 1.0 / Q),
+  }
+  let (dry, mid, low) = match b.shape {
+    Shape.Bell => (1.0, k * (a * a - 1.0), 0.0),
+    Shape.Low => (1.0, k * (a - 1.0), a * a - 1.0),
+    Shape.High => (a * a, k * (1.0 - a) * a, 1.0 - a * a),
+  }
+  let a1 = 1.0 / (1.0 + g * (g + k))
+  Sums { a1: a1, a2: g * a1, a3: g * g * a1, dry: dry, mid: mid, low: low }
+}
+
+/// 帯一つ（二次、TPT）。つまみの組を、一つの入力で受ける。
+pub flow band(x: F32 at sample, b: Band at param) -> F32 at sample {
+  let c = sums(b, sample_rate())
+  let s1 = prev~(^n1)
+  let s2 = prev~(^n2)
+  let v1 = c.a1 * s1 + c.a2 * (x - s2)
+  let v2 = s2 + c.a2 * s1 + c.a3 * (x - s2)
+  let n1 = 2.0 * v1 - s1
+  let n2 = 2.0 * v2 - s2
+  c.dry * x + c.mid * v1 + c.low * v2
+}

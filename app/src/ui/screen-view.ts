@@ -2,6 +2,7 @@
 // letters, the numbers with their units, the keys and the screen reader are of the page.
 import type { Screen } from '../window/screen.ts';
 import type { FlowWindow } from '../window/flow-window.ts';
+import { nameOf } from '../window/board.ts';
 import { h, put, set } from './dom.ts';
 import { show, stepped } from './knob.ts';
 import { eachFrame } from './scope-view.ts';
@@ -91,7 +92,7 @@ export function screenView(screen: Screen, model: FlowWindow, turned: () => void
     const percent = (v: number, all: number) => `${100 * v / all}%`;
     Object.assign(s.style, { left: percent(x!, size[0]), top: percent(y!, size[1]), width: percent(w!, size[0]), height: percent(tall!, size[1]) });
     const value = model.value(knob);
-    set(s, { 'aria-label': knob.label, 'aria-valuemin': knob.min, 'aria-valuemax': knob.max, 'aria-valuenow': value, 'aria-valuetext': `${show(knob, value)} ${knob.unit}`.trim() });
+    set(s, { 'aria-label': nameOf(knob), 'aria-valuemin': knob.min, 'aria-valuemax': knob.max, 'aria-valuenow': value, 'aria-valuetext': `${show(knob, value)} ${knob.unit}`.trim() });
   };
 
   // ---- the picture ----

@@ -43,7 +43,7 @@ const FLOW_WORDS: [string, string, string, number?][] = [
 const ATTRIBUTES: Record<string, { doc: string; keys: [string, string, number?][] }> = {
   export: { doc: '外から使う flow や関数', keys: [] },
   param: {
-    doc: 'つまみになる入力',
+    doc: 'つまみになる入力とフィールド、列挙子の表示の字',
     keys: [['min', 'min: '], ['max', 'max: '], ['default', 'default: '], ['unit', 'unit: ""', 7], ['scale', 'scale: "log"'], ['step', 'step: '], ['label', 'label: ""', 8], ['id', 'id: ""', 5]],
   },
   host: { doc: 'ホストの情報の入力', keys: ['tempo', 'beat', 'bar_start', 'sig_num', 'sig_den'].map((k) => [k, k]) },
@@ -52,6 +52,9 @@ const ATTRIBUTES: Record<string, { doc: string; keys: [string, string, number?][
   fp: { doc: '浮動小数の計算の決まり', keys: [['relaxed', 'relaxed']] },
   repr: { doc: 'struct の並べ方', keys: [['c', 'c']] },
 };
+
+/** Which keys a `@param` may have, by what it stands before (onsalang spec §11.7). A number may have them all. */
+const PARAM_KEYS = { switch: words('default unit label id'), many: words('default label id'), variant: ['label'] };
 
 /** In a flow, a fn or a test: what it is, and the text of its head and body. */
 interface Scope {
@@ -111,7 +114,11 @@ export class Completer {
       })), true);
     }
     const attribute = /@(\w+)\(((?:"[^"\n]*"|[^()"])*)$/.exec(text.slice(Math.max(0, from - 1000), from));
-    if (attribute) return answer(keys(attribute[1]!, attribute[2]!), true);
+    if (attribute) {
+      const value = attribute[1] === 'param' && /(?:^|,)\s*default:\s*(?:((?:\w+\.)*\w+)\.)?$/.exec(attribute[2]!);
+      if (value) return answer(value[1] ? this.#members(value[1], own, undefined, here).filter((c) => c.kind === 'variant') : this.#defaults(after(text, at), own, here), true);
+      return answer(keys(attribute[1]!, attribute[2]!, attribute[1] === 'param' ? after(text, at) : undefined), true);
+    }
 
     const use = /^use\s+((?:\w+\.)*)(?:\{([^}]*))?$/.exec(before);
     if (use) return answer(this.#importable(use[1]!.slice(0, -1), here, words(use[2]?.replace(/[,\s]+/g, ' ') ?? '')), true);
@@ -142,6 +149,13 @@ export class Completer {
       ...VALUES.map(([name, doc]) => choice(name, 'variant', '', doc)),
       ...this.#elsewhere(own, here, text, scope.kind !== 'fn'),
     ]);
+  }
+
+  /** What the `default` of a switch and of an enum can be. */
+  #defaults(before: Before, own: Module, here: string): Choice[] {
+    if (!before.type) return [];
+    if (before.type === 'Bool') return ['true', 'false'].map((w) => choice(w, 'keyword'));
+    return this.#type(before.type, own, new Map(this.#modules(here))).filter((m) => m.kind === 'variant').map((m) => ({ ...asChoice(m), label: `${before.type}.${m.name}`, insert: `${before.type}.${m.name}` }));
   }
 
   #module(path: string, text: string): Module {
@@ -265,12 +279,22 @@ function inWords(line: string): boolean {
   return quoted;
 }
 
-function keys(attribute: string, written: string): Choice[] {
+/** What an attribute stands before: a variant, or something of a type. Neither: it is not written yet. */
+interface Before { variant?: true; type?: string }
+
+function after(text: string, at: number): Before {
+  const next = /^[^()\n]*\)\s*(?:\/\/[^\n]*\s*)*(?:([A-Z]\w*)\s*(?:,|\}|$)|(?:priv\s+)?[a-z]\w*\s*:\s*([^\n,=)]+?)\s*(?:\bat\b|[\n,=)]|$))/.exec(text.slice(at, at + 1000));
+  return next?.[1] ? { variant: true } : next?.[2] ? { type: next[2] } : {};
+}
+
+function keys(attribute: string, written: string, before: Before = {}): Choice[] {
   // After `min:` comes a value.
   const parts = split(written);
   if (parts.at(-1)!.trim() !== '') return [];
   const taken = parts.map((p) => p.split(':')[0]!.trim());
-  return (ATTRIBUTES[attribute]?.keys ?? []).filter(([k]) => !taken.includes(k))
+  const type = before.type?.replace(/^[[\s]+|;.*$/g, '');
+  const some = before.variant ? PARAM_KEYS.variant : type === undefined || /^[FIU]\d+$/.test(type) ? undefined : type === 'Bool' ? PARAM_KEYS.switch : PARAM_KEYS.many;
+  return (ATTRIBUTES[attribute]?.keys ?? []).filter(([k]) => !taken.includes(k) && (some?.includes(k) ?? true))
     .map(([k, insert, cursor]) => ({ ...choice(k, 'key', '', '', insert), ...(cursor ? { cursor } : {}) }));
 }
 

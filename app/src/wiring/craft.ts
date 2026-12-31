@@ -88,16 +88,16 @@ class Bench {
   }
 }
 
-export async function craft(flow: string, what: Craft, files: Tree, shapes: readonly FlowShape[], look: Look, ready: Tree): Promise<Crafted> {
+export async function craft(flow: string, what: Craft, files: Tree, shapes: readonly FlowShape[], look: Look): Promise<Crafted> {
   const bench = new Bench(flow, files, shapes, look);
-  const made = await make(bench, what, ready);
+  const made = await make(bench, what);
   return { files: bench.changed, made };
 }
 
-async function make(bench: Bench, what: Craft, ready: Tree): Promise<string> {
+async function make(bench: Bench, what: Craft): Promise<string> {
   switch (what.do) {
     case 'notes': return bench.step(bench.shape, { do: 'input', kind: 'notes' });
-    case 'grid': return grid(bench, what.kind, ready);
+    case 'grid': return grid(bench, what.kind);
     case 'source': return source(bench, what.from, what.into);
     case 'column': return column(bench, what.box);
     case 'mute': {
@@ -116,18 +116,11 @@ async function make(bench: Bench, what: Craft, ready: Tree): Promise<string> {
 const has = (fields: readonly [string, string][] | undefined, name: string, ty: string) => fields?.some(([n, t]) => n === name && t === ty) === true;
 const isHead = (fields: readonly [string, string][] | undefined) => has(fields, 'beat', 'F64') && has(fields, 'playing', 'Bool');
 
-async function grid(bench: Bench, kind: 'steps' | 'melody', ready: Tree): Promise<string> {
-  const head = () => idsOf(bench.shape).find((id, i) => id !== undefined && !id.startsWith('_') && isHead(bench.shape.lets[i]!.fields));
-  let now = head();
-  if (now === undefined) {
-    const reader = () => bench.shapes.find((s) => isHead(s.out.fields) && s.out.clock === 'sample' && s.path !== bench.shape.path && isOpen(s, bench.shape, bench.files));
-    if (!reader()) {
-      const text = ready['time.onsa'];
-      if (text === undefined || bench.files['time.onsa'] !== undefined) throw new Trouble('拍を読む部品がありません。「曲の見本」の time.onsa を足してから、もう一度してください');
-      await bench.put({ 'time.onsa': text });
-    }
-    now = await bench.step(bench.shape, { do: 'add', what: reader()!, as: { name: 'now' } });
-  }
+async function grid(bench: Bench, kind: 'steps' | 'melody'): Promise<string> {
+  const head = idsOf(bench.shape).find((id, i) => id !== undefined && !id.startsWith('_') && isHead(bench.shape.lets[i]!.fields));
+  // A part of the project that says it comes before the one of std.
+  const own = bench.shapes.find((s) => isHead(s.out.fields) && s.out.clock === 'sample' && s.path !== bench.shape.path && isOpen(s, bench.shape, bench.files));
+  const now = head ?? await bench.step(bench.shape, { do: 'add', what: own ?? 'playhead', as: { name: 'now' } });
   const part = await bench.start(kind, true);
   return bench.step(bench.shape, { do: 'add', what: part, as: { given: { beat: `${now}.beat`, playing: `${now}.playing` } } });
 }

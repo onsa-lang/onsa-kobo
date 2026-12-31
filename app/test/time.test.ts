@@ -31,16 +31,15 @@ const steps: Tree = {
   'steps.onsa': `use clock.{divide, keep, swing}
 use seq.drum_table
 use std.transport
-use time.playhead
 
 pub flow hats(t: transport.Event at event, @host(beat) beat: F64 at param, @host(tempo) tempo: F64 at param) -> F32 at sample {
-  let now = playhead~(t, beat, tempo)
+  let now = transport.playhead~(t, beat, tempo)
   let hits = drum_table~(now.beat, now.playing)
   if hits.hat { 1.0 } else { 0.0 }
 }
 
 pub flow slow(t: transport.Event at event, @host(beat) beat: F64 at param, @host(tempo) tempo: F64 at param) -> F32 at sample {
-  let now = playhead~(t, beat, tempo)
+  let now = transport.playhead~(t, beat, tempo)
   let hits = drum_table~(divide~(keep~(swing~(now.beat, 0.5), now.playing), 3.0), now.playing)
   if hits.hat { 1.0 } else { 0.0 }
 }
@@ -237,7 +236,7 @@ test('a part that is put in while the song plays hears that it plays', async () 
   // The drums get a clock of their own, which begins with nothing known.
   const it = await playing(with2(song, 'bass_line~(now.beat, now.playing, 7)', 'bass_line~(0.0 * now.beat, false, 7)'));
   await it.go(300);
-  await it.edit(with2(with2(song, 'bass_line~(now.beat, now.playing, 7)', 'bass_line~(0.0 * now.beat, false, 7)'), '  let drums_clock = divide~(now.beat, 1.0)\n  let hits = drum_table~(drums_clock, now.playing)', '  let again = playhead~(t, beat, tempo)\n  let hits = drum_table~(again.beat, again.playing)'));
+  await it.edit(with2(with2(song, 'bass_line~(now.beat, now.playing, 7)', 'bass_line~(0.0 * now.beat, false, 7)'), '  let drums_clock = divide~(now.beat, 1.0)\n  let hits = drum_table~(drums_clock, now.playing)', '  let again = transport.playhead~(t, beat, tempo)\n  let hits = drum_table~(again.beat, again.playing)'));
   await it.go(20);
   it.out.length = 0;
   await it.go(800);
@@ -249,7 +248,7 @@ test('looked into sample by sample, a flow that plays sounds the same to the bit
   const answer = request({ cmd: 'audition', files: steps, flow: 'steps.hats', probes: true });
   const sound = soundOf(Object.values(answer.files!)[0]!);
   const inside = insideOf(answer.probes!, shapes);
-  const reading = readingOf(inside, { path: 'now', signal: 'at_now', leaf: '' })!;
+  const reading = readingOf(inside, { path: '', signal: 'now', leaf: 'beat' })!;
   assert.ok(reading.fine);
   const out: number[][] = [];
   for (const look of [false, true]) {
