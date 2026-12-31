@@ -1806,6 +1806,82 @@ ${more}  let osc = tone~(${hz} * 1.0)
       if (Math.abs(again - before) > 0.07) throw new Error(`大きさ ${before.toFixed(2)} で止まった部品が、1 秒後に ${again.toFixed(2)} から鳴りました`);
       return `大きさ ${before.toFixed(2)} で枝を離れ、${ms(stopped)} で消え、1 秒後に ${again.toFixed(2)} から続く`;
     }],
+    ['組、配列、名前で選ぶつまみが並び、回すと音が変わり、コードの default になる', async () => {
+      await discard(app, root);
+      find('header button', 'つまみの見本').click();
+      await until('見本が開きません', () => root.querySelector('.window[aria-label="knobs.knobs"]') !== null);
+      find('.window.front > .bar [role=tab]', 'GUI').click();
+      await until('つまみの枠が出ません。コンパイラが古い時は、app で npm run compiler を実行します', () => root.querySelectorAll('.window.front .knob-frame').length === 3);
+      find('.window.front [aria-label="広げる、戻す"]').click();
+      const cells = [...root.querySelectorAll<HTMLElement>('.window.front .knob-row .knob')];
+      const tops = new Set(cells.map((c) => c.getBoundingClientRect().top.toFixed(0)));
+      if (cells.length !== 8 || tops.size !== 1) throw new Error(`段のスイッチ ${cells.length} 個が、${tops.size} 行に並んでいます`);
+      const wide = [...root.querySelectorAll<HTMLElement>('.window.front .knobs *')].find((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow === 'visible' && getComputedStyle(e).display !== 'inline');
+      if (wide) throw new Error(`${wide.className || wide.tagName} の中身がはみ出しています`);
+      find('.window.front .play').click();
+      await until('音が出ません', () => loudness() > 0.05);
+      const lost = late();
+      // All the steps off, and one after the other on again.
+      const ticks = cells.map((c) => c.querySelector('input')!);
+      for (const tick of ticks) if (tick.checked) tick.click();
+      await until('段を全て切っても、音が残ります', () => loudness() < 0.001);
+      for (const tick of ticks) tick.click();
+      await until('段を入れても、鳴りません', () => loudness() > 0.05);
+      /** How often it goes through zero, in a thousand samples: a saw of 110 Hz seldom, a noise at every few. */
+      const brightness = async () => {
+        await pause(120);
+        const heard = new Float32Array(tape!.fftSize);
+        tape!.getFloatTimeDomainData(heard);
+        return 1000 * heard.filter((v, i) => i > 0 && v > 0 !== heard[i - 1]! > 0).length / heard.length;
+      };
+      const dark = await brightness();
+      const choose = (id: string, words: string) => {
+        const list = find(`.window.front .knob[data-id="${id}"] select`) as HTMLSelectElement;
+        list.value = [...list.options].find((o) => o.textContent === words)!.value;
+        list.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      choose('source', '雑音');
+      const bright = await brightness();
+      if (!(bright > 50 + dark)) throw new Error(`のこぎり波を雑音に替えても、音が変わりません（千サンプルに零を通る回数が ${dark.toFixed(0)} → ${bright.toFixed(0)}）`);
+      choose('eq.1.shape', '高い側');
+      find('.window.front .knob[data-id="eq.1.shape"] .out').click();
+      await until('default がコードに入りません', () => app.source('knobs.onsa')!.includes('gain: -6.0, shape: Shape.High }'));
+      const all = find('.window.front .knob-row .heading button');
+      if (getComputedStyle(all).visibility !== 'visible') throw new Error('並びの「default にする」が出ません');
+      all.click();
+      await until('並びの default がコードに入りません', () => app.source('knobs.onsa')!.includes('default: [true, true, true, true, true, true, true, true]'));
+      await until('誤りが出ました', () => find('.errors h2').textContent === '誤りはありません');
+      const { silent } = await most(400);
+      if (silent) throw new Error('コードを直すと、音が途切れます');
+      const [usual, longest] = await frames();
+      find('.window.front .play').click();
+      await until('音が止まりません', () => loudness() === 0);
+      return `枠 3 つ、スイッチの列、名前の一覧。一コマは ${usual} ms（長い時 ${longest} ms）、音が間に合わなかったのは ${times(lost, late())}`;
+    }],
+    ['図の箱の中で、組と名前のつまみを回すと、コードの値が変わる', async () => {
+      await discard(app, root);
+      find('header button', 'つまみの見本').click();
+      await until('見本が開きません', () => root.querySelector('.window[aria-label="knobs.knobs"]') !== null);
+      const files = Object.fromEntries(['onsa.toml', 'bands.onsa', 'knobs.onsa'].map((path) => [path, app.source(path)!]));
+      await app.open(new MemoryFolder('p', { ...files, 'knobs.onsa': files['knobs.onsa']!.replace('band~(low, eq[1])', 'band~(low, Band { freq: 900.0, gain: 3.0, shape: Shape.Low })') }));
+      await until('flow が開きません', () => root.querySelector('.window[aria-label="knobs.knobs"]') !== null);
+      find('.window.front > .bar [role=tab]', '図').click();
+      await until('図が出ません', () => front('.box[data-id=middle] button') !== null);
+      find('.window.front .box[data-id=middle] button').click();
+      await until('箱の中のつまみが出ません', () => front('.box[data-id=middle] .knob[data-id=".middle.b.shape"] select') !== null);
+      const box = find('.window.front .box[data-id=middle]').getBoundingClientRect();
+      const inside = find('.window.front .box[data-id=middle] .knob-frame').getBoundingClientRect();
+      if (inside.right > box.right + 1) throw new Error('組の枠が、箱からはみ出しています');
+      find('.window.front .play').click();
+      await until('音が出ません', () => loudness() > 0.05);
+      const list = find('.window.front .box[data-id=middle] .knob[data-id=".middle.b.shape"] select') as HTMLSelectElement;
+      list.value = '2';
+      list.dispatchEvent(new Event('change', { bubbles: true }));
+      await until('コードが変わりません', () => app.source('knobs.onsa')!.includes('band~(low, Band { freq: 900.0, gain: 3.0, shape: Shape.High })'));
+      find('.window.front .play').click();
+      await until('音が止まりません', () => loudness() === 0);
+      return '箱の中で選んだ名前が、コードの値になる';
+    }],
   ];
 }
 

@@ -16,6 +16,7 @@ import { withDefault } from '../src/wiring/defaults.ts';
 import type { Step } from '../src/wiring/edit.ts';
 import { Trouble, edit } from '../src/wiring/edit.ts';
 import type { Kind } from '../src/wiring/kinds.ts';
+import { gather, scatter } from '../src/wiring/gather.ts';
 import { firstOf, kindOf, kindsOf, leavesOf, literal, placesIn, withWord, wordIn } from '../src/wiring/kinds.ts';
 import { withKnobs } from '../src/wiring/knobs.ts';
 import { numberAt } from '../src/wiring/numbers.ts';
@@ -315,4 +316,28 @@ test('in the diagram: an open box shows the knobs of its part, and of the input 
   pick.value = '2';
   pick.dispatchEvent(new Event('change'));
   await page.until(() => page.app.source('knobs.onsa')!.includes('band~(low, Band { freq: 900.0, gain: 3.0, shape: Shape.High })'));
+});
+
+test('boxes that take an array, a struct and an enum go into a flow of their own, and come back', () => {
+  const files = example('knobs');
+  const at = (tree: Tree) => {
+    const { shapes, diagnostics } = check(tree);
+    assert.deepEqual(diagnostics.map((d) => `${d.span.line}: ${d.message}`), [], tree['knobs.onsa']);
+    return shapes;
+  };
+  const own = (tree: Tree) => at(tree).find((s) => s.path === 'knobs.knobs')!;
+  for (const [ids, head] of [
+    [['low', 'middle'], 'pub flow part(gated: F32 at sample, eq: [Band; 3] at param) -> F32 at sample {'],
+    [['place', 'on'], 'pub flow part(speed: F32 at param, steps: [Bool; 8] at param) -> Bool at sample {'],
+    [['src'], 'pub flow part(source: Source at param, phase: F32 at sample, r: U32 at sample) -> F32 at sample {'],
+  ] as const) {
+    const made = gather(own(files), files, ids, 'part');
+    assert.ok(made.text.includes(head), made.text);
+    const after = { ...files, 'knobs.onsa': made.text };
+    assert.equal(scatter(own(after), after, made.box, at(after)).text, files['knobs.onsa']);
+  }
+  // Its struct is a value of its own then.
+  const { text } = scatter(own(files), files, 'low', at(files));
+  assert.match(text, /let b = eq\[0\]\n/);
+  at({ ...files, 'knobs.onsa': text });
 });

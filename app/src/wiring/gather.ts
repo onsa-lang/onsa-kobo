@@ -141,6 +141,8 @@ export function gather(shape: FlowShape, files: Tree, ids: readonly string[], na
   const saying = (ty: string | undefined, of: string): string => {
     if (ty === undefined) throw new Trouble(`${of} の型が分からないので、まとめられません`);
     if (SCALAR.test(ty)) return ty;
+    // An array and a tuple are said by what is in them. The count of an array is a number, or a name that is no type.
+    if (/^[[(]/.test(ty)) return ty.replace(/(?<![\w.]|; )[A-Za-z_][\w.]*/g, (inside) => saying(inside, of));
     const [module, type] = cut(ty);
     const { items, uses: known } = namesOf(source);
     // One of this file has no module in front.

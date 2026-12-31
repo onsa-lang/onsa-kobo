@@ -134,7 +134,7 @@ export function guiFace(window: FlowWindow, hands: KnobHands, sound: SoundDesk, 
     if (table) {
       // Where a knob is in the memory of a build is nothing to see.
       const again = fill('knobs', window.knobs.map((k) => ({ ...k, offset: 0 })), (all) => {
-        const board = knobBoard(all, (k) => flowKnob(window, k, hands), (some) => rowDefault(window, some, hands));
+        const board = knobBoard(all, (k, turned) => flowKnob(window, k, hands, turned), (some) => rowDefault(window, some, hands));
         knobs = board.views;
         return board.elements;
       });

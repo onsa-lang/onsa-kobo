@@ -485,12 +485,13 @@ header { flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(
 .number input { width: 90px; }
 .knob.switch { gap: 22px; cursor: pointer; }
 .knob.switch input { width: 20px; height: 20px; accent-color: var(--accent); }
-.knob.one-of { gap: 18px; }
+.knob.one-of { width: auto; min-width: 96px; max-width: 200px; gap: 18px; }
 .knob.one-of select { max-width: 100%; }
 /* The knobs of one struct, and in a row those of one array. */
 .knob-frame { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; }
 .knob-frame h4 { font-size: 12px; font-weight: 600; margin: 0 0 8px; }
 .knob-row .heading { display: flex; align-items: baseline; gap: 10px; min-height: 24px; }
+.knob-row .heading button { font-size: 11px; color: var(--soft); }
 .knob-row .cells { display: flex; flex-wrap: wrap; gap: 8px; }
 .knob-row .knob .out { display: none; }
 .knob-row .knob.switch { width: 28px; gap: 4px; align-items: center; }
