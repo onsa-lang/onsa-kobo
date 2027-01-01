@@ -12,7 +12,7 @@ Max や Pure Data と、ふつうの DAW の間に立つ道具を作る。利用
 - **入れ物に頼らない。** ファイル、音の出口、MIDI は一つの口を通し、後でアプリに包んでも同じ本体を使えるようにする（[KD-9](decisions/KD-9.md)）。
 - **コードを隠さない。** つまみや波形は文字の横か上に重ね、文字を正本にする所とデータを正本にする所を分ける（[KD-6](decisions/KD-6.md)）。
 
-画面は当面 TypeScript で書き、後で flow の GUI から段階的に Onsa へ替えられるようにしておく（[KD-23](decisions/KD-23.md)）。
+画面は当面 TypeScript で書き、後で flow の GUI から段階的に Onsa へ替えられるようにしておく（[KD-23](decisions/KD-23.md)）。Kobo の中を利用者が書き換えられる仕組みは、onsalang の fn 側ができてから、Onsa で書く形で作る（[KD-34](decisions/KD-34.md)）。
 
 ## 二つの版
 
@@ -195,6 +195,7 @@ KT-3・KT-4 と KT-5・KT-6 は並べて進められる。
 | [KD-15](decisions/KD-15.md) | コードと図の結び付けの細部 | ID は `let` の名前。図の操作は、要る所だけの書き換え | 段 2 |
 | [KD-24](decisions/KD-24.md) | コードに重ねる物（数のつまみ、速さの色、波形）の見せ方。図の線の色は決まった | 今作ってある形 | 段 4 の終わり |
 | [KD-32](decisions/KD-32.md) | 名前や形で見つける規則を、どう分かりやすく整理するか | まだ無い。今の規則の一覧だけ | プラグインの画面（onsalang S-585）を決める前 |
+| [KD-35](decisions/KD-35.md) | Kobo の操作を、一つの一覧にまとめるか | まとめる。名前と値の型の表に留める | AI から Kobo を直に動かす口を作る前 |
 | [KD-10](decisions/KD-10.md) | VS Code の版の中身と置き場 | LSP と `onsa play`。onsalang の拡張に足す | onsalang M7-04 |
 | [KD-2](decisions/KD-2.md) | マニュアルの置き場 | 原稿はルートの `manual/`、読む場所は言語のサイト | 書き始める前 |
 | [KD-7](decisions/KD-7.md) | 公開の時期 | 言語の最初のリリースと一緒に | 段 3 の終わり |
